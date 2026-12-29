@@ -46,6 +46,7 @@ import {
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
+import { getRequestFlags } from '../lib/feature-flags.js';
 import {
   isRedactEnabled,
   parseRedactMode,
@@ -1999,6 +2000,7 @@ async function handleDelegateSubtaskTool(
       Boolean(parsedInline?.modifiers.neverStop) ||
       parsedSlug.baseModelId === 'wireseal/never-stop');
   const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
+  const featureFlags = await getRequestFlags(c, effectivePrincipal.userId);
   const isAliasOrVirtual =
     Boolean(parsedInline) ||
     Boolean(parsedSlug.comboSlug) ||
@@ -2028,7 +2030,7 @@ async function handleDelegateSubtaskTool(
         : {}),
       normalizedBody: { ...normalizedRequest, ...(revision ? { combo: revision } : {}) },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
     const cachedHit =
       rawCachedHit &&
       !(isPinnedRequest && rawCachedHit.modelServed !== canonicalPinnedModelId)
@@ -2196,6 +2198,7 @@ async function handleDelegateSubtaskTool(
   let plan;
   try {
     plan = await planRouteExecution({
+      featureFlags,
       requestedModel: args.model,
       allowFallback: false,
       neverStop,
@@ -2514,6 +2517,10 @@ async function handleDelegateSubtaskTool(
   }
 
   const mcpExtraHeaders: Record<string, string> = {};
+  if (routed.hedgeDelayMs !== undefined) {
+    mcpExtraHeaders[WIRESEAL_HEADERS.HEDGED] = 'true';
+    mcpExtraHeaders[WIRESEAL_HEADERS.HEDGE_DELAY_MS] = String(routed.hedgeDelayMs);
+  }
   if (routed.failoverCount > 0 && routed.failoverReason) {
     mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_COUNT] = String(routed.failoverCount);
     mcpExtraHeaders[WIRESEAL_HEADERS.FAILOVER_REASON] = routed.failoverReason;
@@ -2540,6 +2547,7 @@ async function handleDelegateSubtaskTool(
       failover_count: routed.failoverCount,
       failover_reason: routed.failoverCount > 0 ? (routed.failoverReason ?? null) : null,
       queued_ms: routed.queuedMs,
+      ...(routed.hedgeDelayMs !== undefined ? { hedged: true, hedge_delay_ms: routed.hedgeDelayMs } : {}),
     }),
     200,
     mcpFailoverHeaders,

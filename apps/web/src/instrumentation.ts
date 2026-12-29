@@ -105,7 +105,7 @@ export async function onRequestError(
     await captureSentryException(dsn, err, {
       service: 'wireseal-web',
       environment,
-      release: '5.3.1',
+      release: '5.4.0',
       route: context.routePath || request.path,
       tags: {
         method: request.method,

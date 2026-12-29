@@ -1874,6 +1874,8 @@ export async function resolveAllUserProviderCredentials(options: {
   readonly fetchImpl?: typeof globalThis.fetch;
   readonly defaultStatelessProvider?: UpstreamProviderId;
   readonly skipVaultLookup?: boolean;
+  /** Inspect current slots without rotating tokens for disabled providers or during a dry run. */
+  readonly skipOAuthRefresh?: true | ReadonlySet<UpstreamProviderId>;
   /** Optional provider allowlist to avoid decrypting/refreshing unrelated vault slots (M14). */
   readonly candidateProviders?: ReadonlySet<UpstreamProviderId>;
   /** Optional providers ignored by the caller's routing preferences (`X-Wireseal-Provider-Ignore`). */
@@ -1990,7 +1992,9 @@ export async function resolveAllUserProviderCredentials(options: {
       for (const slot of slots) {
         if (!slot) continue;
         const { oauth } = slot;
-        if (oauth?.refreshToken && nowMs >= oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
+        const skipRefresh = options.skipOAuthRefresh === true ||
+          options.skipOAuthRefresh?.has(slot.row.provider as UpstreamProviderId);
+        if (!skipRefresh && oauth?.refreshToken && nowMs >= oauth.expiresAtMs - OAUTH_REFRESH_SKEW_MS) {
           pending.push({ ...slot, oauth });
           continue;
         }

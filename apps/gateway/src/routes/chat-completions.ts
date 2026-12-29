@@ -12,7 +12,7 @@ import {
   type WiresealErrorCode,
   type WiresealErrorContext,
 } from '@wireseal/shared';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
 import { authenticateRequest, hasInferenceScope, incrementApiKeyUsageAsync } from '../lib/auth.js';
@@ -30,6 +30,7 @@ import {
   resolveEdgeCacheDecision,
   writeEdgeResponseCache,
 } from '../lib/edge-cache.js';
+import { getRequestFlags } from '../lib/feature-flags.js';
 import { recordLiveTelemetryFailure } from '../lib/live-telemetry.js';
 import {
   acquireQuotaLease,
@@ -478,10 +479,25 @@ function openAiErrorResponse(
   );
 }
 
-export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completions', async (c) => {
-  const runtime = c.get('runtime');
-  const startedAtMs = runtime.now();
+const RouteExplainRequestSchema = OpenAiChatCompletionsRequestSchema.partial({ messages: true });
 
+export function parseRouteExplainInput(input: unknown) {
+  const parsed = RouteExplainRequestSchema.safeParse(input);
+  if (!parsed.success || !parsed.data.model.trim()) return null;
+  const data = parsed.data;
+  return {
+    model: data.model.trim(),
+    provider: data.provider,
+    stream: data.stream ?? false,
+    temperature: data.temperature,
+    messages: data.messages && normalizeChatMessages(data.messages),
+    tools: normalizeChatTools(data.tools),
+    reasoningEffort: resolveChatReasoningEffort(data.reasoning_effort, data.reasoning),
+    preferNativeJsonSchema: extractJsonSchemaSpec(data.response_format) !== null,
+  };
+}
+
+export async function authenticateChatRequest(c: Context<AppEnv>) {
   const auth = await authenticateRequest(c);
   if (!auth.ok) {
     return openAiErrorResponse(auth.status, 'authentication_error', auth.code, auth.message);
@@ -494,6 +510,14 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke inference endpoints.',
     );
   }
+  return auth;
+}
+
+export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completions', async (c) => {
+  const runtime = c.get('runtime');
+  const startedAtMs = runtime.now();
+  const auth = await authenticateChatRequest(c);
+  if (auth instanceof Response) return auth;
 
   const rawBodyResult = await readBoundedRequestText(c);
   if (!rawBodyResult.ok && rawBodyResult.reason === 'too_large') {
@@ -696,6 +720,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       Boolean(parsedInline?.modifiers.neverStop) ||
       parsedSlug.baseModelId === 'wireseal/never-stop');
   const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
+  const featureFlags = await getRequestFlags(c, auth.principal.userId);
   const isAliasOrVirtual =
     Boolean(parsedInline) ||
     Boolean(parsedSlug.comboSlug) ||
@@ -732,7 +757,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         ...(structured ? { structuredSync: true } : {}),
       },
     });
-    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now());
+    const rawCachedHit = await readEdgeResponseCache(edgeCacheUrl, runtime.now(), featureFlags.killedProviders);
     const storedStatus = rawCachedHit && 'structuredOutput' in rawCachedHit
       ? rawCachedHit.structuredOutput
       : undefined;
@@ -949,6 +974,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   let plan;
   try {
     plan = await planRouteExecution({
+      featureFlags,
       requestedModel: reqData.model,
       allowFallback,
       neverStop,
@@ -1288,6 +1314,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
       ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
       ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+      hedgeDelayMs: routed.hedgeDelayMs,
       ...(routed.neverStop ? { neverStopActive: true } : {}),
       ...(cacheHeaderStatus ? { cacheStatus: cacheHeaderStatus } : {}),
       ...(cacheReadTokens > 0 ? { cacheReadTokens } : {}),
@@ -1539,6 +1566,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
     ...(routed.routeTier ? { routeTier: routed.routeTier } : {}),
     ...(routed.routeReason ? { routeReason: routed.routeReason } : {}),
     ...(routed.queuedMs > 0 ? { queuedMs: routed.queuedMs } : {}),
+    hedgeDelayMs: routed.hedgeDelayMs,
     ...(routed.neverStop ? { neverStopActive: true } : {}),
     ...(streamCacheHeaderStatus ? { cacheStatus: streamCacheHeaderStatus } : {}),
     ...(redactSession ? { redactedCount: redactSession.redactedCount } : {}),

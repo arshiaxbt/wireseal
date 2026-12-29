@@ -1004,6 +1004,16 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect((await store.getLogEntry(0))?.receiptId).toBe('rcpt_abcdefghijklmnopqrstuvwx');
   });
 
+  it('pins DeepSeek V4.1 shorthand to one checkpoint for routing and receipt validation', () => {
+    const modelRequested = 'deepseek/deepseek-v4.1:fast:zdr:cache';
+    const modelServed = 'deepseek/deepseek-v4.1-flash-1214';
+    expect(resolveModelOrAlias(modelRequested)?.resolvedModelId).toBe(modelServed);
+    expect(isValidReceiptModelMatch({ modelRequested, modelServed })).toEqual({ ok: true });
+    expect(isValidReceiptModelMatch({
+      modelRequested, modelServed: 'deepseek/deepseek-v4.1-flash-1017',
+    }).ok).toBe(false);
+  });
+
   it('validates receipt model matches cleanly for OmniRoute aliases, Claude-Haiku, failover, pinned models, and silent swaps', () => {
     expect(
       isValidReceiptModelMatch({

@@ -69,6 +69,8 @@ import {
   type PromptComplexityInput,
   type PromptComplexityResult,
 } from './complexity-classifier.js';
+import { loadGatewayFlags, type GatewayFeatureFlags } from './feature-flags.js';
+import { hedgeDelayMs, raceFirstByte, type HedgeOutcome, type HopResponse } from './hedging.js';
 import {
   getLiveProviderSpeedMap,
   getWarmLiveProviderSpeedMapSync,
@@ -381,6 +383,8 @@ export interface RouteCandidate {
   readonly apiKey: string;
   readonly proofTier: ProofTier;
   readonly isFallbackModel: boolean;
+  readonly healthState?: ModelHealthEntry['state'];
+  readonly estimatedTtftMs?: number;
   /** Initial cooldown for a key admitted conditionally on a micro-queue wait. */
   readonly queuedCooldown?: CooldownRecord;
 }
@@ -398,6 +402,8 @@ export interface RoutedExecutionResult {
   readonly comboSlug?: string;
   readonly neverStop?: boolean;
   readonly queuedMs: number;
+  /** Present only if a second upstream was actually dispatched in parallel. */
+  readonly hedgeDelayMs?: number;
   /** Start timestamp (ms) of the winning upstream attempt, excluding prior failed hops. */
   readonly attemptStartedAtMs?: number;
 }
@@ -1304,8 +1310,17 @@ function cooldownAppliesToModel(cd: CooldownRecord, model: WiresealModel): boole
   return cd.reason !== PARTIAL_BALANCE_COOLDOWN_REASON || (model.estimatedListPricePer1M?.output ?? 0) >= 5;
 }
 
+export type RouteSkipReason =
+  | 'zdr_excluded' | 'killed_by_flag' | 'cooldown' | 'health_pruned'
+  | 'missing_byok_key' | 'opt_in_required' | 'available_false'
+  | 'provider_filtered' | 'quarantined' | 'fallbacks_disabled';
+
+type ReportSkippedRoute = (route: UpstreamRoute, reason: RouteSkipReason) => void;
+
 function expandCandidatesForModel(options: {
   readonly model: WiresealModel;
+  readonly killedProviders: ReadonlySet<UpstreamProviderId>;
+  readonly dryRun?: ReportSkippedRoute;
   readonly status: NormalizedModelStatusEntry | undefined;
   readonly healthEntry?: ModelHealthEntry;
   readonly cachedCatalog: MultiProviderCatalogSyncResult | null;
@@ -1340,6 +1355,8 @@ function expandCandidatesForModel(options: {
 } {
   const {
     model,
+    killedProviders,
+    dryRun: skip,
     status,
     healthEntry,
     cachedCatalog,
@@ -1396,7 +1413,11 @@ function expandCandidatesForModel(options: {
   if (providerPrefs?.hasExplicitOnly) {
     const onlySet = new Set<UpstreamProviderId>(providerPrefs.only ?? []);
     const hadCredsBeforeOnly = baseRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0);
-    const filtered = baseRoutes.filter((r) => onlySet.has(r.provider));
+    const filtered = baseRoutes.filter((route) => {
+      if (onlySet.has(route.provider)) return true;
+      skip?.(route, 'provider_filtered');
+      return false;
+    });
     if (filtered.length === 0 || (filtered.length < baseRoutes.length && hadCredsBeforeOnly)) {
       skippedProviderFilter = true;
     }
@@ -1408,7 +1429,11 @@ function expandCandidatesForModel(options: {
     const removedCredRoute = baseRoutes.some(
       (r) => ignoreSet.has(r.provider) && (userCreds.get(r.provider)?.length ?? 0) > 0,
     );
-    const filtered = baseRoutes.filter((r) => !ignoreSet.has(r.provider));
+    const filtered = baseRoutes.filter((route) => {
+      if (!ignoreSet.has(route.provider)) return true;
+      skip?.(route, 'provider_filtered');
+      return false;
+    });
     if (filtered.length === 0 || removedCredRoute) {
       skippedProviderFilter = true;
     }
@@ -1464,9 +1489,11 @@ function expandCandidatesForModel(options: {
   const proofTier: ProofTier = status?.proofTier ?? 'T1-Audited';
 
   for (const route of sortedRoutes) {
-    if (zdrOnly && route.privacyPolicy !== 'zdr') continue;
+    if (zdrOnly && route.privacyPolicy !== 'zdr') {
+      skip?.(route, 'zdr_excluded');
+      continue;
+    }
     const connected = (userCreds.get(route.provider)?.length ?? 0) > 0;
-    if (route.privacyPolicy === 'zdr' && connected) connectedZdr = true;
 
     const hasConnectedCredForRoute = (userCreds.get(route.provider) ?? []).some(
       (cred) => cred.quotaSource !== 'zero-signup-cloud',
@@ -1489,13 +1516,22 @@ function expandCandidatesForModel(options: {
       }
     };
 
+    if (killedProviders.has(route.provider)) {
+      skip?.(route, 'killed_by_flag');
+      skippedOffline = true;
+      recordOfflineConnected();
+      continue;
+    }
+    if (route.privacyPolicy === 'zdr' && connected) connectedZdr = true;
     if (modelOffline) {
+      skip?.(route, modelPrunedByHealth ? 'health_pruned' : 'available_false');
       skippedOffline = true;
       skippedPruned = modelPrunedByHealth;
       recordOfflineConnected();
       continue;
     }
     if (isRouteQuarantined(status, route.provider)) {
+      skip?.(route, 'quarantined');
       if (!zdrOnly || connected) skippedQuarantined = true;
       continue;
     }
@@ -1503,6 +1539,7 @@ function expandCandidatesForModel(options: {
     const sharedQuotaExhausted = routeHealth?.state === 'pruned' && poolLimit(route.provider, routeHealth.lastErrorCode);
     if ((routeHealth?.state === 'pruned' || modelPrunedByHealth) &&
         !(sharedQuotaExhausted && hasConnectedCredForRoute)) {
+      skip?.(route, 'health_pruned');
       skippedOffline = true;
       skippedPruned = true;
       recordOfflineConnected();
@@ -1514,12 +1551,14 @@ function expandCandidatesForModel(options: {
 
     const activeOutage = providerOutages?.get(route.provider);
     if (activeOutage && activeOutage.expiresAtMs > nowMs) {
+      skip?.(route, 'available_false');
       skippedOffline = true;
       recordOfflineConnected();
       continue;
     }
 
     if (cachedCatalog && !isRouteLiveAvailable(route, cachedCatalog, providerOutages, nowMs)) {
+      skip?.(route, 'available_false');
       skippedOffline = true;
       recordOfflineConnected();
       continue;
@@ -1527,12 +1566,20 @@ function expandCandidatesForModel(options: {
 
     const creds = userCreds.get(route.provider);
     if (!creds || creds.length === 0) {
+      skip?.(route, route.complianceGate || ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(route.provider)
+        ? 'opt_in_required' : 'missing_byok_key');
       missingCredential = true;
       continue;
     }
 
+    const estimatedTtftMs = liveSpeedMapOverride?.get(route.provider)?.p95TtftMs
+      ?? routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
+      ?? status?.legacySnapshot?.medianTtftMs;
     for (const cred of creds) {
-      if (sharedQuotaExhausted && cred.quotaSource === 'zero-signup-cloud') continue;
+      if (sharedQuotaExhausted && cred.quotaSource === 'zero-signup-cloud') {
+        skip?.(route, 'health_pruned');
+        continue;
+      }
       const cd = cooldownMap.get(cooldownKey(route.provider, cred.keyLabel));
       const cooldownApplies = cd && cooldownAppliesToModel(cd, model);
       if (
@@ -1540,6 +1587,7 @@ function expandCandidatesForModel(options: {
         (cd.cooldownUntilMs > (retryAtMs ?? nowMs) ||
           (retryAtMs !== undefined && isBalanceCooldownReason(cd.reason)))
       ) {
+        skip?.(route, 'cooldown');
         skippedCooldown = true;
         skippedCooldownReasons.push(cd.reason);
         const cdIsBalance = isBalanceCooldownReason(cd.reason);
@@ -1578,6 +1626,8 @@ function expandCandidatesForModel(options: {
         apiKey: cred.apiKey,
         proofTier,
         isFallbackModel,
+        healthState: routeHealth?.state ?? healthEntry?.state,
+        estimatedTtftMs: estimatedTtftMs ?? undefined,
         ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
     }
@@ -1607,6 +1657,8 @@ export interface RoutePlan {
   readonly isSemanticAlias: boolean;
   readonly allowFallback: boolean;
   readonly neverStop?: boolean;
+  readonly fast?: boolean;
+  readonly featureFlags?: GatewayFeatureFlags;
   readonly zdrOnly: boolean;
   readonly candidates: readonly RouteCandidate[];
   readonly requiredProviders?: readonly UpstreamProviderId[];
@@ -1634,6 +1686,9 @@ export interface RoutePlan {
  */
 export async function planRouteExecution(options: {
   readonly requestedModel: string;
+  readonly featureFlags?: GatewayFeatureFlags;
+  /** Collect immediate exclusions without acquiring quota, refreshing OAuth or queuing. */
+  readonly dryRun?: ReportSkippedRoute;
   readonly allowFallback: boolean;
   readonly neverStop?: boolean;
   readonly principal: AuthenticatedPrincipal;
@@ -1687,10 +1742,8 @@ export async function planRouteExecution(options: {
     (options.allowFallback ||
       parsedSlug.modifiers.fallback ||
       Boolean(inlineChain?.modifiers.fallback));
-  const preferFast =
-    !hasExplicitProviderOrder &&
-    providerPrefs?.sort !== 'zdr' &&
-    (parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast));
+  const fast = parsedSlug.modifiers.fast || Boolean(inlineChain?.modifiers.fast);
+  const preferFast = !hasExplicitProviderOrder && providerPrefs?.sort !== 'zdr' && fast;
 
   const isComboAttempt =
     !inlineChain &&
@@ -1777,10 +1830,10 @@ export async function planRouteExecution(options: {
       ? new Set(resolved.model.routes.map((r) => r.provider))
       : undefined;
 
-  const ignoredProviders =
-    providerPrefs?.ignore && providerPrefs.ignore.length > 0
-      ? new Set<UpstreamProviderId>(providerPrefs.ignore)
-      : undefined;
+  const featureFlags = options.featureFlags ?? await loadGatewayFlags(options.env, options.principal.userId);
+  const { killedProviders } = featureFlags;
+  // Keep connected, disabled accounts visible for 503 classification without refreshing them.
+  const ignoredProviders = new Set(providerPrefs?.ignore);
 
   const settled = await Promise.allSettled([
     loadUnifiedModelStatusMap(options.env, nowMs),
@@ -1793,13 +1846,14 @@ export async function planRouteExecution(options: {
       fetchImpl: options.fetchImpl,
       defaultStatelessProvider,
       skipVaultLookup,
+      skipOAuthRefresh: options.dryRun ? true : killedProviders,
       ...(pinnedCandidateProviders ? { candidateProviders: pinnedCandidateProviders } : {}),
-      ...(ignoredProviders ? { ignoredProviders } : {}),
+      ignoredProviders,
       onBackgroundWrite: options.onBackgroundWrite,
       runtimeResolver: options.resolveProviderCredential,
       runtimeListResolver: options.resolveUserCredentials,
     }),
-    options.quotaInput
+    options.quotaInput && !options.dryRun
       ? acquireQuotaWithCooldowns(options.env, {
           ...options.quotaInput,
           modelId: options.quotaInput.modelId ?? resolved?.model.id ?? parsedSlug.baseModelId,
@@ -1817,7 +1871,8 @@ export async function planRouteExecution(options: {
           runtimeResolver: options.resolveUserCombos,
         })
       : Promise.resolve(null),
-    preferFast ||
+    fast ||
+    options.dryRun ||
     alias?.id === 'wireseal/never-stop' ||
     providerPrefs?.sort === 'latency' ||
     providerPrefs?.sort === 'throughput'
@@ -1921,9 +1976,30 @@ export async function planRouteExecution(options: {
   );
 
   const offlineConnected = new Set<UpstreamProviderId>();
+  const expansion = {
+    cachedCatalog,
+    providerOutages,
+    userCreds,
+    cooldownMap,
+    preferredProvider: options.principal.preferredProvider,
+    providerPrefs,
+    stickyProvider,
+    preferNativeJsonSchema,
+    nowMs,
+    liveSpeedMap,
+    killedProviders,
+    dryRun: options.dryRun,
+  };
+  const applyFallbackPreference = (candidates: RouteCandidate[]) => {
+    if (!disableFallbacksByPref || candidates.length <= 1) return candidates;
+    if (options.dryRun) {
+      for (const candidate of candidates.slice(1)) options.dryRun(candidate.route, 'fallbacks_disabled');
+    }
+    return [candidates[0]!];
+  };
   const expandedRouteError = (subjectLabel: string, requiredProviders: UpstreamProviderId[]) => {
     const offline = [...offlineConnected].filter((provider) => requiredProviders.includes(provider));
-    if (offline.length) {
+    if (offline.length || (requiredProviders.length && requiredProviders.every((p) => killedProviders.has(p)))) {
       return buildModelOfflineError(subjectLabel, offline, requiredProviders, connectedProviders);
     }
     return buildCredentialRequiredError({ subjectLabel, requiredProviders, connectedProviders, isAlias: true });
@@ -1965,22 +2041,13 @@ export async function planRouteExecution(options: {
           anyConnectedRouteFound = true;
         }
         const res = expandCandidatesForModel({
+          ...expansion,
           model: stepModel,
           status: statusMap.get(stepModel.id),
           healthEntry: healthSnapshot?.models[stepModel.id],
-          cachedCatalog,
-          providerOutages,
-          userCreds,
-          cooldownMap,
-          preferredProvider: options.principal.preferredProvider,
-          providerPrefs,
-          stickyProvider,
-          preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: idx > 0,
           retryAtMs,
-          nowMs,
-          liveSpeedMap,
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
@@ -2015,6 +2082,7 @@ export async function planRouteExecution(options: {
     let preQueueWaitMs: number | undefined;
 
     if (
+      !options.dryRun &&
       allCandidates.length === 0 &&
       anySkippedCooldown &&
       minCooldownSeconds !== null &&
@@ -2024,9 +2092,7 @@ export async function planRouteExecution(options: {
       allCandidates = expandInlineChain(nowMs + preQueueWaitMs);
     }
 
-    if (disableFallbacksByPref && allCandidates.length > 1) {
-      allCandidates = [allCandidates[0]!];
-    }
+    allCandidates = applyFallbackPreference(allCandidates);
 
     if (allCandidates.length === 0) {
       if (anyDisallowedByKeyScope && !anyConnectedRouteFound) {
@@ -2099,6 +2165,8 @@ export async function planRouteExecution(options: {
       allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
+      fast,
+      featureFlags,
       candidates: allCandidates,
       requiredProviders: inlineRequiredProviders,
       connectedProviders,
@@ -2162,23 +2230,15 @@ export async function planRouteExecution(options: {
           anyConnectedRouteFound = true;
         }
         const res = expandCandidatesForModel({
+          ...expansion,
           model: stepModel,
           status: statusMap.get(stepModel.id),
           healthEntry: healthSnapshot?.models[stepModel.id],
-          cachedCatalog,
-          providerOutages,
-          userCreds,
-          cooldownMap,
           preferredProvider: step.provider ?? options.principal.preferredProvider,
           restrictProvider: step.provider,
-          providerPrefs,
-          stickyProvider,
-          preferNativeJsonSchema,
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
           retryAtMs,
-          nowMs,
-          liveSpeedMap,
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
@@ -2214,6 +2274,7 @@ export async function planRouteExecution(options: {
     let preQueueWaitMs: number | undefined;
 
     if (
+      !options.dryRun &&
       allCandidates.length === 0 &&
       anySkippedCooldown &&
       minCooldownSeconds !== null &&
@@ -2223,9 +2284,7 @@ export async function planRouteExecution(options: {
       allCandidates = expandComboSteps(nowMs + preQueueWaitMs);
     }
 
-    if (disableFallbacksByPref && allCandidates.length > 1) {
-      allCandidates = [allCandidates[0]!];
-    }
+    allCandidates = applyFallbackPreference(allCandidates);
 
     if (allCandidates.length === 0) {
       if (anyDisallowedByKeyScope && !anyConnectedRouteFound) {
@@ -2298,6 +2357,8 @@ export async function planRouteExecution(options: {
       allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: comboZdrOnly,
+      fast,
+      featureFlags,
       candidates: allCandidates,
       requiredProviders: comboRequiredProviders,
       connectedProviders,
@@ -2373,22 +2434,13 @@ export async function planRouteExecution(options: {
           anyConnectedRouteFound = true;
         }
         const res = expandCandidatesForModel({
+          ...expansion,
           model,
           status: statusMap.get(model.id),
           healthEntry: healthSnapshot?.models[model.id],
-          cachedCatalog,
-          providerOutages,
-          userCreds,
-          cooldownMap,
-          preferredProvider: options.principal.preferredProvider,
-          providerPrefs,
-          stickyProvider,
-          preferNativeJsonSchema,
           zdrOnly: effectiveZdrOnly,
           isFallbackModel: false,
           retryAtMs,
-          nowMs,
-          liveSpeedMap,
         });
         if (retryAtMs === undefined) {
           for (const provider of res.skippedOfflineConnectedProviders) offlineConnected.add(provider);
@@ -2472,6 +2524,7 @@ export async function planRouteExecution(options: {
     let preQueueWaitMs: number | undefined;
 
     if (
+      !options.dryRun &&
       allCandidates.length === 0 &&
       anySkippedCooldown &&
       minCooldownSeconds !== null &&
@@ -2481,9 +2534,7 @@ export async function planRouteExecution(options: {
       allCandidates = expandAliasCandidates(nowMs + preQueueWaitMs);
     }
 
-    if (disableFallbacksByPref && allCandidates.length > 1) {
-      allCandidates = [allCandidates[0]!];
-    }
+    allCandidates = applyFallbackPreference(allCandidates);
 
     if (allCandidates.length === 0) {
       if (effectiveZdrOnly && !connectedZdr) {
@@ -2549,6 +2600,8 @@ export async function planRouteExecution(options: {
       allowFallback: !disableFallbacksByPref,
       ...(effectiveNeverStop ? { neverStop: true } : {}),
       zdrOnly: effectiveZdrOnly,
+      fast,
+      featureFlags,
       candidates: allCandidates,
       requiredProviders: aliasRequiredProviders,
       connectedProviders,
@@ -2570,7 +2623,7 @@ export async function planRouteExecution(options: {
   });
   const pinnedRequiredProviders = [...new Set(pinnedEligibleRoutes.map((r) => r.provider))];
   const hasAnyZdrRoute = targetModel.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (effectiveZdrOnly && !hasAnyZdrRoute && !allowModelFailover) {
+  if (!options.dryRun && effectiveZdrOnly && !hasAnyZdrRoute && !allowModelFailover) {
     throw new RouteResolutionError({
       status: 422,
       code: 'zdr_route_unavailable',
@@ -2585,22 +2638,13 @@ export async function planRouteExecution(options: {
   }
 
   const expandPrimary = (retryAtMs?: number) => expandCandidatesForModel({
+    ...expansion,
     model: targetModel,
     retryAtMs,
     status: statusMap.get(targetModel.id),
     healthEntry: healthSnapshot?.models[targetModel.id],
-    cachedCatalog,
-    providerOutages,
-    userCreds,
-    cooldownMap,
-    preferredProvider: options.principal.preferredProvider,
-    providerPrefs,
-    stickyProvider,
-    preferNativeJsonSchema,
     zdrOnly: effectiveZdrOnly,
     isFallbackModel: false,
-    nowMs,
-    liveSpeedMap,
   });
 
   const primary = expandPrimary();
@@ -2624,24 +2668,15 @@ export async function planRouteExecution(options: {
       const fallbackModel = getModelById(fallbackId);
       if (!fallbackModel) continue;
       if (!isWiresealModelAllowedByPrincipal(options.principal, fallbackModel)) continue;
-      if (effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
+      if (!options.dryRun && effectiveZdrOnly && !fallbackModel.routes.some((r) => r.privacyPolicy === 'zdr')) continue;
       const fb = expandCandidatesForModel({
+        ...expansion,
         model: fallbackModel,
         status: statusMap.get(fallbackModel.id),
         healthEntry: healthSnapshot?.models[fallbackModel.id],
-        cachedCatalog,
-        providerOutages,
-        userCreds,
-        cooldownMap,
-        preferredProvider: options.principal.preferredProvider,
-        providerPrefs,
-        stickyProvider,
-        preferNativeJsonSchema,
         zdrOnly: effectiveZdrOnly,
         isFallbackModel: true,
         retryAtMs,
-        nowMs,
-        liveSpeedMap,
       });
       if (effectiveZdrOnly && fb.connectedZdr) {
         connectedZdr = true;
@@ -2752,6 +2787,7 @@ export async function planRouteExecution(options: {
   }
 
   if (
+    !options.dryRun &&
     allCandidates.length === 0 &&
     combinedMinCooldownSeconds !== null &&
     combinedMinCooldownSeconds <= MICRO_QUEUE_MAX_RETRY_AFTER_SECONDS
@@ -2766,20 +2802,19 @@ export async function planRouteExecution(options: {
     allCandidates = [...sortedPrimary, ...retryFallbacks];
   }
 
-  if (disableFallbacksByPref && allCandidates.length > 1) {
-    allCandidates = [allCandidates[0]!];
-  }
+  allCandidates = applyFallbackPreference(allCandidates);
 
   if (allCandidates.length === 0) {
     let effectiveConnectedProviders = connectedProviders;
-    if (pinnedCandidateProviders && !options.principal.isPlayground) {
+    if (!options.dryRun && pinnedCandidateProviders && !options.principal.isPlayground) {
       const fullCreds = await resolveAllUserProviderCredentials({
         principal: options.principal,
         env: options.env,
         nowMs,
         fetchImpl: options.fetchImpl,
         skipVaultLookup,
-        ...(ignoredProviders ? { ignoredProviders } : {}),
+        skipOAuthRefresh: killedProviders,
+        ignoredProviders,
         onBackgroundWrite: options.onBackgroundWrite,
         runtimeResolver: options.resolveProviderCredential,
         runtimeListResolver: options.resolveUserCredentials,
@@ -2888,6 +2923,8 @@ export async function planRouteExecution(options: {
     allowFallback: allowModelFailover,
     ...(effectiveNeverStop ? { neverStop: true } : {}),
     zdrOnly: effectiveZdrOnly,
+    fast,
+    featureFlags,
     candidates: allCandidates,
     requiredProviders: pinnedRequiredProviders,
     connectedProviders,
@@ -2967,7 +3004,20 @@ export async function executeRoutedInference(options: {
     throw new ClientAbortedError();
   }
 
-  let candidates = [...plan.candidates];
+  const flags = plan.featureFlags ?? await loadGatewayFlags(env, userId ?? 'anonymous');
+  // Check again at the dispatch boundary, including the speculative second hop.
+  let candidates = plan.candidates.filter((candidate) =>
+    !flags.killedProviders.has(candidate.route.provider) &&
+    (!plan.zdrOnly || candidate.route.privacyPolicy === 'zdr') &&
+    (plan.isSemanticAlias || plan.allowFallback ||
+      (!candidate.isFallbackModel && candidate.model.id === plan.targetModel.id)));
+  if (plan.zdrOnly && !candidates.length) {
+    throw new RouteResolutionError({
+      status: 422,
+      code: 'zdr_route_unavailable',
+      message: 'No eligible Zero-Data-Retention route is available.',
+    });
+  }
   const executionStartedAtMs = getCurrentNowMs();
   const isExplicitReasoningRequest =
     Boolean(request.reasoning_effort) ||
@@ -3025,6 +3075,83 @@ export async function executeRoutedInference(options: {
   const slowOrThrottledPoolKeys = new Set<string>();
   let upstreamAttempts = 0;
 
+  const fast = plan.fast ?? parseModelSlugModifiers(plan.requestedModelId).modifiers.fast;
+  const shouldHedge = fast && flags.hedgingEnabled && candidates.length > 1;
+  let triggeredDelayMs: number | undefined;
+  let pendingHedge: Promise<HedgeOutcome> | undefined;
+
+  const hasNext = (i: number, excludedKey?: string) => {
+    if (upstreamAttempts >= MAX_FAILOVER_ATTEMPTS) return false;
+    for (let j = i + 1; j < candidates.length; j++) {
+      const next = candidates[j]!;
+      const key = cooldownKey(next.route.provider, next.keyLabel);
+      if (key !== excludedKey && !failedProviderKeys.has(key)) return true;
+    }
+    return false;
+  };
+
+  const dispatch = async (index: number, signal?: AbortSignal): Promise<HopResponse> => {
+    const candidate = candidates[index]!;
+    upstreamAttempts++;
+    if (!attemptedProviders.includes(candidate.route.provider)) {
+      attemptedProviders.push(candidate.route.provider);
+    }
+    const remainingDeadlineMs = deadlineAtMs !== undefined ? deadlineAtMs - getCurrentNowMs() : undefined;
+    const hasNextEligibleCandidate = hasNext(index);
+    const slowTtfbMs =
+      candidate.model.id === 'nvidia/nemotron-3.5-super-vl:free'
+        ? 45_000
+        : candidate.model.id === 'nvidia/nemotron-3.5-lightning:free' ||
+            candidate.model.id === 'reflection/beam-contributor'
+          ? 40_000
+          : undefined;
+    const isHeavyGemini =
+      candidate.model.category === 'reasoning' ||
+      Boolean(request.reasoning_effort) ||
+      candidate.model.id === 'google/gemini-4-hydrogen';
+    const baseCandidateTtfbTimeoutMs =
+      ttfbTimeoutMs ??
+      (hasNextEligibleCandidate
+        ? plan.routeTier === 'trivial' ||
+          (candidate.model.category === 'fast' && !request.reasoning_effort)
+          ? FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS
+          : FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS
+        : candidate.route.provider === 'google-ai-studio'
+          ? isHeavyGemini
+            ? REASONING_GEMINI_TTFB_TIMEOUT_MS
+            : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
+          : slowTtfbMs !== undefined
+            ? slowTtfbMs
+            : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
+              ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
+              : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
+    const candidateTtfbTimeoutMs =
+      remainingDeadlineMs !== undefined
+        ? Math.max(MIN_INTERACTIVE_HOP_TIMEOUT_MS, Math.min(baseCandidateTtfbTimeoutMs, remainingDeadlineMs))
+        : baseCandidateTtfbTimeoutMs;
+    const hopStartedAtMs = getCurrentNowMs();
+    const upstream = await dispatchToUpstream({
+      route: candidate.route,
+      servedModelId: candidate.model.id,
+      maxOutputTokens: candidate.model.maxOutputTokens,
+      request: {
+        ...request,
+        zdrRequired: plan.zdrOnly,
+        model: candidate.route.upstreamModelId,
+      },
+      env,
+      apiKey: candidate.apiKey,
+      ...(userId ? { userId } : {}),
+      ...(signal ? { signal } : {}),
+      ttfbTimeoutMs: candidateTtfbTimeoutMs,
+      ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
+      fetchImpl,
+      nowMs: hopStartedAtMs,
+      now: getCurrentNowMs,
+    });
+    return { upstream, hopStartedAtMs };
+  };
+
   for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) {
       throw new ClientAbortedError();
@@ -3035,6 +3162,7 @@ export async function executeRoutedInference(options: {
     // Prefer independent healthy quota pools before revisiting another model on a slow/429'd account,
     // except on explicit inline ordered chains (model1,model2,model3) which honor user sequence.
     if (
+      !pendingHedge &&
       !isInlineModelChain(plan.requestedModelId) &&
       slowOrThrottledPoolKeys.has(providerKeyId) &&
       !failedProviderKeys.has(providerKeyId)
@@ -3043,10 +3171,7 @@ export async function executeRoutedInference(options: {
         (other, idx) =>
           idx > i &&
           !failedProviderKeys.has(`${other.route.provider}:${other.keyLabel}`) &&
-          !slowOrThrottledPoolKeys.has(`${other.route.provider}:${other.keyLabel}`) &&
-          (plan.isSemanticAlias ||
-            (!other.isFallbackModel && other.model.id === plan.targetModel.id) ||
-            plan.allowFallback),
+          !slowOrThrottledPoolKeys.has(`${other.route.provider}:${other.keyLabel}`),
       );
       if (healthyIdx !== -1) {
         const promoted = candidates[healthyIdx]!;
@@ -3058,106 +3183,46 @@ export async function executeRoutedInference(options: {
     }
 
     // Skip candidates sharing a (provider, keyLabel) already proven exhausted/cooldown-failed in this request
-    if (failedProviderKeys.has(providerKeyId)) {
+    if (!pendingHedge && failedProviderKeys.has(providerKeyId)) {
       continue;
     }
 
-    // Defense-in-depth Zero-Silent-Swap: pinned models never execute a different model without opt-in
+    if (upstreamAttempts >= MAX_FAILOVER_ATTEMPTS) break;
     if (
-      !plan.isSemanticAlias &&
-      !plan.allowFallback &&
-      (candidate.isFallbackModel || candidate.model.id !== plan.targetModel.id)
-    ) {
-      break;
-    }
-
-    if (upstreamAttempts >= MAX_FAILOVER_ATTEMPTS) {
-      break;
-    }
-    const remainingDeadlineMs =
-      deadlineAtMs !== undefined ? deadlineAtMs - getCurrentNowMs() : undefined;
-    if (
-      remainingDeadlineMs !== undefined &&
+      !pendingHedge &&
+      deadlineAtMs !== undefined &&
       attemptedErrors.length > 0 &&
-      remainingDeadlineMs <= MIN_INTERACTIVE_HOP_TIMEOUT_MS
+      deadlineAtMs - getCurrentNowMs() <= MIN_INTERACTIVE_HOP_TIMEOUT_MS
     ) {
       break;
-    }
-    upstreamAttempts++;
-
-    if (!attemptedProviders.includes(candidate.route.provider)) {
-      attemptedProviders.push(candidate.route.provider);
     }
 
     try {
-      let hasNextEligibleCandidate = false;
-      if (upstreamAttempts < MAX_FAILOVER_ATTEMPTS) {
-        for (let j = i + 1; j < candidates.length; j++) {
-          const next = candidates[j]!;
-          const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
-          if (failedProviderKeys.has(nextKeyId)) continue;
-          if (
-            plan.isSemanticAlias ||
-            (!next.isFallbackModel && next.model.id === plan.targetModel.id) ||
-            plan.allowFallback
-          ) {
-            hasNextEligibleCandidate = true;
-            break;
-          }
+      let response: HopResponse;
+      if (shouldHedge && upstreamAttempts === 0) {
+        const delay = hedgeDelayMs(candidate.estimatedTtftMs);
+        const { first, hedged, pending } = await raceFirstByte(dispatch, delay, signal);
+        if (hedged) triggeredDelayMs = delay;
+        pendingHedge = pending;
+        // Consume settled hops in completion order. If #2 failed first, the
+        // next iteration must account for #1 without dispatching it twice.
+        if (first.index === 1) {
+          candidates[0] = candidates[1]!;
+          candidates[1] = candidate;
+          candidate = candidates[0];
+          providerKeyId = cooldownKey(candidate.route.provider, candidate.keyLabel);
         }
+        if ('error' in first) throw first.error;
+        response = first.response;
+      } else if (pendingHedge) {
+        const other = await pendingHedge;
+        pendingHedge = undefined;
+        if ('error' in other) throw other.error;
+        response = other.response;
+      } else {
+        response = await dispatch(i, signal);
       }
-      const slowTtfbMs =
-        candidate.model.id === 'nvidia/nemotron-3.5-super-vl:free'
-          ? 45_000
-          : candidate.model.id === 'nvidia/nemotron-3.5-lightning:free' ||
-              candidate.model.id === 'reflection/beam-contributor'
-            ? 40_000
-            : undefined;
-      const isHeavyGemini =
-        candidate.model.category === 'reasoning' ||
-        Boolean(request.reasoning_effort) ||
-        candidate.model.id === 'google/gemini-4-hydrogen';
-      const baseCandidateTtfbTimeoutMs =
-        ttfbTimeoutMs ??
-        (hasNextEligibleCandidate
-          ? plan.routeTier === 'trivial' ||
-            (candidate.model.category === 'fast' && !request.reasoning_effort)
-            ? FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS
-            : FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS
-          : candidate.route.provider === 'google-ai-studio'
-            ? isHeavyGemini
-              ? REASONING_GEMINI_TTFB_TIMEOUT_MS
-              : DEFAULT_GEMINI_TTFB_TIMEOUT_MS
-            : slowTtfbMs !== undefined
-              ? slowTtfbMs
-              : candidate.model.category === 'reasoning' || Boolean(request.reasoning_effort)
-                ? REASONING_UPSTREAM_TTFB_TIMEOUT_MS
-                : DEFAULT_UPSTREAM_TTFB_TIMEOUT_MS);
-      const candidateTtfbTimeoutMs =
-        remainingDeadlineMs !== undefined
-          ? Math.max(MIN_INTERACTIVE_HOP_TIMEOUT_MS, Math.min(baseCandidateTtfbTimeoutMs, remainingDeadlineMs))
-          : baseCandidateTtfbTimeoutMs;
-      const hopStartedAtMs = getCurrentNowMs();
-      const upstream = await dispatchToUpstream({
-        route: candidate.route,
-        servedModelId: candidate.model.id,
-        maxOutputTokens: candidate.model.maxOutputTokens,
-        request: {
-          ...request,
-          zdrRequired: plan.zdrOnly,
-          model: candidate.route.upstreamModelId,
-        },
-        env,
-        apiKey: candidate.apiKey,
-        ...(userId ? { userId } : {}),
-        ...(signal ? { signal } : {}),
-        ttfbTimeoutMs: candidateTtfbTimeoutMs,
-        ...(deadlineAtMs !== undefined ? { deadlineAtMs } : {}),
-        fetchImpl,
-        nowMs: hopStartedAtMs,
-        now: getCurrentNowMs,
-      });
-
+      const { upstream, hopStartedAtMs } = response;
       const responseObservedAtMs =
         upstream.rateLimitObservedAtMs ??
         upstream.rateLimitHints?.observedAtMs ??
@@ -3221,6 +3286,7 @@ export async function executeRoutedInference(options: {
         ...(plan.comboSlug ? { comboSlug: plan.comboSlug } : {}),
         ...(plan.neverStop ? { neverStop: true } : {}),
         queuedMs,
+        ...(triggeredDelayMs !== undefined ? { hedgeDelayMs: triggeredDelayMs } : {}),
         attemptStartedAtMs: upstream.attemptStartedAtMs ?? hopStartedAtMs,
       };
     } catch (err) {
@@ -3292,27 +3358,9 @@ export async function executeRoutedInference(options: {
         err.status === 401 ||
         err.status === 403 ||
         Boolean(maintenanceReason);
-      let hasEligibleNext = false;
-      if (
-        (isGlobalFailoverStatus || isRouteLevel4xxFailover) &&
-        upstreamAttempts < MAX_FAILOVER_ATTEMPTS
-      ) {
-        for (let j = i + 1; j < candidates.length; j++) {
-          const next = candidates[j]!;
-          const nextKeyId = `${next.route.provider}:${next.keyLabel}`;
-          if (failedProviderKeys.has(nextKeyId)) continue;
-          if (willExhaustProviderKey && nextKeyId === providerKeyId) continue;
-          if (
-            plan.isSemanticAlias ||
-            (!next.isFallbackModel && next.model.id === plan.targetModel.id) ||
-            plan.allowFallback
-          ) {
-            hasEligibleNext = true;
-            break;
-          }
-        }
-      }
-      const canFailoverToNext = hasEligibleNext;
+      const canFailoverToNext = Boolean(pendingHedge) ||
+        ((isGlobalFailoverStatus || isRouteLevel4xxFailover) &&
+          hasNext(i, willExhaustProviderKey ? providerKeyId : undefined));
 
       // V3.2 Smart Micro-Queue (<=4s): when pinned/last-resort hits 429 with retryAfter <= 4s and no
       // other uncooled candidate exists, perform at most 1 bounded wait within remaining deadline &

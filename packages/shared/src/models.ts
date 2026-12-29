@@ -5369,6 +5369,9 @@ let _aliasById: Map<string, SemanticAlias> | null = null;
 function getModelByIdMap(): Map<string, WiresealModel> {
   if (!_modelById) {
     _modelById = new Map<string, WiresealModel>(ALL_MODELS.map((m) => [m.id, m]));
+    // A fixed shorthand, never a semantic alias that can select unrelated models.
+    const deepseek = _modelById.get('deepseek/deepseek-v4.1-flash-1214');
+    if (deepseek) _modelById.set('deepseek/deepseek-v4.1', deepseek);
   }
   return _modelById;
 }

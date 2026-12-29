@@ -2,7 +2,7 @@
 name: wireseal-gateway
 description: Configure, query, and cryptographically verify zero-card $0.00 recurring AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway with 0% BYOK markup and Ed25519 receipts. Use when setting up free AI models, connecting coding agents, or verifying Wireseal receipts.
 metadata:
-  version: "5.3.1"
+  version: "5.4.0"
   homepage: "https://wireseal.dev"
 ---
 
@@ -15,7 +15,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 105 models (57 LLMs and 48 media and decision models) across 45 providers, with 33 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
 Sign in with GitHub, Google, or X OAuth. Email magic links are also available. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai). Create a key at https://wireseal.dev/keys and store it in `WIRESEAL_API_KEY`. Keep secrets out of prompts and source control.
 
-Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true` to diagnose outages.
+Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Preview your eligible chat routes and exclusions with authenticated GET /v1/route/explain?model=wireseal/never-stop:fast or POST /v1/route/explain. With :fast, a slow first response can trigger a second eligible request. Both attempts may consume upstream quota. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true` to diagnose outages.
 When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProviderInfo entries. Optional status is the upstream HTTP status and kind is one of rate_limited, quota_exhausted, timeout, upstream_error. Respect `Retry-After` and per-provider cooldowns. On `503 model_offline`, check status before reconnecting a credential.
 
 ## Public Endpoints

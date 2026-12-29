@@ -1125,7 +1125,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           };
         }>;
       };
-      expect(getJson.version).toBe('5.3.1');
+      expect(getJson.version).toBe('5.4.0');
       expect(getJson.protocolVersion).toBe('2025-03-26');
       expect(getJson.oauthProtectedResource).toBe(
         'http://api.wireseal.dev/.well-known/oauth-protected-resource',
@@ -1148,7 +1148,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         result: { protocolVersion: string; serverInfo: { version: string } };
       };
       expect(initJson.result.protocolVersion).toBe('2025-03-26');
-      expect(initJson.result.serverInfo.version).toBe('5.3.1');
+      expect(initJson.result.serverInfo.version).toBe('5.4.0');
 
       const notifRes = await app.request(
         'http://api.wireseal.dev/mcp',
@@ -1829,7 +1829,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
       }
 
-      // 2. GET /mcp exposes annotations, version 5.3.1, and oauthProtectedResource URL
+      // 2. GET /mcp exposes annotations, version 5.4.0, and oauthProtectedResource URL
       const infoRes = await app.request('https://api.wireseal.dev/mcp', {}, env);
       expect(infoRes.status).toBe(200);
       const infoJson = (await infoRes.json()) as {
@@ -1840,7 +1840,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           annotations: (typeof expectedAnnotations)[keyof typeof expectedAnnotations];
         }>;
       };
-      expect(infoJson.version).toBe('5.3.1');
+      expect(infoJson.version).toBe('5.4.0');
       expect(infoJson.oauthProtectedResource).toBe(
         'https://api.wireseal.dev/.well-known/oauth-protected-resource',
       );

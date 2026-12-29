@@ -28,6 +28,7 @@ import { messagesRoute } from './routes/messages.js';
 import { modelsRoute } from './routes/models.js';
 import { openaiResponsesRoute } from './routes/openai-responses.js';
 import { receiptsRoute } from './routes/receipts.js';
+import { routeExplainRoute } from './routes/route-explain.js';
 import { sandboxRoute } from './routes/sandbox.js';
 import { statusRoute } from './routes/status.js';
 import { transparencyRoute } from './routes/transparency.js';
@@ -383,6 +384,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
             models: '/v1/models',
             observatory: '/v1/observatory',
             chat_completions: '/v1/chat/completions',
+            route_explain: '/v1/route/explain',
             responses: '/v1/responses',
             messages: '/v1/messages',
             decisions: '/v1/decisions',
@@ -459,6 +461,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     .route('/', healthRoute)
     .route('/', modelsRoute)
     .route('/', chatCompletionsRoute)
+    .route('/', routeExplainRoute)
     .route('/', openaiResponsesRoute)
     .route('/', messagesRoute)
     .route('/', receiptsRoute)

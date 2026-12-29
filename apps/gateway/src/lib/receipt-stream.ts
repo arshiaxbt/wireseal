@@ -60,6 +60,7 @@ export interface ReceiptHeaderInput {
   readonly routeTier?: RouteComplexityTier;
   readonly routeReason?: string;
   readonly queuedMs?: number;
+  readonly hedgeDelayMs?: number;
   readonly neverStopActive?: boolean;
   /** V5.0 power-feature response headers */
   readonly cacheStatus?: EdgeCacheHeaderStatus;
@@ -111,6 +112,10 @@ export function buildWiresealHeaders(input: ReceiptHeaderInput): Record<string, 
   }
   if (typeof input.queuedMs === 'number' && input.queuedMs > 0) {
     headers[WIRESEAL_HEADERS.QUEUED_MS] = String(Math.round(input.queuedMs));
+  }
+  if (input.hedgeDelayMs !== undefined) {
+    headers[WIRESEAL_HEADERS.HEDGED] = 'true';
+    headers[WIRESEAL_HEADERS.HEDGE_DELAY_MS] = String(input.hedgeDelayMs);
   }
   if (input.failoverReason && (input.failoverCount ?? 0) > 0) {
     headers[WIRESEAL_HEADERS.FAILOVER_REASON] = input.failoverReason;

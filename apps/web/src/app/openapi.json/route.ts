@@ -33,6 +33,8 @@ const ALL_WIRESEAL_RESPONSE_HEADER_NAMES = [
   WIRESEAL_HEADERS.ROUTE_TIER,
   WIRESEAL_HEADERS.ROUTE_REASON,
   WIRESEAL_HEADERS.QUEUED_MS,
+  WIRESEAL_HEADERS.HEDGED,
+  WIRESEAL_HEADERS.HEDGE_DELAY_MS,
   WIRESEAL_HEADERS.FAILOVER_REASON,
   WIRESEAL_HEADERS.NEVER_STOP_ACTIVE,
   WIRESEAL_HEADERS.CACHE,
@@ -129,9 +131,7 @@ export async function GET() {
     'x-known-models': knownModels,
   });
 
-  const v50RequestParameters = [
-    { $ref: '#/components/parameters/IdempotencyKey' },
-    { $ref: '#/components/parameters/PersistReceiptHeader' },
+  const routingParameters = [
     { $ref: '#/components/parameters/ZdrHeader' },
     { $ref: '#/components/parameters/NeverStopHeader' },
     { $ref: '#/components/parameters/RedactHeader' },
@@ -145,12 +145,35 @@ export async function GET() {
     { $ref: '#/components/parameters/ProviderOnlyHeader' },
     { $ref: '#/components/parameters/SortHeader' },
   ];
+  const v50RequestParameters = [
+    { $ref: '#/components/parameters/IdempotencyKey' },
+    { $ref: '#/components/parameters/PersistReceiptHeader' },
+    ...routingParameters,
+  ];
 
   const inferenceResponseHeaders = buildHeaderRefs(ALL_WIRESEAL_RESPONSE_HEADER_NAMES);
   const mediaResponseHeaders = buildHeaderRefs(MEDIA_WIRESEAL_RESPONSE_HEADER_NAMES);
   const errorContent = {
     'application/json': {
       schema: { $ref: '#/components/schemas/ErrorResponse' },
+    },
+  };
+
+  const explainOperation = {
+    tags: ['Inference'],
+    summary: 'Preview eligible and skipped chat routes without running inference',
+    security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
+    responses: {
+      '200': {
+        description: 'Ordered routes for the caller, including flag state and reasons for exclusions.',
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/RouteExplanation' } } },
+      },
+      '401': { description: 'Authentication required.', content: errorContent },
+      '403': { description: 'Insufficient inference or model scope.', content: errorContent },
+      '404': { description: 'Unknown model or combo.', content: errorContent },
+      '422': { description: 'No eligible ZDR route or conflicting modifiers.', content: errorContent },
+      '429': { description: 'All connected ZDR routes are cooling down.', content: errorContent },
+      '503': { description: 'Route explanation disabled or ZDR routes offline.', content: errorContent },
     },
   };
 
@@ -463,6 +486,14 @@ export async function GET() {
             'Optional smooth-queue delay in milliseconds applied before upstream dispatch when avoiding burst 429s.',
           schema: { type: 'integer', minimum: 0 },
         },
+        [WIRESEAL_HEADERS.HEDGED]: {
+          description: 'A second eligible request started before the first valid response.',
+          schema: { type: 'boolean' },
+        },
+        [WIRESEAL_HEADERS.HEDGE_DELAY_MS]: {
+          description: 'Delay in milliseconds before dispatching the parallel request.',
+          schema: { type: 'integer', minimum: 1200, maximum: 4500 },
+        },
         [WIRESEAL_HEADERS.FAILOVER_REASON]: {
           description:
             'Structured cause of an OmniRoute failover hop (e.g. rate_limit_429, payment_required_402, concurrency_limit, upstream_5xx, timeout).',
@@ -772,6 +803,55 @@ export async function GET() {
             catalog_filter: { type: 'string', enum: ['all', 'usable_only'] },
             total_live_models: { type: 'integer', minimum: 0 },
             providers: { type: 'object', additionalProperties: { type: 'object' } },
+          },
+        },
+        RouteExplanation: {
+          type: 'object',
+          required: ['requestedModel', 'modifiers', 'featureFlagState', 'eligibleCandidates', 'skippedCandidates'],
+          properties: {
+            requestedModel: { type: 'string' },
+            modifiers: { type: 'object', additionalProperties: { type: 'boolean' } },
+            featureFlagState: {
+              type: 'object',
+              properties: {
+                hedgingEnabled: { type: 'boolean' },
+                killSwitchedProviders: { type: 'array', items: { type: 'string', enum: providerIdEnum } },
+                killSwitchedProviderCount: { type: 'integer' },
+              },
+            },
+            hedgeDelayMs: { type: 'integer' },
+            error: {
+              type: 'object',
+              properties: { code: { type: 'string' }, status: { type: 'integer' } },
+            },
+            eligibleCandidates: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  provider: { type: 'string', enum: providerIdEnum },
+                  model: { type: 'string' },
+                  upstreamModel: { type: 'string' },
+                  tier: { type: 'string', description: 'Wireseal proof tier.' },
+                  quotaSource: { type: 'string' },
+                  privacyPolicy: { type: 'string' },
+                  healthState: { type: 'string' },
+                  estimatedTtftMs: { type: ['number', 'null'] },
+                  hedgeEligible: { type: 'boolean' },
+                },
+              },
+            },
+            skippedCandidates: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  provider: { type: 'string', enum: providerIdEnum },
+                  upstreamModel: { type: 'string' },
+                  reason: { type: 'string', examples: ['zdr_excluded', 'killed_by_flag', 'cooldown'] },
+                },
+              },
+            },
           },
         },
         ChatCompletionRequest: {
@@ -2509,6 +2589,39 @@ export async function GET() {
           },
         },
       },
+      '/v1/route/explain': {
+        get: {
+          ...explainOperation,
+          parameters: [
+            {
+              name: 'model', in: 'query', required: true,
+              description: 'Chat model, alias, chain or saved combo with optional routing modifiers.',
+              schema: { type: 'string', example: 'wireseal/never-stop:fast' },
+            },
+            ...routingParameters,
+          ],
+        },
+        post: {
+          ...explainOperation,
+          parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, ...routingParameters],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['model'],
+                  properties: {
+                    model: { type: 'string', minLength: 1, maxLength: 512 },
+                    messages: { type: 'array', items: { $ref: '#/components/schemas/ChatMessage' } },
+                    provider: { $ref: '#/components/schemas/ProviderRoutingPreferences' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       '/v1/chat/completions': {
         post: {
           tags: ['Inference'],
@@ -4030,6 +4143,8 @@ export async function GET() {
     'post /v1/sandbox/messages': 'createSandboxAnthropicMessage',
     'post /v1/sandbox/responses': 'createSandboxResponse',
     'post /v1/chat/completions': 'createChatCompletion',
+    'get /v1/route/explain': 'getRouteExplanation',
+    'post /v1/route/explain': 'explainChatRoute',
     'post /v1/responses': 'createResponse',
     'post /v1/messages': 'createAnthropicMessage',
     'post /v1/messages/count_tokens': 'countAnthropicMessageTokens',

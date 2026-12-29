@@ -294,7 +294,9 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '- **`:online`** (`X-Wireseal-Online: true`): Live zero-key web search grounding injected into prompt context. Fail-closed conflict with `:zdr` unless explicitly overridden.',
       '- **`:never-stop`** (`X-Wireseal-Never-Stop: true`): Cross-provider peer failover for pinned models when primary routes hit `429` rate limits or transient `5xx` outages.',
       '- **`:compact`** (`X-Wireseal-Compact: true`): Deterministic prompt context compaction for long conversation threads.',
-      '- **`:fast`** / **`:fallback`**: Latency-prioritized route ordering or controlled alias fallback.',
+      '- **`:fast`** prioritizes low latency and may start a second eligible route before the first valid response. Both requests can consume upstream quota. The gateway cancels the loser.',
+      '- **`:fallback`** allows fallback to another model.',
+      '- Preview eligible chat routes with authenticated `GET /v1/route/explain?model=wireseal/never-stop:fast` or `POST /v1/route/explain` without running inference.',
     ].join('\n'),
   },
   sandbox: {

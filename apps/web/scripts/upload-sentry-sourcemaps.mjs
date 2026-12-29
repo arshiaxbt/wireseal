@@ -5,7 +5,7 @@
  *
  * 1. If `SENTRY_AUTH_TOKEN` is available (from environment or repo-root `.env.sentry.local`),
  *    injects Sentry debug IDs and uploads client `.map` files from `.open-next/assets/_next/static`
- *    to Sentry (`arshia-lr/wireseal`) under the matching release (`5.3.1`).
+ *    to Sentry (`arshia-lr/wireseal`) under the matching release (`5.4.0`).
  * 2. Unconditionally deletes EVERY `.map` file under `.open-next/assets` BEFORE `wrangler deploy`
  *    so raw source maps are NEVER served publicly from Cloudflare Workers Assets.
  */
@@ -84,7 +84,7 @@ async function resolveSentryConfig() {
   const authToken = (process.env.SENTRY_AUTH_TOKEN || localEnv.SENTRY_AUTH_TOKEN || '').trim();
   const org = (process.env.SENTRY_ORG || localEnv.SENTRY_ORG || 'arshia-lr').trim();
   const project = (process.env.SENTRY_PROJECT || localEnv.SENTRY_PROJECT || 'wireseal').trim();
-  const release = (process.env.SENTRY_RELEASE || localEnv.SENTRY_RELEASE || '5.3.1').trim();
+  const release = (process.env.SENTRY_RELEASE || localEnv.SENTRY_RELEASE || '5.4.0').trim();
   return { authToken, org, project, release };
 }
 

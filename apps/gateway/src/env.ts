@@ -70,6 +70,7 @@ export interface ServiceBindingLike {
  */
 export interface GatewayBindings {
   ENVIRONMENT?: string;
+  FEATUREFLIP_SERVER_KEY?: string;
   ALLOW_EPHEMERAL_SIGNING_KEY?: string;
   RECEIPT_STORE_DRIVER?: string;
   readonly RECEIPT_PERSIST_SAMPLE_RATE?: string;

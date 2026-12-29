@@ -222,6 +222,9 @@ importers:
 
   apps/gateway:
     dependencies:
+      '@featureflip/edge':
+        specifier: ^2.20.2
+        version: 2.20.2
       '@wireseal/db':
         specifier: workspace:*
         version: link:../../packages/db
@@ -1155,6 +1158,10 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@featureflip/edge@2.20.2':
+    resolution: {integrity: sha512-qy1xth5gog8WCD/TWbT+RCpp7V7rT91yo9YizXhT66gzfP/PNGe+4+lwa5BvjzVW/XsP2RdKhKuNvW0s98HkYg==}
+    engines: {node: '>=20.19.0'}
 
   '@floating-ui/core@1.8.1':
     resolution: {integrity: sha512-ICELHXRERaMRzWhB8/3NbOyS+2C/bCmb1xblaZnXoI8Uv5L1vRLtw7ZHKKWC3OXstsWfBxQQRYFWnJbE4pR1lA==}
@@ -6036,6 +6043,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@featureflip/edge@2.20.2': {}
 
   '@floating-ui/core@1.8.1':
     dependencies:

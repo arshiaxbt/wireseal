@@ -575,7 +575,7 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
   });
 
   describe('3. Wireseal V5.0 Machine Docs Parity', () => {
-    it('serves OpenAPI 3.1 v5.3.1 with V5 headers, provider routing, /api/keys, /v1/observatory, and /v1/account/cooldowns/clear', async () => {
+    it('serves OpenAPI 3.1 v5.4.0 with V5 headers, provider routing, /api/keys, /v1/observatory, and /v1/account/cooldowns/clear', async () => {
       const res = await getOpenApi();
       expect(res.status).toBe(200);
       const spec = (await res.json()) as {
@@ -584,8 +584,12 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
         paths: Record<string, Record<string, unknown>>;
       };
 
-      expect(spec.info.version).toBe('5.3.1');
-      expect(spec.info.title).toContain('V5.3');
+      expect(spec.info.version).toBe('5.4.0');
+      expect(spec.info.title).toContain('V5.4');
+      expect(spec.paths['/v1/route/explain']?.get).toBeDefined();
+      expect(spec.paths['/v1/route/explain']?.post).toBeDefined();
+      expect(spec.components.headers[WIRESEAL_HEADERS.HEDGED]).toBeDefined();
+      expect(spec.components.headers[WIRESEAL_HEADERS.HEDGE_DELAY_MS]).toBeDefined();
       expect(spec.components.headers[WIRESEAL_HEADERS.CACHE]).toBeDefined();
       expect(spec.components.headers[WIRESEAL_HEADERS.CACHE_READ_TOKENS]).toBeDefined();
       expect(spec.components.headers[WIRESEAL_HEADERS.REDACTED_COUNT]).toBeDefined();
@@ -612,10 +616,11 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       const llms = await llmsRes.text();
       const llmsFull = await llmsFullRes.text();
 
-      expect(llms).toContain('5.3.1');
-      expect(llmsFull).toContain('5.3.1');
+      expect(llms).toContain('5.4.0');
+      expect(llmsFull).toContain('5.4.0');
 
       for (const doc of [llms, llmsFull]) {
+        expect(doc).toContain('/v1/route/explain');
         expect(doc).toContain(':redact');
         expect(doc).toContain(':compact');
         expect(doc).toContain(':cache');
@@ -629,7 +634,7 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       const serverJson = JSON.parse(
         readFileSync(resolve(import.meta.dirname, '../../../public/server.json'), 'utf8'),
       ) as { version: string; description: string };
-      expect(serverJson.version).toBe('5.3.1');
+      expect(serverJson.version).toBe('5.4.0');
       expect(serverJson.description.length).toBeLessThanOrEqual(100);
       expect(serverJson.description).toContain('Ed25519');
     });

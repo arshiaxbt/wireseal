@@ -154,7 +154,7 @@ function published({ env }: Fixture) {
 }
 
 describe('scheduled work with degraded KV', () => {
-  it.each(['scheduled', 'direct'])('reflects provider pauses in %s status without pruning health', async mode => {
+  it.each(['scheduled', 'direct'])('keeps a short pause out of %s status so it can expire before the next compaction', async mode => {
     const options = await fixture();
     const kv = options.env.GATEWAY_KV;
     const solo = ALL_MODELS.find(m => m.routes.length === 1)!;
@@ -173,8 +173,10 @@ describe('scheduled work with degraded KV', () => {
     };
     const during = await publish(NOW);
     expect(read.mock.calls.filter(([key]) => key === KV_PROVIDER_MANUAL_PAUSES_KEY)).toHaveLength(1);
-    expect(during[solo.id]).toMatchObject({ liveAvailable: false, verificationState: 'offline' });
-    expect(during[multi.id].activeProvider).not.toBe(primary.provider);
+    // Gateway routing and status and the web directory apply pauses on read.
+    // Caching a model-wide offline flag would outlive the one-minute pause.
+    expect(during[solo.id].liveAvailable).toBe(true);
+    expect(during[multi.id].activeProvider).toBe(primary.provider);
     expect(during[multi.id].liveAvailable).toBe(true);
     const after = await publish(pause.expiresAtMs);
     expect(after[solo.id].liveAvailable).toBe(true);

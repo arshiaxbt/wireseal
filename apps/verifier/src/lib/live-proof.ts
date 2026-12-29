@@ -551,7 +551,7 @@ export async function executeLiveProof(
               new Map([[model.id, challenge]]),
               updatedAt,
               Date.parse(checkedAt),
-              { current, pauses },
+              current,
             );
           }
         } catch {

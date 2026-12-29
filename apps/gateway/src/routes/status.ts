@@ -2,6 +2,7 @@
 import { closeWiresealDb, createHyperdriveDb, createNeonHttpDb } from '@wireseal/db';
 import {
   ALL_MODELS,
+  catalogAgeWithin,
   createEmptyPassiveModelMetrics,
   challengeVerificationState,
   PROVIDER_RATE_WINDOW_DEFAULTS,
@@ -207,130 +208,91 @@ export const statusRoute = new Hono<AppEnv>()
     const hasFreshV3Snapshot =
       hasV3Snapshot &&
       effectiveUpdatedAtMs !== null &&
-      nowMs - effectiveUpdatedAtMs <= MODELS_STATUS_MAX_AGE_MS;
+      catalogAgeWithin(effectiveUpdatedAtMs, nowMs, MODELS_STATUS_MAX_AGE_MS);
 
-    let source: 'kv-snapshot' | 'live-fallback' = hasFreshV3Snapshot
-      ? 'kv-snapshot'
-      : 'live-fallback';
+    const source = hasFreshV3Snapshot ? 'kv-snapshot' : 'live-fallback';
     const records: ModelStatusRecord[] = [];
 
-    if (hasFreshV3Snapshot) {
-      for (const model of ALL_MODELS) {
-        const entry = statusMap.get(model.id);
-        if (entry?.v3Record) {
-          records.push({
-            ...entry.v3Record,
-            verificationState: entry.v3Record.verificationState === 'challenge-verified'
-              ? challengeVerificationState(entry.v3Record.trustScore, entry.v3Record.challengeReceiptAt ?? entry.v3Record.latestReceiptAt, nowMs)
-              : entry.v3Record.verificationState,
-            hourly24h: entry.v3Record.hourly24h ?? [],
-          });
-        } else {
-          records.push({
-            modelId: model.id,
-            liveAvailable: true,
-            verificationState: 'catalog-live',
-            trustScore: null,
-            passive: createEmptyPassiveModelMetrics(),
-            quantization: null,
-            latestReceiptId: null,
-            latestReceiptAt: null,
-            activeProvider: model.routes[0]!.provider,
-            hourly24h: [],
-          });
-        }
-      }
-    } else {
-      source = 'live-fallback';
-      const [catalogSync, activeOutages, healthSnapshot, windowSummary] = await Promise.all([
-        fetchLiveMultiProviderCatalogSync({
-          env: c.env,
-          fetchImpl: runtime.fetchImpl,
-          nowMs,
-          onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-        }),
-        readActiveProviderOutages(c.env, nowMs),
-        readModelHealthSnapshot(c.env, nowMs),
-        receiptStore?.getCompactionWindowSummary24h
+    // A one-model proof can be the first KV write. Reconcile missing entries
+    // and current pauses without triggering network probes or D1 scans on a hit.
+    const [catalogSync, activeOutages, healthSnapshot, windowSummary] = await Promise.all([
+      hasFreshV3Snapshot
+        ? readCachedCatalogSyncV2(c.env, nowMs)
+        : fetchLiveMultiProviderCatalogSync({
+            env: c.env,
+            fetchImpl: runtime.fetchImpl,
+            nowMs,
+            onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+          }),
+      readActiveProviderOutages(c.env, nowMs),
+      readModelHealthSnapshot(c.env, nowMs),
+      !hasFreshV3Snapshot && receiptStore?.getCompactionWindowSummary24h
+        ? receiptStore.getCompactionWindowSummary24h(since24hIso).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    let passiveMetrics: Record<string, PassiveModelMetrics> =
+      windowSummary?.passiveByModel ?? {};
+    let hourlyMetrics: Record<string, readonly HourlyMetricBucket[]> =
+      windowSummary?.hourlyByModel ?? {};
+
+    if (!hasFreshV3Snapshot && !windowSummary && receiptStore) {
+      const [fallbackPassive, fallbackHourly] = await Promise.all([
+        receiptStore
+          .getPassiveMetrics24h(since24hIso)
+          .catch((): Record<string, PassiveModelMetrics> => ({})),
+        receiptStore.getHourlyMetrics24h
           ? receiptStore
-              .getCompactionWindowSummary24h(since24hIso)
-              .catch(() => null)
-          : Promise.resolve(null),
+              .getHourlyMetrics24h(since24hIso)
+              .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
+          : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
       ]);
+      passiveMetrics = fallbackPassive;
+      hourlyMetrics = fallbackHourly;
+    }
 
-      let passiveMetrics: Record<string, PassiveModelMetrics> =
-        windowSummary?.passiveByModel ?? {};
-      let hourlyMetrics: Record<string, readonly HourlyMetricBucket[]> =
-        windowSummary?.hourlyByModel ?? {};
-
-      if (!windowSummary && receiptStore) {
-        const [fallbackPassive, fallbackHourly] = await Promise.all([
-          receiptStore
-            .getPassiveMetrics24h(since24hIso)
-            .catch((): Record<string, PassiveModelMetrics> => ({})),
-          receiptStore.getHourlyMetrics24h
-            ? receiptStore
-                .getHourlyMetrics24h(since24hIso)
-                .catch((): Record<string, readonly HourlyMetricBucket[]> => ({}))
-            : Promise.resolve<Record<string, readonly HourlyMetricBucket[]>>({}),
-        ]);
-        passiveMetrics = fallbackPassive;
-        hourlyMetrics = fallbackHourly;
+    for (const model of ALL_MODELS) {
+      const record = hasFreshV3Snapshot ? statusMap.get(model.id)?.v3Record : undefined;
+      const health = healthSnapshot?.models[model.id];
+      const pruned = health && (health.state === 'pruned' ||
+        (health.totalRoutes > 0 && health.healthyRoutes === 0));
+      const eligible = (route: (typeof model.routes)[number]) =>
+        health?.routes[`${route.provider}:${route.upstreamModelId}`]?.state !== 'pruned' &&
+        (catalogSync
+          ? isRouteLiveAvailable(route, catalogSync, activeOutages, nowMs)
+          : !activeOutages.has(route.provider));
+      const previous = record && model.routes.find(r => r.provider === record.activeProvider && eligible(r));
+      const activeRoute = previous ?? model.routes.find(eligible);
+      const liveAvailable = Boolean(
+        activeRoute && !pruned && record?.liveAvailable !== false && record?.verificationState !== 'offline' &&
+        (!catalogSync || isModelLiveAvailable(model, catalogSync, activeOutages, nowMs)),
+      );
+      const passive = record?.passive ?? passiveMetrics[model.id] ?? createEmptyPassiveModelMetrics();
+      let verificationState: VerificationState;
+      if (!liveAvailable) {
+        verificationState = 'offline';
+      } else if (record && previous) {
+        verificationState = record.verificationState === 'challenge-verified'
+          ? challengeVerificationState(record.trustScore, record.challengeReceiptAt ?? record.latestReceiptAt, nowMs)
+          : record.verificationState;
+      } else {
+        verificationState = passive.observedCalls24h > 0 ? 'traffic-observed' : 'catalog-live';
       }
 
-      for (const model of ALL_MODELS) {
-        const healthEntry = healthSnapshot?.models[model.id];
-        const healthPruned =
-          healthEntry !== undefined &&
-          (healthEntry.state === 'pruned' ||
-            (healthEntry.totalRoutes > 0 && healthEntry.healthyRoutes === 0));
-        const isHealthyRoute = (r: (typeof model.routes)[number]) =>
-          healthEntry?.routes[`${r.provider}:${r.upstreamModelId}`]?.state !== 'pruned' &&
-          isRouteLiveAvailable(r, catalogSync, activeOutages, nowMs);
-        const allRoutesPrunedInHealth =
-          healthEntry !== undefined &&
-          model.routes.length > 0 &&
-          model.routes.every(
-            (r) => healthEntry.routes[`${r.provider}:${r.upstreamModelId}`]?.state === 'pruned',
-          );
-        const liveAvailable =
-          !healthPruned &&
-          !allRoutesPrunedInHealth &&
-          isModelLiveAvailable(model, catalogSync, activeOutages, nowMs) &&
-          (!healthEntry || model.routes.some(isHealthyRoute));
-        const passive = passiveMetrics[model.id] ?? createEmptyPassiveModelMetrics();
-        const quantization = catalogSync.quantization[model.id] ?? null;
-        const hourly24h = (hourlyMetrics[model.id] ?? []).slice(-24);
-
-        let verificationState: VerificationState;
-        if (!liveAvailable) {
-          verificationState = 'offline';
-        } else if (passive.observedCalls24h > 0) {
-          verificationState = 'traffic-observed';
-        } else {
-          verificationState = 'catalog-live';
-        }
-
-        const activeRoute =
-          model.routes.find(isHealthyRoute) ??
-          model.routes.find(
-            (r) => healthEntry?.routes[`${r.provider}:${r.upstreamModelId}`]?.state !== 'pruned',
-          ) ??
-          model.routes[0]!;
-
-        records.push({
-          modelId: model.id,
-          liveAvailable,
-          verificationState,
-          trustScore: null, // Honest V3.0 invariant: NEVER fabricate 85/100 without real challenge proof!
-          passive,
-          quantization,
-          latestReceiptId: null,
-          latestReceiptAt: passive.lastObservedAt,
-          activeProvider: activeRoute.provider,
-          hourly24h,
-        });
-      }
+      records.push({
+        ...record,
+        modelId: model.id,
+        liveAvailable,
+        verificationState,
+        // A provider change cannot transfer the previous provider's proof.
+        trustScore: liveAvailable && previous ? record?.trustScore ?? null : null,
+        passive,
+        quantization: record?.quantization ?? catalogSync?.quantization[model.id] ?? null,
+        latestReceiptId: record?.latestReceiptId ?? null,
+        latestReceiptAt: record ? record.latestReceiptAt : passive.lastObservedAt,
+        activeProvider: activeRoute?.provider ?? record?.activeProvider ?? model.routes[0]!.provider,
+        hourly24h: record?.hourly24h ?? (hourlyMetrics[model.id] ?? []).slice(-24),
+      });
     }
 
     const modelsById: Record<string, ModelStatusRecord> = {};

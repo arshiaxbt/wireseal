@@ -584,7 +584,7 @@ function resolveModelCatalogState(
 } {
   const byPriority = [...model.routes].sort((a, b) => a.priority - b.priority);
   const fallbackProvider = byPriority[0]?.provider ?? 'openrouter';
-  // As in the gateway, a paused route does not count as a checked catalog.
+  // As in the gateway, an excluded route does not count as a checked catalog.
   const sortedRoutes = byPriority.filter(route => !excluded.has(route.provider));
 
   // Resolve quantization by canonical model ID or any upstream route ID
@@ -920,15 +920,12 @@ export async function publishModelStatus(
   challenges: Map<string, ModelChallengeState>,
   updatedAt: string,
   nowMs: number,
-  live?: {
-    readonly current: readonly ModelChallengeState[];
-    readonly pauses: ReadonlySet<UpstreamProviderId>;
-  },
+  liveProofStates?: readonly ModelChallengeState[],
 ): Promise<number> {
   async function merge(candidates: readonly ModelChallengeState[]): Promise<boolean> {
     const newer = candidates.filter((state) => {
       const record = records[state.modelId];
-      if (!record) return live !== undefined;
+      if (!record) return liveProofStates !== undefined;
       if (record.challengeReceiptId === state.receiptId) return false;
       if (
         record.challengeReceiptAt &&
@@ -949,11 +946,11 @@ export async function publishModelStatus(
         // evidence tied to a current route, without inventing traffic.
         const model = ALL_MODELS.find(m => m.id === state.modelId);
         const route = model?.routes.find(r => r.provider === receipt.upstreamProvider);
-        if (!live || !route) continue;
+        if (!liveProofStates || !route) continue;
         record = {
           modelId: state.modelId,
           activeProvider: route.provider,
-          liveAvailable: !live.pauses.has(route.provider),
+          liveAvailable: true,
           verificationState: 'traffic-observed',
           passive: createEmptyPassiveModelMetrics(),
           hourly24h: [],
@@ -993,7 +990,7 @@ export async function publishModelStatus(
     const sinceIso = new Date(nowMs - DAY_MS).toISOString();
     // A cold reader should publish all known proofs in its first put. KV
     // can throttle a second write to the same key within one second.
-    if (live) await merge(live.current);
+    if (liveProofStates) await merge(liveProofStates);
     for (;;) {
       await withinKvDeadline(() => kv.put(KV_MODELS_STATUS_KEY, JSON.stringify({ updatedAt, ...records }), {
         expirationTtl: KV_MODELS_STATUS_TTL_SECONDS,
@@ -1272,13 +1269,12 @@ export async function runBatchCompaction(
       ? options.preloadedHealthSnapshot
       : parseModelsHealthSnapshot(rawHealthSnapshotJson ?? null);
 
-  // Pauses affect availability but must not be interpreted as measured failures.
+  // Reject unreadable pause state. Readers apply active pauses at request time:
+  // baking them into the routing snapshot would block recovery until the next cron.
   const manualPauses = options.preloadedManualPauses ??
     (rawManualPausesJson === undefined ? null : tryParseProviderOutagesV1(rawManualPausesJson, nowMs));
-  const excluded = new Set(
-    options.preloadedOutageProviders ?? parseActiveProviderOutagesV1(rawProviderOutagesJson ?? null, nowMs),
-  );
-  for (const provider of manualPauses ?? []) excluded.add(provider);
+  const excluded = options.preloadedOutageProviders ??
+    parseActiveProviderOutagesV1(rawProviderOutagesJson ?? null, nowMs);
 
   const records: Record<string, ModelStatusRecord> = {};
   const stateCounts: Record<VerificationState, number> = {

@@ -2,6 +2,7 @@
 import { D1ReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
+  computeTrustScore,
   encryptSecret,
   generateReceiptId,
   sha256Hex,
@@ -28,6 +29,7 @@ import {
   CATALOG_SYNC_KV_TTL_SECONDS,
   fetchLiveMultiProviderCatalogSync,
   KV_CATALOG_LIVE_KEY,
+  KV_PROVIDER_MANUAL_PAUSES_KEY,
   resetCatalogSyncCacheForTests,
   SYNCED_CATALOG_PROVIDERS,
 } from '../lib/catalog-sync.js';
@@ -816,6 +818,89 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     const healthJson = (await healthRes.json()) as { ok: boolean; version: string };
     expect(healthJson.ok).toBe(true);
     expect(healthJson.version).toBe('5.4.0');
+  });
+
+  it('uses the cached catalog for models missing from a fresh proof snapshot', async () => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    const updatedAt = '2026-12-21T12:00:00.000Z';
+    const now = Date.parse(updatedAt);
+    kv.seed(KV_CATALOG_LIVE_KEY, {
+      version: 2, fetchedAtMs: now, syncedAt: updatedAt, quantization: {},
+      providers: { coarena: { source: 'provider-offline', ids: [], syncedAt: updatedAt } },
+    });
+    const live = 'prime-intellect/intellect-4:free';
+    kv.seed(KV_MODELS_STATUS_KEY, { updatedAt, [live]: makeV3ModelRecord(live) });
+    const app = createGatewayApp({ now: () => now, fetchImpl: async () => new Response(null, { status: 503 }) });
+    const response = await app.request('http://api.wireseal.dev/v1/status', {}, env);
+    const body = await response.json() as { models: Record<string, ModelStatusRecord> };
+    expect(body.models['openai/gpt-6.2-sol']).toMatchObject({
+      liveAvailable: false, verificationState: 'offline', trustScore: null,
+    });
+    expect(body.models[live]!.passive.observedCalls24h).toBe(10);
+  });
+
+  it('rejects a future-dated status root instead of treating it as fresh for hours', async () => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    const now = Date.parse('2026-12-21T12:00:00.000Z');
+    const live = 'prime-intellect/intellect-4:free';
+    kv.seed(KV_MODELS_STATUS_KEY, { updatedAt: new Date(now + 3_600_000).toISOString(),
+      [live]: makeV3ModelRecord(live) });
+    const app = createGatewayApp({ now: () => now, fetchImpl: async () => new Response(null, { status: 503 }) });
+    const ctx = createMockExecutionContext();
+    const res = await app.request('http://api.wireseal.dev/v1/status', {}, env, ctx.executionCtx);
+    await ctx.flushWaitUntil();
+    expect(await res.json()).toMatchObject({ source: 'live-fallback' });
+  });
+
+  it.each([true, false])('applies current pauses to a fresh status (model present: %s) and releases them on expiry', async present => {
+    const kv = new MockKVNamespace();
+    const env = createBaseTestEnv({ GATEWAY_KV: kv });
+    let time = Date.parse('2026-12-21T12:00:00Z');
+    const solo = ALL_MODELS.find(m => m.routes.length === 1)!;
+    const multi = ALL_MODELS.find(m => new Set(m.routes.map(r => r.provider)).size > 1 &&
+      m.routes.every(r => r.provider !== solo.routes[0]!.provider))!;
+    const primary = [...multi.routes].sort((a, b) => a.priority - b.priority)[0]!;
+    const pause = { expiresAtMs: time + 60_000, detectedAtMs: time, reason: 'maintenance' };
+    kv.seed(KV_PROVIDER_MANUAL_PAUSES_KEY, { version: 1, providers: {
+      [solo.routes[0]!.provider]: pause, [primary.provider]: pause,
+    } });
+    kv.seed(KV_MODELS_STATUS_KEY, {
+      updatedAt: new Date(time).toISOString(),
+      [multi.id]: makeV3ModelRecord(multi.id, {
+        activeProvider: primary.provider, verificationState: 'challenge-verified',
+        trustScore: computeTrustScore({
+          proofTier: 'T1-Audited', passRate7d: 1, toolCallF1: 1, needleRecallScore: 1,
+          zeroSilentFallbackClean: true, stalenessMinutes: 0, merkleLogConsistent: true, latestProbeFailed: false,
+        }),
+      }),
+      ...(present ? { [solo.id]: makeV3ModelRecord(solo.id, { activeProvider: solo.routes[0]!.provider }) } : {}),
+    });
+    let upstreams = 0;
+    const app = createGatewayApp({
+      now: () => time, fetchImpl: async () => { upstreams++; return new Response(null, { status: 503 }); },
+    });
+    async function status() {
+      const result = await app.request('http://api.wireseal.dev/v1/status', {}, env);
+      const body = await result.json() as { source: string; models: Record<string, ModelStatusRecord> };
+      expect(body.source).toBe('kv-snapshot');
+      return body.models;
+    }
+    const during = await status();
+    expect(during[solo.id]).toMatchObject({ liveAvailable: false, verificationState: 'offline' });
+    expect(during[multi.id]!.activeProvider).not.toBe(primary.provider);
+    expect(during[multi.id]).toMatchObject({
+      liveAvailable: true, verificationState: 'traffic-observed', trustScore: null,
+    });
+    expect(during[multi.id]!.passive.observedCalls24h).toBe(10);
+    time = pause.expiresAtMs;
+    const after = await status();
+    expect(after[solo.id]!.liveAvailable).toBe(true);
+    expect(after[multi.id]).toMatchObject({
+      activeProvider: primary.provider, verificationState: 'challenge-verified',
+    });
+    expect(upstreams).toBe(0);
   });
 
   it('BUG-HIGH-05 + P0-7 + P0-2: true SWR catalog-sync (24h KV TTL + deduplicated waitUntil refresh), stale >30m /v1/status fallback, and 15s isolate caching on /v1/status & /v1/incidents', async () => {

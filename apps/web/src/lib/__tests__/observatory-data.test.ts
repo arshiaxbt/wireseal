@@ -114,6 +114,7 @@ describe('getObservatoryIntegrityRoutes', () => {
       },
     };
     const incident = {
+      id: 'incident', detail: 'evidence',
       type: 'silent-swap',
       modelId: model.id,
       provider,

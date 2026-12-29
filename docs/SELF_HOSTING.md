@@ -155,6 +155,8 @@ Next.js (`@opennextjs/cloudflare`) inlines `NEXT_PUBLIC_*` variables into static
 - **Build-time public config (`apps/web`):** `NEXT_PUBLIC_SITE_NAME`, `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_API_BASE_URL`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, and `NEXT_PUBLIC_GITHUB_URL` must be present in `apps/web/.env.production.local` (or exported in the shell) **before** running `cf:build` / `deploy:prod`, and mirrored in `apps/web/wrangler.production.local.jsonc` `vars` for server routes.
 - **Runtime secrets:** Never prefix secrets (`BETTER_AUTH_SECRET`, `WIRESEAL_BYOK_MASTER_KEY`, `DATABASE_URL`, `TURNSTILE_SECRET_KEY`, `LOOPS_API_KEY`, `RESEND_API_KEY`, or `*_CLIENT_SECRET`) with `NEXT_PUBLIC_`. Always store them with `wrangler secret put`.
 
+- If you operate your own transparency log, set `NEXT_PUBLIC_TLOG_ORIGIN` before building the web app. Use exactly the verifier's `TLOG_ORIGIN` and the gateway's `TLOG_ORIGIN` (or its `WIRESEAL_ORIGIN` fallback). This is the name on the signed checkpoint, such as `your-portal.example/transparency/v1`. Rebuild the portal whenever the log name changes.
+
 ### 4. Deploy Workspaces in Order
 
 On your **first** deployment, deploy in dependency order (`verifier` -> `gateway` -> `web`) so Cloudflare Service Bindings (`VERIFIER` and `GATEWAY`) resolve to existing Workers:

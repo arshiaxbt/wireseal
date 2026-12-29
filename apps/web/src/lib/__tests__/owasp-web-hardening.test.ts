@@ -334,17 +334,22 @@ describe('Web OWASP Hardening & OG Cache-Buster', () => {
     });
 
     it('uses redirect: manual and returns 502 on 3xx in /api/observatory and guards observatory-page-content', async () => {
-      const { response, cancelSpy } = createTrackedRedirectResponse();
-      const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-        const redirectMode = init?.redirect ?? (input instanceof Request ? input.redirect : undefined);
-        expect(redirectMode).toBe('manual');
-        return response;
+      const replies: ReturnType<typeof createTrackedRedirectResponse>[] = [];
+      const fetchMock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => {
+        const reply = createTrackedRedirectResponse();
+        replies.push(reply);
+        return reply.response;
       });
       vi.stubGlobal('fetch', fetchMock);
 
       const res = await getObservatory();
       expect(res.status).toBe(502);
-      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      // Without D1 the dashboard also requests status and incident evidence.
+      expect(replies).toHaveLength(3);
+      for (const [input, init] of fetchMock.mock.calls) {
+        expect(init?.redirect ?? (input instanceof Request ? input.redirect : undefined)).toBe('manual');
+      }
+      for (const { cancelSpy } of replies) expect(cancelSpy).toHaveBeenCalledTimes(1);
 
       const pageContentSrc = readFileSync(
         resolve(import.meta.dirname, '../../app/observatory/observatory-page-content.tsx'),

@@ -19,3 +19,8 @@ export function getPublicAppUrl(): string {
   }
   return 'https://wireseal.dev';
 }
+
+/** A checkpoint must name the log selected by this build, regardless of its transport. */
+export function getPublicTransparencyOrigin(): string {
+  return process.env.NEXT_PUBLIC_TLOG_ORIGIN?.trim() || 'wireseal.dev/transparency/v1';
+}

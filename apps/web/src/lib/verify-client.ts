@@ -14,6 +14,7 @@ import type { Ed25519PublicJwk, WiresealJwks } from '@wireseal/shared/crypto/rec
 import type { StoredCheckpoint } from '@wireseal/shared/storage/receipt-store';
 import type { WiresealReceipt, WiresealReceiptPayload } from '@wireseal/shared/headers';
 import { getPublicApiBaseUrl } from './utils';
+import { getPublicTransparencyOrigin } from './public-env';
 import { publicSigningKeys } from './public-jwks';
 
 const ED25519_ALGORITHM = { name: 'Ed25519' } as const;
@@ -898,9 +899,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
 
     // 1. Verify inline supplied signed checkpoint + inclusion proof first (avoids false failure
     //    when the public /v1/transparency/checkpoint edge cache lags behind a freshly minted proof).
+    const origin = getPublicTransparencyOrigin();
     const suppliedProof = supplied?.merkleProof;
     if (suppliedProof && suppliedProof.checkpointNote && candidates.length > 0) {
-      const origin = 'wireseal.dev/transparency/v1';
       let verifiedSuppliedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
       for (const jwk of candidates) {
         try {
@@ -1012,7 +1013,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
         const res = await verifyCheckpoint(
           checkpointNote,
           jwk,
-          'wireseal.dev/transparency/v1',
+          origin,
         );
         if (res.valid) {
           verifiedCp = res;

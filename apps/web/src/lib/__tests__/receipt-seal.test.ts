@@ -34,7 +34,7 @@ const id = 'rcpt_KyotoProofFixture01';
 const origin = 'wireseal.dev/transparency/v1';
 const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 
-async function signed(mismatch = false) {
+async function signed(mismatch = false, logOrigin = origin) {
   const keys = await generateEd25519KeyPair(true);
   const jwk = await exportPublicJwk(keys.publicKey, 'kyoto-test');
   const jwks = { keys: [jwk] };
@@ -62,7 +62,7 @@ async function signed(mismatch = false) {
   const leaves = [await hashLeaf('left'), leaf, await hashLeaf('right')];
   const rootHash = await computeMerkleRoot(leaves);
   const checkpoint = await signCheckpoint(
-    { origin, treeSize: leaves.length, rootHash },
+    { origin: logOrigin, treeSize: leaves.length, rootHash },
     keys.privateKey,
     jwk.kid,
   );
@@ -87,6 +87,7 @@ async function signed(mismatch = false) {
 afterEach(() => {
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   resetClientJwksCacheForTests();
 });
 
@@ -94,6 +95,27 @@ const render = (proof: BrowserProof | null) =>
   renderToStaticMarkup(React.createElement(ReceiptSeal, { proof, locale: 'en' }));
 
 describe('The Seal Closes Twice', () => {
+  it('binds downloaded and supplied proofs to the log configured by the portal build', async () => {
+    const otherOrigin = 'portal.test/log';
+    const { receipt, jwks, leaves, checkpoint, leaf } = await signed(false, otherOrigin);
+    const supplied = { merkleProof: {
+      index: 1, treeSize: leaves.length, origin: otherOrigin,
+      checkpointNote: checkpoint.note,
+      hashesBase64: (await buildInclusionProof(leaves, 1)).map(b64),
+      leafHashHex: Buffer.from(leaf).toString('hex'),
+      rootHashBase64: checkpoint.rootHashBase64,
+    } };
+    const download = () => verifyReceiptMerkleInclusionInBrowser(receipt, jwks);
+    const inline = () => verifyReceiptMerkleInclusionInBrowser(
+      { ...receipt, merkleIndex: null }, jwks, undefined, undefined, supplied,
+    );
+    expect((await download()).status).not.toBe('verified');
+    expect((await inline()).status).not.toBe('verified');
+    vi.stubEnv('NEXT_PUBLIC_TLOG_ORIGIN', '  ' + otherOrigin + '  ');
+    expect((await download()).status).toBe('verified');
+    expect((await inline()).status).toBe('verified');
+  });
+
   it('replays the actual C2SP siblings, verifies both roots and provides copy buttons', async () => {
     const { receipt, jwks, leaves, checkpoint, leaf } = await signed();
     const proof = await verifyReceiptProofInBrowser(receipt, jwks, 'https://test.invalid');

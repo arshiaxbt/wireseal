@@ -119,7 +119,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
         version: GATEWAY_VERSION,
         environment: c.env.ENVIRONMENT ?? 'dev',
         driver: c.env.RECEIPT_STORE_DRIVER ?? 'd1',
-        tlogOrigin: c.env.TLOG_ORIGIN ?? DEFAULT_TLOG_ORIGIN,
+        tlogOrigin: c.env.TLOG_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN,
       },
       200,
       { 'Cache-Control': 'no-store' },
@@ -244,7 +244,7 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
           r2: c.env.RECEIPTS_R2,
         });
       [checkpoint, incidents] = await Promise.all([
-        store.getCheckpoint(c.env.TLOG_ORIGIN),
+        store.getCheckpoint(c.env.TLOG_ORIGIN?.trim() || DEFAULT_TLOG_ORIGIN),
         store.listIncidents(50),
       ]);
     } catch {

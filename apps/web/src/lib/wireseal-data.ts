@@ -3,6 +3,7 @@ import { createNeonHttpDb, createReceiptStore } from '@wireseal/db';
 import {
   ALL_MODELS,
   catalogAgeWithin,
+  fetchBoundedText,
   KV_PROVIDER_MANUAL_PAUSES_KEY,
   parseCatalogProviderState,
   ELITE_MODELS,
@@ -45,6 +46,7 @@ import {
   type WiresealCloudflareEnv,
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
+import { getPublicTransparencyOrigin } from './public-env';
 import { publicSigningKeys } from './public-jwks';
 import { fetchVerifierSigningKeys } from './verifier-json';
 
@@ -227,6 +229,30 @@ function deriveQuotaInfo(
   return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
 
+async function readPublicGatewayJson(
+  url: string,
+  timeoutMs: number,
+  maxBytes: number,
+  cache: RequestInit = { next: { revalidate: 30 } },
+): Promise<unknown> {
+  const { response, rawResponseBody } = await fetchBoundedText(
+    fetch, url, { ...cache, method: 'GET', headers: { Accept: 'application/json' } }, { timeoutMs, maxBytes },
+  );
+  return response.ok ? JSON.parse(rawResponseBody) : null;
+}
+
+function readDirectoryCheckpoint(value: unknown, origin: string): StoredCheckpoint | null {
+  if (!value || typeof value !== 'object') return null;
+  const checkpoint = value as Partial<StoredCheckpoint>;
+  const { treeSize, rootHashBase64, note, updatedAt } = checkpoint;
+  if (checkpoint.origin !== origin || typeof treeSize !== 'number' || !Number.isSafeInteger(treeSize) ||
+      treeSize < 0 || typeof rootHashBase64 !== 'string' || !rootHashBase64 ||
+      typeof note !== 'string' || !note.trim() || typeof updatedAt !== 'string' || !Number.isFinite(Date.parse(updatedAt))) {
+    return null;
+  }
+  return { origin, treeSize, rootHashBase64, note, updatedAt };
+}
+
 async function fetchPublicJwksUncached(
   cfEnvInput?: WiresealCloudflareEnv | null,
 ): Promise<WiresealJwks> {
@@ -252,15 +278,7 @@ async function fetchPublicJwksUncached(
 
   for (const url of candidateUrls) {
     try {
-      const res = await fetch(url, {
-        method: 'GET',
-        redirect: 'manual',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(1800),
-        cache: 'no-store',
-      });
-      if (!res.ok) continue;
-      const jwks = publicSigningKeys(await res.json());
+      const jwks = publicSigningKeys(await readPublicGatewayJson(url, 1800, 256 * 1024, { cache: 'no-store' }));
       if (jwks.keys.length) return jwks;
     } catch {
       // Try next candidate
@@ -306,7 +324,7 @@ function parseModelsStatusSnapshot(rawJson: string | null): Record<string, Model
     let count = 0;
     for (const [modelId, value] of Object.entries(parsed as Record<string, unknown>)) {
       const checked = ModelStatusRecordSchema.safeParse(value);
-      if (checked.success) {
+      if (checked.success && checked.data.modelId === modelId) {
         out[modelId] = checked.data;
         count++;
       }
@@ -638,20 +656,13 @@ async function fetchGatewayStatusFallback(): Promise<Record<string, ModelStatusR
   const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
   try {
-    const res = await fetch(`${apiBase}/v1/status`, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(1800),
-      next: { revalidate: 30 },
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as GatewayStatusApiResponse;
+    const json = await readPublicGatewayJson(`${apiBase}/v1/status`, 1800, 4 * 1024 * 1024) as GatewayStatusApiResponse;
+    if (!json || typeof json !== 'object') return null;
     const out: Record<string, ModelStatusRecord> = {};
     if (json.models && typeof json.models === 'object') {
       for (const [modelId, value] of Object.entries(json.models)) {
         const checked = ModelStatusRecordSchema.safeParse(value);
-        if (checked.success) {
+        if (checked.success && checked.data.modelId === modelId) {
           out[modelId] = checked.data;
         }
       }
@@ -674,15 +685,14 @@ async function fetchGatewayIncidents(
   limit: number,
 ): Promise<IncidentRecord[] | null> {
   try {
-    const res = await fetch(`${apiBase}/v1/incidents?limit=${limit}`, {
-      redirect: 'manual',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(1500),
-      next: { revalidate: 30 },
+    const json = await readPublicGatewayJson(
+      `${apiBase}/v1/incidents?limit=${limit}`, 1500, 1024 * 1024,
+    ) as { data?: unknown[] } | null;
+    if (!Array.isArray(json?.data)) return null;
+    return json.data.flatMap(item => {
+      const row = IncidentRecordSchema.safeParse(item);
+      return row.success ? [row.data] : [];
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: IncidentRecord[] };
-    return Array.isArray(json.data) ? json.data : null;
   } catch {
     return null;
   }
@@ -748,7 +758,7 @@ export async function getObservatoryIntegrityRoutes(): Promise<readonly Integrit
     if (!record?.passive.lastObservedAt) continue;
     const { observedCalls24h, silentSwapCount24h, modelMatchPct, lastObservedAt } = record.passive;
     const observed = Date.parse(lastObservedAt);
-    if (observedCalls24h <= 0 || observed < since || observed > now) continue;
+    if (observedCalls24h <= 0 || !Number.isFinite(observed) || observed < since || observed > now) continue;
     // The incident feed is capped. Use it for evidence, never as an extra swap count.
     const proofs =
       silentSwapCount24h > 0
@@ -912,7 +922,7 @@ function mergeIncidents(
   receiptIncidents: readonly IncidentRecord[],
   quarantineIncidents: readonly IncidentRecord[],
   limit = 50,
-  sinceMs = Date.now() - 24 * 60 * 60 * 1000,
+  nowMs = Date.now(),
 ): IncidentRecord[] {
   const deduped = new Map<string, IncidentRecord>();
   for (const item of [...receiptIncidents, ...quarantineIncidents]) {
@@ -920,7 +930,7 @@ function mergeIncidents(
       continue;
     }
     const createdMs = Date.parse(item.createdAt);
-    if (Number.isFinite(createdMs) && createdMs < sinceMs) {
+    if (!Number.isFinite(createdMs) || createdMs < nowMs - 86_400_000 || createdMs > nowMs) {
       continue;
     }
     if (!deduped.has(item.id)) {
@@ -944,6 +954,11 @@ interface DirectoryReceipt {
   readonly latestReceipt: WiresealReceipt | null;
 }
 
+function isDirectoryReceipt(receipt: WiresealReceipt): boolean {
+  return receipt.upstreamProvider !== 'wireseal-sandbox' && receipt.quotaSource !== 'sandbox' &&
+    Date.parse(receipt.issuedAt) <= Date.now();
+}
+
 function persistedReceipt(receipt: WiresealReceipt): DirectoryReceipt {
   return {
     latestReceiptId: receipt.receiptId,
@@ -962,6 +977,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
   const nowIso = new Date().toISOString();
   const cfEnv = await getCloudflareEnv().catch(() => null);
 
+  const origin = getPublicTransparencyOrigin();
   const d1Store = cfEnv?.RECEIPTS_D1
     ? createReceiptStore({ driver: 'd1', d1: cfEnv.RECEIPTS_D1 })
     : null;
@@ -982,17 +998,17 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     readDirectoryKv(cfEnv?.GATEWAY_KV, KV_MODELS_STATUS_KEY),
     readLiveRouteSnapshot(cfEnv?.GATEWAY_KV),
     fetchPublicJwks(cfEnv).catch(() => ({ keys: [] })),
-    d1Store ? d1Store.getCheckpoint().catch(() => null) : Promise.resolve(null),
+    d1Store ? d1Store.getCheckpoint(origin).catch(() => null) : Promise.resolve(null),
     d1Store ? d1Store.listIncidents(50).catch(() => null) : Promise.resolve(null),
     cfEnv?.RECEIPTS_D1
       ? cfEnv.RECEIPTS_D1.prepare(
             `SELECT receipt_json, merkle_index, merkle_root
              FROM receipts
-             WHERE expires_at > ?
+             WHERE expires_at > ? AND issued_at <= ? AND upstream_provider <> 'wireseal-sandbox'
              ORDER BY issued_at DESC
              LIMIT 60`,
           )
-          .bind(nowIso)
+          .bind(nowIso, nowIso)
           .all<RawRecentReceiptRow>()
           .catch(() => ({ results: [] as RawRecentReceiptRow[] }))
       : Promise.resolve({ results: [] as RawRecentReceiptRow[] }),
@@ -1028,7 +1044,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     }
   }
 
-  let checkpoint: StoredCheckpoint | null = d1Checkpoint;
+  let checkpoint = readDirectoryCheckpoint(d1Checkpoint, origin);
   let incidentsLoaded = d1Incidents !== null;
   let incidents: IncidentRecord[] = mergeIncidents(d1Incidents ?? [], quarantineIncidents, 50);
   const latestReceiptByModel = new Map<string, DirectoryReceipt>();
@@ -1060,7 +1076,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
               }
             : parsedRaw;
         const validated = WiresealReceiptSchema.safeParse(merged);
-        if (!validated.success) continue;
+        if (!validated.success || !isDirectoryReceipt(validated.data)) continue;
         const receipt = validated.data;
         recentReceipts.push(receipt);
         if (latestReceiptByModel.get(receipt.modelServed)?.latestReceiptId === receipt.receiptId) {
@@ -1085,7 +1101,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
         .catch(() => new Map<string, WiresealReceipt>());
       for (const [modelId, snapshot] of missing) {
         const found = batchedReceipts.get(snapshot.latestReceiptId);
-        if (found?.receiptId === snapshot.latestReceiptId && found.modelServed === modelId) {
+        if (found?.receiptId === snapshot.latestReceiptId && found.modelServed === modelId && isDirectoryReceipt(found)) {
           latestReceiptByModel.set(modelId, persistedReceipt(found));
         }
       }
@@ -1104,29 +1120,22 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
       const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
 
       const [gwCheckpoint, gwIncidents] = await Promise.all([
-        fetch(`${apiBase}/v1/transparency/checkpoint?format=json`, {
-          method: 'GET',
-          redirect: 'manual',
-          headers: { Accept: 'application/json' },
-          signal: AbortSignal.timeout(1500),
-          next: { revalidate: 30 },
-        })
-          .then(async (res) => (res.ok ? ((await res.json()) as StoredCheckpoint) : null))
-          .catch(() => null),
+        readPublicGatewayJson(
+          `${apiBase}/v1/transparency/checkpoint?format=json&origin=${encodeURIComponent(origin)}`, 1500, 64 * 1024,
+        ).catch(() => null),
         fetchGatewayIncidents(apiBase, 50),
       ]);
 
-      checkpoint = gwCheckpoint;
+      checkpoint = readDirectoryCheckpoint(gwCheckpoint, origin);
       incidentsLoaded = gwIncidents !== null;
       incidents = mergeIncidents(gwIncidents ?? [], quarantineIncidents, 50);
 
       const results = await Promise.all(
         [...latestReceiptByModel].slice(0, 6).map(async ([modelId, { latestReceiptId }]) => {
-          const receipt = await fetchGatewayReceipt(apiBase, latestReceiptId, {
-            signal: AbortSignal.timeout(1200),
+          const receipt = await fetchGatewayReceipt(apiBase, latestReceiptId, 1200, {
             next: { revalidate: 60 },
           });
-          return receipt?.modelServed === modelId ? receipt : null;
+          return receipt?.modelServed === modelId && isDirectoryReceipt(receipt) ? receipt : null;
         }),
       );
       for (const receipt of results) {
@@ -1387,19 +1396,15 @@ export async function findReceiptById(receiptId: string): Promise<WiresealReceip
 
   const configuredBase = await readRuntimeEnvVar('NEXT_PUBLIC_API_BASE_URL');
   const apiBase = (configuredBase || getPublicApiBaseUrl()).replace(/\/+$/, '');
-  return fetchGatewayReceipt(apiBase, cleanId, { signal: AbortSignal.timeout(2500) });
+  return fetchGatewayReceipt(apiBase, cleanId, 2500);
 }
 
-async function fetchGatewayReceipt(apiBase: string, receiptId: string, options: RequestInit) {
+async function fetchGatewayReceipt(apiBase: string, receiptId: string, timeoutMs: number, cache: RequestInit = {}) {
   try {
-    const upstream = await fetch(`${apiBase}/v1/receipts/${encodeURIComponent(receiptId)}`, {
-      ...options,
-      method: 'GET',
-      redirect: 'manual',
-      headers: { Accept: 'application/json' },
-    });
-    if (!upstream.ok) return null;
-    const parsed = WiresealReceiptSchema.safeParse(await upstream.json());
+    const json = await readPublicGatewayJson(
+      `${apiBase}/v1/receipts/${encodeURIComponent(receiptId)}`, timeoutMs, 256 * 1024, cache,
+    );
+    const parsed = WiresealReceiptSchema.safeParse(json);
     return parsed.success && parsed.data.receiptId === receiptId ? parsed.data : null;
   } catch {
     return null;

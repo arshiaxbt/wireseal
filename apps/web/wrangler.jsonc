@@ -38,6 +38,7 @@
       },
       "vars": {
         "ENVIRONMENT": "staging",
+        "NEXT_PUBLIC_TLOG_ORIGIN": "staging.wireseal.dev/transparency/v1",
         "BETTER_AUTH_URL": "https://wireseal-web-staging.example.workers.dev",
         "NEXT_PUBLIC_SITE_NAME": "Wireseal",
         "NEXT_PUBLIC_APP_URL": "https://wireseal-web-staging.example.workers.dev",
@@ -91,6 +92,7 @@
       },
       "vars": {
         "ENVIRONMENT": "production",
+        "NEXT_PUBLIC_TLOG_ORIGIN": "wireseal.dev/transparency/v1",
         "BETTER_AUTH_URL": "https://wireseal.dev",
         "NEXT_PUBLIC_SITE_NAME": "Wireseal",
         "NEXT_PUBLIC_APP_URL": "https://wireseal.dev",

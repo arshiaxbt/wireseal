@@ -128,6 +128,10 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.SENTRY_UPLOAD_SOURCEMAPS === '1',
   env: {
     NEXT_PUBLIC_BUILD_DATE: BUILD_DATE_ISO,
+    NEXT_PUBLIC_TLOG_ORIGIN: resolvePublicBuildVar('NEXT_PUBLIC_TLOG_ORIGIN') ??
+      (process.env.WIRESEAL_WRANGLER_ENV === 'staging'
+        ? 'staging.wireseal.dev/transparency/v1'
+        : 'wireseal.dev/transparency/v1'),
     ...(RESOLVED_TURNSTILE_SITE_KEY
       ? { NEXT_PUBLIC_TURNSTILE_SITE_KEY: RESOLVED_TURNSTILE_SITE_KEY }
       : {}),

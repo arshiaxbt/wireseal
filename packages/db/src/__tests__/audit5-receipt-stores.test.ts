@@ -79,6 +79,23 @@ function sqliteStore() {
 }
 
 describe('Audit #5 D1 compaction', () => {
+  it('uses the instant of both offset bounds for D1 telemetry, expiry and retention', async () => {
+    const { store, db } = sqliteStore();
+    try {
+      const row = receipt(71, { issuedAt: iso(NOW - HOUR) });
+      const offsetStart = iso(NOW + HOUR).replace('Z', '+02:00');
+      const offsetEnd = iso(NOW - 2 * HOUR).replace('Z', '-02:00');
+      await store.putReceipt(row, 60);
+      await store.markReceiptsMerklized([{ receiptId: row.receiptId, merkleIndex: 1, merkleRoot: 'root' }]);
+      expect(await store.getRouteMetrics24h(offsetStart, offsetEnd)).toMatchObject([{ observedCalls24h: 1 }]);
+      expect(await store.pruneExpiredReceipts(offsetStart)).toBe(0);
+      expect(await store.deleteExpiredReceipts(iso(NOW + 2 * HOUR).replace('Z', '+02:00'))).toBe(0);
+      expect(await store.deleteExpiredReceipts(iso(NOW - 2 * HOUR + 60_000).replace('Z', '-02:00'))).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
   it('#35 returns only model and hour aggregates for the entire indexed window', async () => {
     const { store, reads, db } = sqliteStore();
     const memory = new InMemoryReceiptStore();
@@ -443,6 +460,54 @@ describe('Audit #5 R2 receipt indexes', () => {
     const reader = new R2ReceiptStore(bucket);
     expect((await reader.listUnmerklizedReceipts(1)).map(r => r.receipt)).toEqual([row]);
     expect(bucket.lists.some(({ prefix }) => prefix === 'receipts/')).toBe(false);
+  });
+
+  it('only migrates legacy expiry keys during maintenance and resumes interrupted rewrites', async () => {
+    const bucket = new Bucket();
+    const row = receipt(55);
+    const expiresAt = iso(NOW + HOUR).replace('Z', '+02:00');
+    await bucket.put('meta/receipt-index-v1/ready', '');
+    await bucket.put('receipts/' + row.receiptId + '.json', JSON.stringify({ receipt: row, expiresAt }));
+    const legacy = `expiry/${expiresAt}/${row.receiptId}`;
+    await bucket.put(legacy, '');
+    const reader = new R2ReceiptStore(bucket);
+    expect(await reader.listIncidents(1)).toEqual([]);
+    expect(bucket.lists.some(({ prefix }) => prefix === 'expiry/')).toBe(false);
+    const interrupted = vi.spyOn(bucket, 'delete').mockRejectedValueOnce(new Error('interrupted'));
+    await expect(reader.deleteExpiredReceipts()).rejects.toThrow('interrupted');
+    interrupted.mockRestore();
+    expect(bucket.data.has(legacy)).toBe(true);
+    expect(await new R2ReceiptStore(bucket).deleteExpiredReceipts()).toBe(1);
+    expect([...bucket.data.keys()].some(key => key.includes(row.receiptId))).toBe(false);
+  });
+
+  it.each([true, false])('prunes offset expiries by instant across pages (already indexed=%s)', async initialized => {
+    const bucket = new Bucket();
+    bucket.pageSize = 1;
+    if (initialized) await bucket.put('meta/receipt-index-v1/ready', '');
+    const cases = [
+      { row: receipt(50), expiresAt: iso(NOW - HOUR).replace('Z', '-02:00') }, // +1h
+      { row: receipt(51), expiresAt: iso(NOW - 1) },
+      { row: receipt(52), expiresAt: iso(NOW + HOUR).replace('Z', '+02:00') }, // -1h
+      { row: receipt(53), expiresAt: iso(NOW + 1) },
+    ];
+    for (const { row, expiresAt } of cases) {
+      await bucket.put('receipts/' + row.receiptId + '.json', JSON.stringify({ receipt: row, expiresAt }));
+      if (initialized) await bucket.put(`expiry/${expiresAt}/${row.receiptId}`, '');
+    }
+    const reader = new R2ReceiptStore(bucket);
+    expect(await reader.deleteExpiredReceipts(iso(NOW))).toBe(2);
+    for (const { row, expiresAt } of cases) {
+      expect(bucket.data.has('receipts/' + row.receiptId + '.json')).toBe(Date.parse(expiresAt) > NOW);
+    }
+    if (initialized) expect(bucket.lists.some(({ prefix }) => prefix === 'receipts/')).toBe(false);
+
+    bucket.resetCounters();
+    const restarted = new R2ReceiptStore(bucket);
+    expect(await restarted.deleteExpiredReceipts(iso(NOW))).toBe(0);
+    expect(bucket.gets).toEqual([]);
+    expect(bucket.lists.filter(({ prefix }) => prefix === 'expiry/')).toHaveLength(1);
+    expect(await restarted.deleteExpiredReceipts(iso(NOW + HOUR))).toBe(2);
   });
 
   it('#36 retries competing hourly updates without double counting a receipt', async () => {

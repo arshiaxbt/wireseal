@@ -405,7 +405,7 @@ export class D1ReceiptStore implements ReceiptStore {
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
     const result = await this.db
       .prepare(`DELETE FROM receipts WHERE expires_at <= ?`)
-      .bind(nowIso)
+      .bind(new Date(nowIso).toISOString())
       .run();
     return result.meta?.changes ?? 0;
   }
@@ -540,7 +540,7 @@ export class D1ReceiptStore implements ReceiptStore {
       .prepare(
         `DELETE FROM receipts WHERE (issued_at < ? AND merkle_index IS NOT NULL) OR expires_at <= ?`,
       )
-      .bind(olderThanIso, nowIso)
+      .bind(new Date(olderThanIso).toISOString(), nowIso)
       .run();
     return result.meta?.changes ?? 0;
   }
@@ -627,7 +627,7 @@ export class D1ReceiptStore implements ReceiptStore {
          SELECT * FROM totals WHERE hour_utc IS NULL OR recency <= 24
          ORDER BY model_id, hour_utc`,
       )
-      .bind(normalizedSince, new Date().toISOString(), ...(routeWindowEnd ? [routeWindowEnd] : []))
+      .bind(normalizedSince, new Date().toISOString(), ...(routeWindowEnd ? [new Date(routeWindowEnd).toISOString()] : []))
       .all<CompactionAggregateRow>();
 
     if (!result.success) throw new Error('D1 compaction summary read failed');

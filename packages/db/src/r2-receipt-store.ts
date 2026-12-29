@@ -102,7 +102,8 @@ type HourMetrics = Record<
 type HourIncidents = Record<string, { expiresMs: number; incidents: IncidentRecord[] }>;
 
 const INDEX_META = 'meta/receipt-index-v1/';
-const RECEIPT_INDEX_READY = INDEX_META + 'ready';
+const LEGACY_INDEX_READY = INDEX_META + 'ready';
+const RECEIPT_INDEX_READY = INDEX_META + 'utc/ready';
 // Readers can encounter the repair pointer before its writer has dispatched the envelope.
 const INDEX_INTENT_GRACE_MS = 5 * 60_000;
 const HOUR_MS = 3_600_000;
@@ -116,7 +117,7 @@ function hourOf(iso: string): string {
 }
 
 function expiryKey({ receipt, expiresAt }: StoredReceiptEnvelope): string {
-  return `expiry/${expiresAt}/${receipt.receiptId}`;
+  return `expiry/${utc(expiresAt)}/${receipt.receiptId}`;
 }
 
 function statusKey({ receipt, createdAt }: StoredReceiptEnvelope): string {
@@ -329,6 +330,7 @@ export class R2ReceiptStore implements ReceiptStore {
   }
 
   private ready = false;
+  private needsExpiryMigration = false;
   private checkedForLegacy = false;
   private initializing?: Promise<number>;
 
@@ -350,10 +352,12 @@ export class R2ReceiptStore implements ReceiptStore {
 
   private async backfillIndexes(expireBefore?: string): Promise<number> {
     let initialized = false;
+    let utcExpiries = false;
     let pendingWrites = false;
     for await (const key of this.listKeys(INDEX_META)) {
-      if (key === RECEIPT_INDEX_READY) {
+      if (key === RECEIPT_INDEX_READY || key === LEGACY_INDEX_READY) {
         initialized = true;
+        if (key === RECEIPT_INDEX_READY) utcExpiries = true;
         continue;
       }
       // Legacy pointers are just the ID. A separate version per write prevents
@@ -380,6 +384,7 @@ export class R2ReceiptStore implements ReceiptStore {
       await this.bucket.delete(key);
     }
     if (initialized) {
+      this.needsExpiryMigration = !utcExpiries;
       this.ready = !pendingWrites;
       return 0;
     }
@@ -563,8 +568,25 @@ export class R2ReceiptStore implements ReceiptStore {
     return result;
   }
 
+  private async migrateExpiryIndex(): Promise<void> {
+    // Legacy backfills used the envelope's raw offset timestamp. Migrate
+    // just the expiry keys once so early exit remains safe on future runs.
+    for await (const key of this.listKeys('expiry/', 1000)) {
+      const [, timestamp, id] = key.split('/');
+      if (!timestamp || !id || !SAFE_RECEIPT_ID_REGEX.test(id) || !Number.isFinite(Date.parse(timestamp))) continue;
+      const canonical = `expiry/${utc(timestamp)}/${id}`;
+      if (key !== canonical) {
+        await this.bucket.put(canonical, '');
+        await this.bucket.delete(key);
+      }
+    }
+    await this.bucket.put(RECEIPT_INDEX_READY, '');
+    this.needsExpiryMigration = false;
+  }
+
   async deleteExpiredReceipts(nowIso = new Date().toISOString()): Promise<number> {
     const legacy = await this.ensureIndexes(nowIso);
+    if (this.needsExpiryMigration) await this.migrateExpiryIndex();
     return legacy + (await this.pruneIndex('expiry/', utc(nowIso)));
   }
 
@@ -574,6 +596,7 @@ export class R2ReceiptStore implements ReceiptStore {
     for await (const key of this.listKeys(prefix)) {
       const [, timestamp, id] = key.split('/');
       if (!timestamp || !id || !SAFE_RECEIPT_ID_REGEX.test(id)) continue;
+      if (!Number.isFinite(Date.parse(timestamp))) continue;
       if (prefix === 'expiry/' ? timestamp > cutoff : timestamp >= cutoff) break;
 
       const obj = await this.bucket.get(receiptKey(id));

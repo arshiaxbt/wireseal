@@ -116,17 +116,17 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'How do I request Zero Data Retention with Qwen?',
         answer:
-          'Use qwen/qwen3.8-27b:zdr with Cloudflare Workers AI or Synap402. Groq can serve standard requests for this model. Adding :zdr excludes it even during failover.',
+          'Append :zdr to require a zero-retention route. For qwen/qwen3.8-27b:zdr, Cloudflare Workers AI serves Qwen3.8 and Synap402 maps to qwen3-coder-30b. Pin the provider if you need a specific model. Groq is excluded.',
       },
       {
         question: 'Is Qwen4 35B-A3B (1M context) available without a credit card?',
         answer:
-          'Yes. Wireseal routes qwen/qwen4-35b-a3b across NVIDIA NIM, Harvard FreeInference, Kitani, AI Horde, AMD Token Factory (2-day retention, no training, non-ZDR), and ModelScope with automatic failover.',
+          'Yes. Use qwen/qwen4-35b-a3b and check its route table for available providers. The AMD Token Factory route has a two-day retention window.',
       },
       {
         question: 'Does Wireseal also serve free Qwen embeddings?',
         answer:
-          'Yes. qwen/qwen3-embedding-8b:free is available on POST /v1/embeddings across Vaaya AI (1M TPD ZDR) and Gonka Broker (~6M embed tok/mo).',
+          'Use qwen/qwen3-embedding-8b:free:zdr on POST /v1/embeddings for the Vaaya route. Without :zdr, the Gonka route uses BAAI/bge-m3. Pin the same provider and model for indexing and querying.',
       },
     ],
   },

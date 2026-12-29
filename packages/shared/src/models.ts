@@ -1602,7 +1602,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-logs-no-train',
       probeTrack: 'track-b-behavioral',
       description:
-        'Flagship MIT-licensed 753B MoE software engineering and agentic coding model with 1M context, 943K max output, and 3-provider failover across OpenRouter :free, Runcrate, and Waterfall.',
+        'MIT-licensed 753B mixture of experts for software engineering and long code generation tasks.',
       routes: [
         {
           provider: 'openrouter',
@@ -1664,7 +1664,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Frontier 550B-A55B hybrid Transformer-Mamba reasoning powerhouse with 1M context and recurring $0 failover across OpenRouter, Requesty, NVIDIA NIM, Waterfall, LLMTR, BlockRun, and LLM.kiwi.',
+        'Hybrid Transformer–Mamba model for reasoning over long text and planning tool calls.',
       routes: [
         {
           provider: 'openrouter',
@@ -1747,7 +1747,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3.5-super-vl:free',
       name: 'Nemotron 3.5 Super VL (120B)',
       family: 'nemotron-3.5',
-      bestFor: '6-Pool Images & Video',
+      bestFor: 'Images and Video',
       category: 'vision',
       scores: { reasoning: 86, coding: 82, speed: 84 },
       typicalTokPerSec: 132,
@@ -1768,7 +1768,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        '120B-A12B hybrid Mamba-2/MoE Vision-Language model with 1M context for documents, GUI screenshots, and video understanding across 6 pools: OpenRouter, NVIDIA NIM, Kilo Gateway, Waterfall, LLMTR, and BlockRun.',
+        'Vision-language model for reading documents, GUI screenshots and video.',
       routes: [
         {
           provider: 'openrouter',
@@ -1840,7 +1840,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'google/gemma-4-31b-it:free',
       name: 'Gemma 4 31B',
       family: 'gemma-4',
-      bestFor: '6-Pool Vision',
+      bestFor: 'Vision Reasoning',
       category: 'vision',
       scores: { reasoning: 83, coding: 81, speed: 86 },
       typicalTokPerSec: 140,
@@ -1861,7 +1861,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 dense 31B multimodal all-rounder with native thinking, text, image, and video understanding over 256K context and 6-provider failover across OpenRouter, CLōD (ZDR), Requesty, Google AI Studio, AMD Token Factory, and Waterfall.',
+        'Dense Apache-2.0 model for reasoning over text, images and video.',
       routes: [
         {
           provider: 'openrouter',
@@ -1943,7 +1943,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3.5-lightning:free',
       name: 'Nemotron 3.5 Lightning (30B)',
       family: 'nemotron-3.5',
-      bestFor: '7-Pool 1M Subagent',
+      bestFor: 'Long-Context Subagent',
       category: 'fast',
       scores: { reasoning: 80, coding: 80, speed: 97 },
       typicalTokPerSec: 265,
@@ -1965,7 +1965,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-logs-no-train',
       probeTrack: 'track-b-behavioral',
       description:
-        'Ultra-fast 30B-A3B MoE agentic model with 1M context and 7-provider recurring $0 failover across OpenRouter, Requesty, BazaarLink, NVIDIA NIM, Kilo Gateway, Plugsky, and BlockRun.',
+        'Nemotron Lightning uses 3B active parameters for tool use and long-context text tasks.',
       routes: [
         {
           provider: 'openrouter',
@@ -2057,7 +2057,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'google/gemma-4-26b-a4b-it:free',
       name: 'Gemma 4 26B MoE',
       family: 'gemma-4',
-      bestFor: '6-Pool Fast Vision',
+      bestFor: 'Fast Vision',
       category: 'fast',
       scores: { reasoning: 79, coding: 78, speed: 94 },
       typicalTokPerSec: 215,
@@ -2079,7 +2079,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 sparse 26B-A4B MoE multimodal model over 256K context with 6-provider failover across OpenRouter, Vaaya (ZDR), Cloudflare Workers AI (ZDR), Google AI Studio, Routeway, and Waterfall.',
+        'Sparse Apache-2.0 model with 4B active parameters for text, image and video tasks.',
       routes: [
         {
           provider: 'openrouter',
@@ -2171,7 +2171,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
       name: 'Nemotron 3 Nano Omni (30B)',
       family: 'nemotron-3',
-      bestFor: '8-Pool Omni A/V',
+      bestFor: 'Audio and Video',
       category: 'vision',
       scores: { reasoning: 79, coding: 75, speed: 93 },
       typicalTokPerSec: 220,
@@ -2193,7 +2193,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Full omni-modal 30B-A3B perception and reasoning model accepting text, image, audio, and video over 256K context with 8-provider failover across OpenRouter, TokenRouter (ZDR), Requesty, NVIDIA NIM, Kilo Gateway, BlockRun, Waterfall, and Plugsky (plugsky-lite text+image free tier).',
+        'Reason over text, images, audio and video within a single context. Supported inputs depend on the route.',
       routes: [
         {
           provider: 'openrouter',
@@ -2307,7 +2307,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        '284B MoE (13B active) post-trained on DeepSeek-V4-Flash-Base with 1M context, agentic reasoning, tool calling, and native Track-A logprobs across OpenRouter, Kilo Gateway, and Waterfall.',
+        'Mixture of experts based on DeepSeek V4 Flash Base, with 13B active parameters for reasoning and tool use.',
       routes: [
         {
           provider: 'openrouter',
@@ -2368,7 +2368,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        'Apache-2.0 40B-A2.5B open coding specialist with 256K context, native Track-A logprob verification, and failover across OpenRouter, Kilo Gateway, and Waterfall.',
+        'Apache-2.0 model with 2.5B active parameters for code generation and tool use.',
       routes: [
         {
           provider: 'openrouter',
@@ -2429,7 +2429,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Purpose-built Dec 2026 1M-context tool-calling and agent execution specialist with dual $0 failover across OpenRouter and Kilo Gateway.',
+        'ScaleDown Toolcall focuses on tool selection and execution planning over long inputs.',
       routes: [
         {
           provider: 'openrouter',
@@ -2490,7 +2490,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        'Live Dec 2026 1M-context multimodal agentic coding model (943K max output, vision, native Track-A logprobs) with dual $0 failover across OpenRouter and Kilo Gateway.',
+        'Particle-1 combines vision and tool calling for long-context coding tasks.',
       routes: [
         {
           provider: 'openrouter',
@@ -2551,7 +2551,7 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-a-logprob',
       description:
-        'Ultra-compact Nov 2026 Liquid Foundation Model (1.7B, 256K context, native Track-A logprobs) built for massive parallel extraction, summarization, and micro-subagents.',
+        'Compact Liquid Foundation Model for parallel extraction and summarization.',
       routes: [
         {
           provider: 'openrouter',
@@ -2612,7 +2612,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'google/gemini-helium',
       name: 'Gemini Helium',
       family: 'gemini-helium',
-      bestFor: '#1 Frontier Omni 1M',
+      bestFor: 'Multimodal Reasoning',
       category: 'vision',
       scores: { reasoning: 95, coding: 93, speed: 91 },
       typicalTokPerSec: 180,
@@ -2635,7 +2635,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'google-geo',
       probeTrack: 'track-b-behavioral',
       description:
-        'Google #1 frontier recurring $0 omni-modal reasoning flagship with 1M unified context across text, image, video, and audio via Google AI Studio Free BYOK.',
+        'Reason over text, images, video and audio in one long context.',
       routes: [
         {
           provider: 'google-ai-studio',
@@ -2654,7 +2654,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'openai/gpt-6.2-sol',
       name: 'GPT-6.2 Sol',
       family: 'gpt-6',
-      bestFor: '1M Frontier GPT-6',
+      bestFor: 'Multimodal Reasoning',
       category: 'reasoning',
       scores: { reasoning: 98, coding: 97, speed: 84 },
       typicalTokPerSec: 120,
@@ -2677,7 +2677,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'data-sale-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        'Frontier 1M-context multimodal GPT-6.2 Sol reasoning flagship routed at $0 via CoArena Free BYOK (explicit data-sale-optin: CoArena logs & licenses prompts/replies in datasets; never send private data).',
+        'GPT-6.2 Sol supports long-context reasoning over images and text. CoArena requires opt-in to dataset licensing. Keep private data off that route.',
       routes: [
         {
           provider: 'coarena',
@@ -2696,7 +2696,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'thinkingmachines/inkling-2-small',
       name: 'Inkling 2 Small (594B MoE)',
       family: 'inkling-2',
-      bestFor: '2-Pool 1M Flagship',
+      bestFor: 'Long-Context Coding',
       category: 'reasoning',
       scores: { reasoning: 96, coding: 95, speed: 78 },
       typicalTokPerSec: 115,
@@ -2719,7 +2719,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Thinking Machines 594B MoE (18B active) multimodal reasoning and coding flagship with 1M context, 943K max output, and 2-provider failover across NVIDIA NIM and BlockRun.',
+        'Multimodal reasoning and code generation with a 594B mixture of experts and 18B active parameters.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -2749,7 +2749,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'moonshotai/kimi-k3.1-pro',
       name: 'Kimi K3.1 Pro (2.8T MoE)',
       family: 'kimi-k3',
-      bestFor: '#1 Open Weights',
+      bestFor: 'Open-Weight Vision',
       category: 'reasoning',
       scores: { reasoning: 97, coding: 96, speed: 72 },
       typicalTokPerSec: 85,
@@ -2772,7 +2772,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        '#1 open-weights model globally (2.8T MoE, 1M context, vision + tools) with 2-provider recurring $0 failover across NVIDIA NIM and ModelScope Free BYOK.',
+        'Open-weight 2.8T mixture of experts for long documents, images and tool calls.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -2802,7 +2802,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'openai/gpt-6.1-sol',
       name: 'GPT-6.1 Sol',
       family: 'gpt-6',
-      bestFor: '1M Reasoning GPT-6',
+      bestFor: 'Multimodal Reasoning',
       category: 'reasoning',
       scores: { reasoning: 96, coding: 95, speed: 86 },
       typicalTokPerSec: 130,
@@ -2825,7 +2825,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'data-sale-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        '1M-context multimodal GPT-6.1 Sol reasoning flagship routed at $0 via CoArena Free BYOK (explicit data-sale-optin: never send private data).',
+        'GPT-6.1 Sol combines image input and reasoning. CoArena requires opt-in to dataset licensing. Keep private data off that route.',
       routes: [
         {
           provider: 'coarena',
@@ -2844,7 +2844,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'deepseek/deepseek-v4-pro',
       name: 'DeepSeek V4 Pro 0813',
       family: 'deepseek-v4',
-      bestFor: '2-Pool Pro Reasoning',
+      bestFor: 'Engineering Reasoning',
       category: 'reasoning',
       scores: { reasoning: 96, coding: 95, speed: 78 },
       typicalTokPerSec: 95,
@@ -2867,7 +2867,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'modelscope-cn-kyc',
       probeTrack: 'track-b-behavioral',
       description:
-        'MIT-licensed DeepSeek V4 Pro (0813 GA) flagship reasoning and engineering model with 1M context via ModelScope Inference BYOK (500 req/day).',
+        'MIT-licensed DeepSeek V4 Pro (0813) for reasoning and software engineering over long contexts.',
       routes: [
         {
           provider: 'modelscope',
@@ -2897,7 +2897,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'deepseek/deepseek-v4.1-flash-1214',
       name: 'DeepSeek V4.1 Flash 1214',
       family: 'deepseek-v4',
-      bestFor: '9-Pool SWE MoE',
+      bestFor: 'Coding and Tool Use',
       category: 'coding',
       scores: { reasoning: 93, coding: 96, speed: 92 },
       typicalTokPerSec: 185,
@@ -2920,7 +2920,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-a-logprob',
       description:
-        'Latest Dec 14, 2026 552B MoE DeepSeek V4.1 Flash checkpoint with 1M context and 9-provider recurring $0 failover across Munito (EU ZDR), TokenRouter (ZDR), OrcaRouter (1-Click OAuth), DL.new (10M/wk), TokenHarbor, Runcrate, Zro, AMD Token Factory, and ModelScope (Track-A logprobs).',
+        'DeepSeek V4.1 Flash (1214) is a 552B mixture of experts for long text, code and tool calls. TokenHarbor requires opt-in to prompt archiving.',
       routes: [
         {
           provider: 'munito',
@@ -3035,7 +3035,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'openai/gpt-6.1-terra',
       name: 'GPT-6.1 Terra',
       family: 'gpt-6',
-      bestFor: '1M Coding GPT-6',
+      bestFor: 'Visual Coding',
       category: 'coding',
       scores: { reasoning: 92, coding: 95, speed: 89 },
       typicalTokPerSec: 155,
@@ -3058,7 +3058,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'data-sale-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        '1M-context multimodal GPT-6.1 Terra coding flagship routed at $0 via CoArena Free BYOK (explicit data-sale-optin: never send private data).',
+        'GPT-6.1 Terra supports code and image input. CoArena requires opt-in to dataset licensing. Keep private data off that route.',
       routes: [
         {
           provider: 'coarena',
@@ -3101,7 +3101,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'google-geo',
       probeTrack: 'track-b-behavioral',
       description:
-        '1M unified-context multimodal coding and document powerhouse via Google AI Studio Free BYOK (x-goog-api-key header only).',
+        'Review source files and documents together with images, audio and video.',
       routes: [
         {
           provider: 'google-ai-studio',
@@ -3120,7 +3120,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'cohere/command-a-plus-05-2026',
       name: 'Cohere Command A+ (218B MoE)',
       family: 'command-a',
-      bestFor: '218B Apache-2.0',
+      bestFor: 'Multilingual Vision',
       category: 'reasoning',
       scores: { reasoning: 91, coding: 90, speed: 80 },
       typicalTokPerSec: 105,
@@ -3143,7 +3143,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'cohere-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 218B MoE (25B active) multilingual reasoning and vision flagship with 192K context and 64K output via Cohere Trial Free BYOK (1,000 req/mo recurring).',
+        'Apache-2.0 multilingual reasoning and vision model with 25B active parameters.',
       routes: [
         {
           provider: 'cohere',
@@ -3162,7 +3162,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'qwen/qwen3.5-397b-a17b',
       name: 'Qwen3.5 397B-A17B',
       family: 'qwen3.5',
-      bestFor: '2-Pool 397B Open MoE',
+      bestFor: 'Multilingual Reasoning',
       category: 'reasoning',
       scores: { reasoning: 91, coding: 90, speed: 82 },
       typicalTokPerSec: 115,
@@ -3185,7 +3185,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'modelscope-cn-kyc',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 flagship 397B-A17B multimodal MoE reasoning and multilingual powerhouse via ModelScope Inference BYOK.',
+        'Apache-2.0 mixture of experts for multilingual reasoning over text and images.',
       routes: [
         {
           provider: 'modelscope',
@@ -3215,7 +3215,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'qwen/qwen4-35b-a3b',
       name: 'Qwen4 35B-A3B',
       family: 'qwen4',
-      bestFor: '6-Pool Multilingual',
+      bestFor: 'Multilingual Vision',
       category: 'fast',
       scores: { reasoning: 86, coding: 88, speed: 95 },
       typicalTokPerSec: 230,
@@ -3238,7 +3238,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Qwen4 hybrid-attention sparse MoE (35B total / 3B active, 1M context, vision) with 6-provider failover across NVIDIA NIM, Kitani (Bittensor SN132), Harvard FreeInference, AI Horde, AMD Token Factory, and ModelScope.',
+        'Qwen4 hybrid-attention model with 3B active parameters for multilingual text and image tasks.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3322,7 +3322,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'cohere/north-mini-code-1.0',
       name: 'Cohere North Mini Code',
       family: 'north-code',
-      bestFor: '500 RPM Open Coder',
+      bestFor: 'Code Generation',
       category: 'coding',
       scores: { reasoning: 85, coding: 91, speed: 94 },
       typicalTokPerSec: 220,
@@ -3346,7 +3346,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'cohere-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 30B-A3B MoE coding specialist with 256K context running at $0 up to 500 RPM via Cohere Trial Free BYOK.',
+        'Apache-2.0 coding model with 3B active parameters for code generation and tool calls.',
       routes: [
         {
           provider: 'cohere',
@@ -3365,7 +3365,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'poolside/laguna-xs-2.1',
       name: 'Poolside Laguna XS 2.1',
       family: 'laguna-2',
-      bestFor: '2-Pool SWE 33B',
+      bestFor: 'Software Engineering',
       category: 'coding',
       scores: { reasoning: 86, coding: 92, speed: 92 },
       typicalTokPerSec: 195,
@@ -3389,7 +3389,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Poolside 33B-A3B MoE agentic software engineering specialist with 256K context, interleaved reasoning, and 2-provider failover across NVIDIA NIM and BlockRun.',
+        'Poolside 33B mixture of experts for interleaved reasoning and code generation.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3442,7 +3442,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'modelscope-cn-kyc',
       probeTrack: 'track-b-behavioral',
       description:
-        'MiniMax M3 flagship multimodal coding powerhouse with 512K context and free BYOK failover across ModelScope, Runcrate, and LLM.kiwi.',
+        'MiniMax M3 pairs visual input with code generation and tool use.',
       routes: [
         {
           provider: 'modelscope',
@@ -3483,7 +3483,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'deepseek/deepseek-v4.1-flash-1017',
       name: 'DeepSeek V4.1 Flash 1017',
       family: 'deepseek-v4',
-      bestFor: '8-Pool SWE Agent',
+      bestFor: 'Visual Coding',
       category: 'coding',
       scores: { reasoning: 91, coding: 94, speed: 94 },
       typicalTokPerSec: 249,
@@ -3506,7 +3506,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'MIT-licensed DeepSeek V4.1 Flash (1017) with 1M context, vision, and 249 tok/s throughput across 8 recurring $0 pools: Vaaya (ZDR 200K TPD), Kado (1-Click OAuth 1,000 RPD / 2M TPD), BazaarLink (1-Click OAuth), Harvard FreeInference, LLMTR, Gonka Broker, ModelScope, and CoArena (dataset-licensing opt-in).',
+        'MIT-licensed coding model with vision. Gonka maps this entry to deepseek-ai/DeepSeek-V4-Flash-0731. CoArena requires opt-in to dataset licensing.',
       routes: [
         {
           provider: 'vaaya',
@@ -3705,7 +3705,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'minimaxai/minimax-m3.1-flash',
       name: 'MiniMax M3.1 Flash (428B)',
       family: 'minimax-m3',
-      bestFor: '3-Pool Computer Use',
+      bestFor: 'Computer Use',
       category: 'vision',
       scores: { reasoning: 90, coding: 92, speed: 88 },
       typicalTokPerSec: 145,
@@ -3728,7 +3728,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        '428B MoE computer-use and video/image agent with 1M context and 2-provider failover across NVIDIA NIM and BlockRun.',
+        'Multimodal computer-use model for instructions, screenshots and video.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3769,7 +3769,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'z-ai/glm-5.3-flash',
       name: 'GLM-5.3 Flash',
       family: 'glm-5',
-      bestFor: '7-Pool Rapid Code',
+      bestFor: 'Rapid Coding',
       category: 'fast',
       scores: { reasoning: 87, coding: 90, speed: 92 },
       typicalTokPerSec: 152,
@@ -3792,7 +3792,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'High-speed 1M-context multimodal GLM-5.3 Flash with 7-provider recurring $0 failover across NVIDIA NIM, OrcaRouter, Harvard FreeInference, AMD Token Factory, Runcrate, Gonka Broker, and Malibu.',
+        'GLM-5.3 Flash combines long-context coding with image input and tool calls.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3886,7 +3886,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'thinkingmachines/inkling-2-mini',
       name: 'Inkling 2 Mini (26B)',
       family: 'inkling-2',
-      bestFor: '3-Pool Vision Subagent (EU ZDR)',
+      bestFor: 'Vision Subagent',
       category: 'fast',
       scores: { reasoning: 84, coding: 85, speed: 95 },
       typicalTokPerSec: 240,
@@ -3909,7 +3909,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Thinking Machines 26B/3.4B looped-transformer multimodal subagent with 1M context, 65K max output, and 2-provider failover across NVIDIA NIM and LLMTR.',
+        'Thinking Machines looped-transformer model for text and image reasoning.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3949,7 +3949,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'openai/gpt-6-luna',
       name: 'GPT-6 Luna',
       family: 'gpt-6',
-      bestFor: '2-Pool 1M Fast GPT-6',
+      bestFor: 'Fast Multimodal Tasks',
       category: 'fast',
       scores: { reasoning: 86, coding: 87, speed: 95 },
       typicalTokPerSec: 230,
@@ -3972,7 +3972,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'data-sale-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        'Fast 1M-context multimodal GPT-6 Luna subagent model routed at $0 via CoArena Free BYOK (explicit data-sale-optin: never send private data).',
+        'GPT-6 Luna handles text, images and tool calls. CoArena requires opt-in to dataset licensing. Keep private data off that route.',
       routes: [
         {
           provider: 'coarena',
@@ -4024,7 +4024,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Qwen3.8 27B vision and code model accelerated to ~450 tok/s with 6-provider failover across Groq LPU, Cloudflare Workers AI (ZDR), Synap402 (US ZDR), AMD Token Factory, LLMTR, and ModelScope.',
+        'Apache-2.0 vision and coding model. Synap402 maps this entry to qwen3-coder-30b. Check the upstream model ID before comparing results.',
       routes: [
         {
           provider: 'groq',
@@ -4106,7 +4106,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'qwen/qwen3.8-flash-next',
       name: 'Qwen3.8 Flash Next',
       family: 'qwen3.8',
-      bestFor: '4-Pool Fast Subagent',
+      bestFor: 'Fast Subagent',
       category: 'fast',
       scores: { reasoning: 83, coding: 85, speed: 96 },
       typicalTokPerSec: 260,
@@ -4129,7 +4129,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'High-speed Aug 2026 Qwen3.8 Flash Next worker model tuned for high-volume subagent loops with 4-provider failover across Runcrate, LLMTR, AI Horde, and ModelScope.',
+        'Qwen3.8 Flash Next is tuned for repeated text and tool calls in agent workflows.',
       routes: [
         {
           provider: 'runcrate',
@@ -4181,7 +4181,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'google/gemini-3.5-flash-lite',
       name: 'Gemini 3.5 Flash Lite',
       family: 'gemini-3.5',
-      bestFor: '1M Ultra-Fast Lite',
+      bestFor: 'Multimodal Tasks',
       category: 'fast',
       scores: { reasoning: 81, coding: 80, speed: 98 },
       typicalTokPerSec: 290,
@@ -4204,7 +4204,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'google-geo',
       probeTrack: 'track-b-behavioral',
       description:
-        'High-volume 1M-context multimodal Flash Lite worker tuned for ultra-fast subagent loops on Google AI Studio Free BYOK.',
+        'Lightweight Flash model for repeated tasks across text, images, audio and video.',
       routes: [
         {
           provider: 'google-ai-studio',
@@ -4223,7 +4223,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'nvidia/nemotron-3.5-bolt-e4b',
       name: 'Nemotron 3.5 Bolt E4B',
       family: 'nemotron-3.5',
-      bestFor: '2-Pool Edge Subagent',
+      bestFor: 'Extraction and Tools',
       category: 'fast',
       scores: { reasoning: 78, coding: 79, speed: 98 },
       typicalTokPerSec: 340,
@@ -4246,7 +4246,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Ultra-fast edge-class NVIDIA Nemotron 3.5 Bolt E4B worker for high-volume subagent extraction and tool loops across NVIDIA NIM and BlockRun.',
+        'Compact Nemotron model for repeated extraction and tool calls.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -4276,7 +4276,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'reflection/beam-contributor',
       name: 'Reflection Beam 1.0 (501B)',
       family: 'beam-1',
-      bestFor: '2-Pool 501B MoE',
+      bestFor: 'Code Reasoning',
       category: 'coding',
       scores: { reasoning: 93, coding: 94, speed: 78 },
       typicalTokPerSec: 85,
@@ -4298,7 +4298,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Reflection 501B-A23B coding and reasoning MoE with 1M context and 2-provider recurring $0 failover across Kilo Gateway and BazaarLink.',
+        'Reflection mixture of experts for reasoning about code and planning tool calls.',
       routes: [
         {
           provider: 'kilo-gateway',
@@ -4326,7 +4326,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'stepfun-ai/step-5-preview',
       name: 'Step-5 Preview (600B MoE)',
       family: 'step-5',
-      bestFor: '3-Pool Enterprise SWE',
+      bestFor: 'Multimodal Coding',
       category: 'coding',
       scores: { reasoning: 92, coding: 93, speed: 74 },
       typicalTokPerSec: 82,
@@ -4349,7 +4349,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        '600B MoE enterprise software engineering and video-capable multimodal model with 1M context across NVIDIA NIM, BlockRun, and ModelScope.',
+        'Step-5 Preview combines software engineering tasks with image and video input.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -4390,7 +4390,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'merkium/neptune-1.1',
       name: 'Merkium Neptune 1.1 (780B)',
       family: 'merkium',
-      bestFor: 'EU ZDR Cyber/Code',
+      bestFor: 'Software Engineering',
       category: 'coding',
       scores: { reasoning: 92, coding: 94, speed: 78 },
       typicalTokPerSec: 95,
@@ -4412,7 +4412,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Independent EU lab 780B/20B MoE security and software engineering specialist with 256K context running at 30 RPM strict ZDR via Merkium Free BYOK.',
+        'Text model from Merkium for software engineering and security reviews.',
       routes: [
         {
           provider: 'merkium',
@@ -4430,7 +4430,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'merkium/charon-1.2',
       name: 'Merkium Charon 1.2 (120B)',
       family: 'merkium',
-      bestFor: '1M EU ZDR MoE',
+      bestFor: 'Long-Context Reasoning',
       category: 'reasoning',
       scores: { reasoning: 90, coding: 88, speed: 84 },
       typicalTokPerSec: 125,
@@ -4452,7 +4452,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Independent EU lab 120B MoE long-context reasoning flagship with 1M context running at 30 RPM strict ZDR via Merkium Free BYOK.',
+        'Merkium mixture of experts for reasoning over long documents.',
       routes: [
         {
           provider: 'merkium',
@@ -4470,7 +4470,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'xiaomi/mimo-v2.6-flash:free',
       name: 'Xiaomi MiMo v2.6 Flash',
       family: 'mimo-2',
-      bestFor: '2-Pool 256K Fast Coder',
+      bestFor: 'Fast Coding',
       category: 'fast',
       scores: { reasoning: 87, coding: 90, speed: 94 },
       typicalTokPerSec: 225,
@@ -4493,7 +4493,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'prompt-archive-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 256K-context Xiaomi MiMo v2.6 Flash fast coding subagent routed at 60 RPM via TokenHarbor rolling 7-day :free pool (opt-in prompt archive).',
+        'Apache-2.0 coding model for text and tool use. The TokenHarbor route requires opting in to prompt archiving.',
       routes: [
         {
           provider: 'tokenharbor',
@@ -4523,7 +4523,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'tencent/hy4-flash',
       name: 'Tencent HY4 Flash',
       family: 'hy4',
-      bestFor: '512K ZDR Worker',
+      bestFor: 'Multimodal Coding',
       category: 'fast',
       scores: { reasoning: 85, coding: 88, speed: 93 },
       typicalTokPerSec: 185,
@@ -4546,7 +4546,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'amd-rocm-optin',
       probeTrack: 'track-b-behavioral',
       description:
-        'Nov 2026 high-throughput 512K multimodal coding subagent worker routed at $0 via official AMD Token Factory ROCm daily points (2-day rolling retention, no training, non-ZDR).',
+        'Tencent HY4 Flash supports text, images and tool calls. The AMD Token Factory route retains data for two days.',
       routes: [
         {
           provider: 'amd-token-factory',
@@ -4565,7 +4565,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'upstage/solar-mini-4-5-free',
       name: 'Upstage Solar Mini 4.5',
       family: 'solar-4.5',
-      bestFor: '2-Pool 512K Worker',
+      bestFor: 'Text and Tools',
       category: 'fast',
       scores: { reasoning: 83, coding: 84, speed: 94 },
       typicalTokPerSec: 210,
@@ -4587,7 +4587,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Fresh Nov 2026 Upstage Solar Mini 4.5 subagent workhorse with 512K context and 2-provider recurring $0 failover across Kilo Gateway and Nous Research Portal (ZDR).',
+        'Upstage Solar Mini handles text and tool calls over long inputs.',
       routes: [
         {
           provider: 'kilo-gateway',
@@ -4615,7 +4615,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'opentyphoon/typhoon-v2.5-30b-a3b',
       name: 'Typhoon v2.5 30B-A3B',
       family: 'typhoon',
-      bestFor: '200 RPM Multilingual',
+      bestFor: 'Multilingual Tasks',
       category: 'fast',
       scores: { reasoning: 82, coding: 81, speed: 95 },
       typicalTokPerSec: 235,
@@ -4638,7 +4638,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'research-data-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 30B-A3B multilingual fast MoE from SCB 10X Bank Research Lab with 128K context and 200 RPM free tier via OpenTyphoon BYOK (research data logging).',
+        'Apache-2.0 multilingual model from SCB 10X Bank Research Lab. OpenTyphoon logs data for research.',
       routes: [
         {
           provider: 'opentyphoon',
@@ -4657,7 +4657,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'stealth/glyph-cluster',
       name: 'Stealth Glyph Cluster',
       family: 'glyph-cluster',
-      bestFor: '2-Pool 256K Reasoning',
+      bestFor: 'Tool Reasoning',
       category: 'reasoning',
       scores: { reasoning: 89, coding: 88, speed: 85 },
       typicalTokPerSec: 125,
@@ -4678,7 +4678,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Late-2026 256K-context reasoning and tool-calling model with 2-provider recurring $0 failover across 1-Click Kilo Gateway and BazaarLink (opt-in upstream training).',
+        'Reasoning and tool-calling model. Check upstream training and data-sharing terms before sending sensitive input.',
       routes: [
         {
           provider: 'kilo-gateway',
@@ -4728,7 +4728,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'upstream-trains',
       probeTrack: 'track-b-behavioral',
       description:
-        'Late-2026 Apache-2.0 Qwen3.7 Flash multimodal subagent accepting text, image, and video over a 1,000,000-token context window at $0 via 1-Click BazaarLink.',
+        'Apache-2.0 multimodal model for text, image and video tasks over long contexts.',
       routes: [
         {
           provider: 'bazaarlink',
@@ -4746,7 +4746,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'google/gemma-4-e4b',
       name: 'Gemma 4 E4B',
       family: 'gemma-4',
-      bestFor: '2-Pool Edge Vision',
+      bestFor: 'Edge Vision',
       category: 'fast',
       scores: { reasoning: 76, coding: 75, speed: 97 },
       typicalTokPerSec: 290,
@@ -4769,7 +4769,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Gemma 4 E4B multimodal edge subagent (128K context, tools, vision) with 2-provider $0 failover across Inpherio Free Grid (25 RPD / 20K TPD) and AI Horde zero-signup cloud.',
+        'Apache-2.0 Gemma 4 E4B for visual input, video and tool use.',
       routes: [
         {
           provider: 'inpherio',
@@ -4822,7 +4822,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Qwen3.5 2B compact multimodal reasoning and tool-calling subagent (256K context) on Inpherio Free Grid (25 RPD / 20K TPD, verified email + 2FA, zero card).',
+        'Compact Apache-2.0 model for visual reasoning and tool calls.',
       routes: [
         {
           provider: 'inpherio',
@@ -4864,7 +4864,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Apache-2.0 Jan 2026 PaddleOCR-VL 1.5 multimodal document-parsing and OCR VLM supporting 111 languages at permanent ¥0 / $0.00 via opt-in regional SiliconFlow CN Free BYOK.',
+        'Apache-2.0 document parsing and OCR model supporting 111 languages. The SiliconFlow CN route requires regional opt-in.',
       routes: [
         {
           provider: 'siliconflow',
@@ -4906,7 +4906,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'z-ai-regional-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        '30B-A3B mixture-of-experts model for coding and tool use with 200K context on the Z AI permanent free tier.',
+        'Mixture of experts for coding and tool use with a 200K context window.',
       routes: [
         {
           provider: 'z-ai',
@@ -4959,7 +4959,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'z-ai-regional-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Vision model for image understanding and tool use with 128K context on the Z AI permanent free tier.',
+        'Vision model for image understanding and tool use.',
       routes: [
         {
           provider: 'z-ai',
@@ -4978,7 +4978,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'meta/muse-glimmer-30b',
       name: 'Meta Muse Glimmer 30B',
       family: 'muse-glimmer',
-      bestFor: '2-Pool Vision Reasoning (US ZDR)',
+      bestFor: 'Vision Reasoning',
       category: 'vision',
       scores: { reasoning: 89, coding: 87, speed: 88 },
       typicalTokPerSec: 95,
@@ -5000,7 +5000,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Meta open-weight 30B multimodal reasoning model with native vision understanding, tool calling, and 2-pool failover across Synap402 US ZDR and Runcrate free tier.',
+        'Open-weight multimodal reasoning model for image understanding and tool calls.',
       routes: [
         {
           provider: 'synap402',
@@ -5029,7 +5029,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'meta/muse-spark-open',
       name: 'Meta Muse Spark Open',
       family: 'muse-spark',
-      bestFor: '1M Open Frontier Reasoning',
+      bestFor: 'Long-Context Reasoning',
       category: 'reasoning',
       scores: { reasoning: 93, coding: 91, speed: 78 },
       typicalTokPerSec: 65,
@@ -5052,7 +5052,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Meta open-weight frontier reasoning and coding model with 1M context window available through the weekly zero-card Runcrate workspace allowance.',
+        'Open-weight reasoning and coding model with a long context window.',
       routes: [
         {
           provider: 'runcrate',
@@ -5113,7 +5113,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       id: 'xiaomi/mimo-v2.6-pro',
       name: 'Xiaomi MiMo V2.6 Pro',
       family: 'mimo-v2',
-      bestFor: '1M Frontier Coding & Reasoning',
+      bestFor: 'Coding and Reasoning',
       category: 'coding',
       scores: { reasoning: 91, coding: 92, speed: 84 },
       typicalTokPerSec: 85,
@@ -5136,7 +5136,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       complianceGate: 'upstream-free-non-zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Xiaomi flagship 1M-context coding and reasoning model available through the recurring zero-card Runcrate workspace allowance.',
+        'Long-context Xiaomi model for coding, reasoning and tool calls.',
       routes: [
         {
           provider: 'runcrate',
@@ -5184,7 +5184,7 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
     slug: 'endless-flagship',
     name: 'Endless Flagship',
     description:
-      'Frontier 2026 recurring $0 reasoning failover ladder spanning Google Gemini Helium, Inkling 2 Small, Kimi K3.1 Pro, DeepSeek V4 Pro, NVIDIA Nemotron Ultra, Cohere Command A+, and GLM-5.3.',
+      'Try long-context reasoning models in sequence when an eligible route is unavailable.',
     zdrOnly: false,
     steps: [
       { modelId: 'google/gemini-helium' },
@@ -5200,7 +5200,7 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
     slug: 'endless-coding',
     name: 'Endless Coding',
     description:
-      'High-throughput 2026 SWE & agentic coding ladder stepping from GLM-5.3, Kimi K3.1 Pro, and DeepSeek V4.1 Flash through Cohere North Mini Code, Poolside Laguna XS, and Qwen4.',
+      'Use a chain of coding models for software engineering and tool calls.',
     zdrOnly: false,
     steps: [
       { modelId: 'z-ai/glm-5.3:free' },
@@ -5216,7 +5216,7 @@ export const STARTER_COMBO_TEMPLATES: readonly StarterComboTemplate[] = [
     slug: 'subagent-swarm',
     name: 'Subagent Swarm',
     description:
-      'High-throughput 2026 subagent & tool-calling failover chain built for parallel agent loops across ScaleDown, Nemotron Lightning, Gemini 3.8/3.5 Flash, GLM-5.3 Flash, Inkling 2 Mini, and Liquid LFM-3.',
+      'Use lightweight models for repeated extraction, tool calls and parallel subtasks.',
     zdrOnly: false,
     steps: [
       { modelId: 'scaledown/toolcall:free' },
@@ -5261,7 +5261,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
     ],
     category: 'reasoning',
     description:
-      'Never-Stop Mode 8-model 100% $0.00 recurring cross-provider flagship cascade with automatic 402/429 failover, trivial-turn single-pool offloading, and Ed25519 receipt attestation.',
+      'Automatically try eligible models across providers on HTTP 402 or 429.',
   },
   {
     id: 'wireseal/auto',
@@ -5319,7 +5319,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
     ],
     category: 'fast',
     description:
-      'Dedicated 2026 subagent & tool-calling alias resolving to ScaleDown Toolcall (1M context) with multi-pool recurring $0 worker fallbacks.',
+      'Route repeated tasks and tool calls through eligible subagent models.',
   },
   {
     id: 'wireseal/reasoning',
@@ -5372,7 +5372,7 @@ export const SEMANTIC_ALIASES: readonly SemanticAlias[] = [
       'thinkingmachines/inkling-2-mini',
     ],
     category: 'fast',
-    description: 'Ultra-fast 450 tok/s LPU alias resolving to Qwen3.8 27B (Groq, Cloudflare and AMD).',
+    description: 'Latency-oriented routing for text, code and image tasks.',
   },
 ] as const;
 

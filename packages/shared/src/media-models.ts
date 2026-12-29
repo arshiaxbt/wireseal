@@ -133,7 +133,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Generation-3 FLUX 5.5B model on NVIDIA NIM free developer tier with precise layout control and multi-reference editing.',
+      'FLUX image generation and multi-reference editing with layout control.',
   },
   {
     id: 'black-forest-labs/flux-2-dev',
@@ -142,9 +142,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'image',
     tabGroup: 'image',
     endpoint: '/v1/images/generations',
-    bestFor: '2-Pool ZDR Flagship',
+    bestFor: 'Image Editing',
     powerScore: 92,
-    specLabel: '2-Pool · ZDR',
+    specLabel: 'Multi-reference · ZDR',
     speedLabel: '~3.1s',
     accessMode: 'free-byok',
     resetSchedule: '00:00 UTC',
@@ -172,7 +172,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'High-detail FLUX.2 [dev] generator and multi-reference image editor with 2-pool ZDR failover across your Cloudflare Workers AI (10,000 Neurons/day) and CLōD (5 free images/day) accounts.',
+      'Generate detailed images or combine several references in a single edit.',
   },
   {
     id: 'black-forest-labs/flux-2-klein-9b',
@@ -202,7 +202,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      '9B FLUX.2 model running on your own Cloudflare Workers AI 10,000 Neurons/day ZDR free tier.',
+      'FLUX.2 Klein 9B generates images from text prompts.',
   },
   {
     id: 'black-forest-labs/flux.2-klein-4b',
@@ -211,7 +211,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'image',
     tabGroup: 'image',
     endpoint: '/v1/images/generations',
-    bestFor: 'Fast ZDR Subagent',
+    bestFor: 'Compact Image Generation',
     powerScore: 86,
     specLabel: '4B · ZDR',
     speedLabel: '~1.1s',
@@ -233,7 +233,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 sub-second 4B image generator running at $0 ZDR on your own Cloudflare Workers AI 10,000 Neurons/day free tier.',
+      'Compact Apache-2.0 image generator for quick draft renders.',
   },
 
   // =========================================================================
@@ -246,7 +246,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: 'Expressive Flagship TTS',
+    bestFor: 'Expressive Dialogue',
     powerScore: 96,
     specLabel: 'TTS · 10K/mo',
     speedLabel: '~320ms',
@@ -271,7 +271,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'ElevenLabs flagship 2026 expressive TTS supporting emotion cues, pacing, and multi-speaker dialogue on the recurring 10K credits/mo free tier.',
+      'Speech synthesis with emotion cues, pacing and multi-speaker dialogue.',
   },
   {
     id: 'cartesia/sonic-3.6',
@@ -280,7 +280,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: '45ms Voice Agent TTS',
+    bestFor: 'Voice Agents',
     powerScore: 95,
     specLabel: 'TTS · 20K/mo',
     speedLabel: '~45ms',
@@ -306,7 +306,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Ultra-low-latency August 2026 TTS engineered for real-time voice agents with 20,000 forever-free monthly recurring credits (zero card).',
+      'Low-latency speech synthesis for real-time voice agents.',
   },
   {
     id: 'google/gemini-3.8-flash-tts',
@@ -315,7 +315,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: '30-Voice Prompted TTS',
+    bestFor: 'Prompted Speech',
     powerScore: 95,
     specLabel: 'TTS · 30 Voices',
     speedLabel: '~280ms',
@@ -340,7 +340,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Google AI Studio native speech model with 30 prebuilt voices and natural-language style/tone control via your free Gemini key.',
+      'Choose a preset voice and describe the desired tone and delivery in natural language.',
   },
   {
     id: 'fish-audio/s3-pro-free',
@@ -349,7 +349,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: '8K cr/mo Expressive TTS',
+    bestFor: 'Multilingual Speech',
     powerScore: 93,
     specLabel: 'TTS · 8K/mo',
     speedLabel: '~190ms',
@@ -374,7 +374,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Expressive multilingual 2026 Fish Audio S3 Pro TTS on the recurring 8,000 credits/mo free tier (~7 min/mo, non-commercial, zero card).',
+      'Fish Audio S3 Pro synthesizes expressive multilingual speech. Free use is non-commercial.',
   },
   {
     id: 'inworld/tts-2',
@@ -383,7 +383,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: '70 min/mo Character TTS',
+    bestFor: 'Character Voices',
     powerScore: 92,
     specLabel: 'TTS · 70m/mo',
     speedLabel: '~100ms',
@@ -406,7 +406,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Conversational and character-driven 2026 TTS on Inworld recurring monthly On-Demand Free plan (70 min/mo TTS, Basic Auth API key, zero card).',
+      'Conversational speech synthesis for characters and dialogue.',
   },
   {
     id: 'google/gemini-3.8-flash-lite-tts',
@@ -415,7 +415,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: 'High-Quota TTS Subagent',
+    bestFor: 'Lightweight Speech',
     powerScore: 90,
     specLabel: 'TTS · High RPD',
     speedLabel: '~170ms',
@@ -440,7 +440,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Higher-quota lightweight Gemini 3.8 TTS variant on Google AI Studio free tier for high-volume voice automation.',
+      'Lightweight Gemini speech model for repeated voice synthesis tasks.',
   },
   {
     id: 'deepgram/aura-2-en',
@@ -472,7 +472,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Low-latency enterprise English TTS running at $0 ZDR on your own Cloudflare Workers AI 10,000 Neurons/day free tier.',
+      'Low-latency English text-to-speech on Cloudflare Workers AI.',
   },
   {
     id: 'vaaya/kokoro-82m',
@@ -481,7 +481,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-tts',
     tabGroup: 'audio',
     endpoint: '/v1/audio/speech',
-    bestFor: '5K/day ZDR Open TTS',
+    bestFor: 'Compact Speech',
     powerScore: 89,
     specLabel: 'TTS · ZDR 82M',
     speedLabel: '~95ms',
@@ -504,7 +504,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 ultra-lightweight Kokoro 82M natural speech synthesis included at 5,000 chars/day ZDR on existing Vaaya AI free keys (resets 18:30 UTC, zero card).',
+      'Lightweight Apache-2.0 speech synthesis with 82M parameters.',
   },
   {
     id: 'canopylabs/orpheus-v1-english',
@@ -536,7 +536,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 expressive English TTS accelerated on Groq LPU free tier (10 RPM / 100 RPD, zero card).',
+      'Expressive English speech synthesis on Groq LPU.',
   },
   {
     id: 'google/gemini-transcribe-1',
@@ -545,7 +545,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-stt',
     tabGroup: 'audio',
     endpoint: '/v1/audio/transcriptions',
-    bestFor: '8h Diarized Flagship STT',
+    bestFor: 'Speaker Diarization',
     powerScore: 97,
     specLabel: 'STT · 8h Audio',
     speedLabel: '0.12x RT',
@@ -569,7 +569,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'December 2026 flagship Google dedicated STT supporting up to 8-hour audio files with speaker diarization and word-level timestamps on Google AI Studio Free BYOK.',
+      'Transcribe speech with speaker diarization and word-level timestamps.',
   },
   {
     id: 'elevenlabs/scribe-v3',
@@ -578,7 +578,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-stt',
     tabGroup: 'audio',
     endpoint: '/v1/audio/transcriptions',
-    bestFor: '90+ Langs · 4.5h/mo STT',
+    bestFor: 'Multilingual STT',
     powerScore: 95,
     specLabel: 'STT · 90+ Langs',
     speedLabel: '0.15x RT',
@@ -602,7 +602,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'November 2026 ElevenLabs flagship batch STT supporting 90+ languages and diarization (~4.5 hours/mo recurring on the 10K credits/mo free tier).',
+      'Batch transcription with speaker diarization across more than 90 languages.',
   },
   {
     id: 'cartesia/ink-2',
@@ -635,7 +635,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'October 2026 Cartesia multilingual voice-agent STT sharing your recurring 20,000 monthly free Cartesia credits (~1h 51m/mo, zero card).',
+      'Multilingual transcription for voice agents. Speech and transcription share the Cartesia allowance.',
   },
   {
     id: 'deepgram/nova-3',
@@ -644,7 +644,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-stt',
     tabGroup: 'audio',
     endpoint: '/v1/audio/transcriptions',
-    bestFor: 'Edge ZDR Realtime STT',
+    bestFor: 'Multilingual Speech Recognition',
     powerScore: 91,
     specLabel: 'STT · ZDR Edge',
     speedLabel: '0.10x RT',
@@ -666,7 +666,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'High-accuracy multilingual speech-to-text running at $0 ZDR on your Cloudflare Workers AI 10,000 Neurons/day free tier (~21 min/day).',
+      'Transcribe multilingual speech on Cloudflare Workers AI.',
   },
   {
     id: 'openai/whisper-large-v3-turbo',
@@ -675,9 +675,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'audio-stt',
     tabGroup: 'audio',
     endpoint: '/v1/audio/transcriptions',
-    bestFor: '3-Pool Fast STT',
+    bestFor: 'Fast Transcription',
     powerScore: 90,
-    specLabel: 'STT · 3-Pool',
+    specLabel: 'Whisper · STT',
     speedLabel: '0.05x RT',
     accessMode: 'free-byok',
     resetSchedule: 'Rolling 24h',
@@ -713,7 +713,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'MIT-licensed ultra-fast speech transcription with automatic 3-pool failover across Groq (2h/day free), Cloudflare Workers AI (~214 min/day free), and Vaaya (30 min/day ZDR).',
+      'MIT-licensed Whisper model for fast speech transcription.',
   },
 
   // =========================================================================
@@ -726,7 +726,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: '3d',
     tabGroup: '3d-video',
     endpoint: '/v1/3d/generations',
-    bestFor: 'Zero-Card .glb 3D Mesh',
+    bestFor: 'Text and Image to 3D',
     powerScore: 91,
     specLabel: '3D · .glb NIM',
     speedLabel: '~14s',
@@ -750,7 +750,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'MIT-licensed structured 3D latent generator turning text prompts or reference images into textured .glb meshes via NVIDIA NIM free prototyping tier.',
+      'MIT-licensed model that turns text prompts or reference images into textured .glb meshes.',
   },
   {
     id: 'nvidia/cosmos-3',
@@ -759,9 +759,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'video',
     tabGroup: '3d-video',
     endpoint: '/v1/videos/generations',
-    bestFor: '2-Pool ZDR Video',
+    bestFor: 'World Generation',
     powerScore: 88,
-    specLabel: 'Video · 2-Pool',
+    specLabel: 'Video generation',
     speedLabel: '~12s',
     accessMode: 'free-byok',
     resetSchedule: 'Rolling 24h',
@@ -790,7 +790,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Zero-card 2026 video/world generation with 2-pool failover across NVIDIA NIM free prototyping tier and CLōD (3 free videos/day ZDR on existing CLōD keys).',
+      'Generate video and world simulations. Choose :zdr to require a zero-retention route.',
   },
 
   // =========================================================================
@@ -803,7 +803,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'embeddings',
     tabGroup: 'rag-ocr',
     endpoint: '/v1/embeddings',
-    bestFor: '5-Modal Omni Flagship',
+    bestFor: 'Multimodal Retrieval',
     powerScore: 97,
     specLabel: 'Embed · 5-Modal',
     speedLabel: '~75ms',
@@ -827,7 +827,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Google flagship 2026 natively 5-modal embedding model mapping text, image, video, audio, and PDFs into a unified 128–3072d vector space on Google AI Studio Free BYOK.',
+      'Map text, images, video, audio and PDFs into a shared vector space.',
   },
   {
     id: 'cohere/embed-v5.0-pro',
@@ -860,7 +860,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Flagship September 2026 multilingual text, image, and PDF embedding model (128K context) via Cohere Trial recurring monthly free tier.',
+      'Embed multilingual text, images and PDFs for document retrieval.',
   },
   {
     id: 'nvidia/nemotron-3.5-embed-8b:free',
@@ -869,7 +869,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'embeddings',
     tabGroup: 'rag-ocr',
     endpoint: '/v1/embeddings',
-    bestFor: '2-Pool 32K Doc Vec',
+    bestFor: 'Document Embeddings',
     powerScore: 95,
     specLabel: 'Embed · 32K',
     speedLabel: '~110ms',
@@ -900,7 +900,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      '32K-context multimodal document embedding model with 2-pool automatic failover across 1-Click OpenRouter :free and NVIDIA NIM.',
+      'Multimodal embeddings for document search over long inputs.',
   },
   {
     id: 'cohere/rerank-v5.0-pro',
@@ -933,7 +933,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'October 2026 flagship Context Focus cross-encoder reranker spanning 100+ languages on Cohere Trial recurring monthly free tier.',
+      'Cross-encoder reranker for multilingual retrieval across more than 100 languages.',
   },
   {
     id: 'nvidia/nemotron-3.5-rerank-8b',
@@ -966,7 +966,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Multimodal NeMo Retriever 8B reranker scoring text, tables, and charts accurately via NVIDIA NIM free prototyping tier (non-ZDR).',
+      'Multimodal reranker for text, tables and charts.',
   },
   {
     id: 'qwen/qwen3-embedding-8b:free',
@@ -975,9 +975,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'embeddings',
     tabGroup: 'rag-ocr',
     endpoint: '/v1/embeddings',
-    bestFor: '2-Pool 1M TPD Embed',
+    bestFor: 'Multilingual Retrieval',
     powerScore: 94,
-    specLabel: 'Embed · 2-Pool ZDR',
+    specLabel: 'Embeddings',
     speedLabel: '~80ms',
     accessMode: 'free-byok',
     resetSchedule: '18:30 UTC',
@@ -1006,7 +1006,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 8B multilingual RAG embedding model with 2-pool failover across Vaaya AI Free BYOK (1M TPD ZDR, resets 18:30 UTC) and Gonka Broker (~6M embed tok/mo via BAAI/bge-m3).',
+      'Vaaya serves Qwen3 Embedding 8B. Gonka maps this entry to BAAI/bge-m3. Pin the same upstream model for indexing and querying.',
   },
   {
     id: 'google/embeddinggemma-2',
@@ -1037,7 +1037,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Compact 768-dimension 5-modality Google embedding model running on Cloudflare Workers AI ZDR free tier.',
+      'Compact Google embedding model with 768-dimensional vectors.',
   },
   {
     id: 'cohere/embed-v5.0-fast',
@@ -1070,7 +1070,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Low-latency text + image + PDF embedding model built for fast agent memory indexing via Cohere Trial recurring monthly free tier.',
+      'Low-latency text, image and PDF embeddings for agent memory indexing.',
   },
   {
     id: 'cohere/rerank-v5.0-fast',
@@ -1103,7 +1103,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Low-latency multilingual RAG reranker tuned for real-time subagent retrieval pipelines on Cohere Trial recurring monthly free tier.',
+      'Low-latency multilingual reranker for retrieval pipelines.',
   },
   {
     id: 'nvidia/nemotron-ocr-v2',
@@ -1136,7 +1136,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'High-accuracy visual OCR for invoices, dense tables, and multi-column layouts on NVIDIA NIM free developer tier.',
+      'Extract text from invoices, dense tables and multi-column layouts.',
   },
   {
     id: 'opentyphoon/typhoon-ocr-v1.5',
@@ -1145,7 +1145,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'ocr',
     tabGroup: 'rag-ocr',
     endpoint: '/v1/ocr',
-    bestFor: '200 RPM Multi-Lang OCR',
+    bestFor: 'Multilingual OCR',
     powerScore: 91,
     specLabel: 'OCR · 200 RPM',
     speedLabel: '~260ms',
@@ -1169,7 +1169,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'High-throughput 200 RPM multilingual document & layout OCR from SCB 10X Bank Research Lab via OpenTyphoon Free BYOK (zero card; research data logging).',
+      'Multilingual document and layout recognition from SCB 10X Bank Research Lab. OpenTyphoon logs data for research.',
   },
   {
     id: 'moondream/moondream3.1-9b-a2b',
@@ -1178,9 +1178,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'ocr',
     tabGroup: 'rag-ocr',
     endpoint: '/v1/ocr',
-    bestFor: '2-Pool ZDR Vision-OCR',
+    bestFor: 'Vision and OCR',
     powerScore: 90,
-    specLabel: 'OCR · 2-Pool ZDR',
+    specLabel: 'OCR · 9B',
     speedLabel: '~210ms',
     accessMode: 'free-byok',
     resetSchedule: '00:00 UTC',
@@ -1208,7 +1208,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'July 2026 sparse 9B-A2B vision/OCR/detect/point model with 2-pool ZDR failover across Cloudflare Workers AI (10,000 Neurons/day) and M87 Labs Moondream ($5/mo HIPAA ZDR).',
+      'Sparse vision model for OCR, object detection and pointing.',
   },
   {
     id: 'baai/bge-reranker-base-v2',
@@ -1239,7 +1239,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'MIT-licensed zero-data-retention cross-encoder reranker running on your own Cloudflare Workers AI 10,000 Neurons/day free tier.',
+      'MIT-licensed cross-encoder for reranking retrieved documents.',
   },
   {
     id: 'nvidia/nemotron-3.5-embed-1b:free',
@@ -1272,7 +1272,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Compact 1B 32K-context embedding model for high-volume subagent RAG via NVIDIA NIM free prototyping tier (non-ZDR).',
+      'Compact 1B embedding model for high-volume document retrieval.',
   },
 
   // =========================================================================
@@ -1285,7 +1285,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '5-Modal · DI 79 Flagship',
+    bestFor: 'Multimodal Decisions',
     powerScore: 98,
     specLabel: '262K · 10K RPD',
     speedLabel: '~70ms',
@@ -1309,7 +1309,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Flagship Dec 2026 Google Decisions API model (#1 Decision Index 79) evaluating up to 1,000 parallel noul/choice/score questions over text, image, audio, video & PDF with 0 output tokens (200 RPM / 10,000 RPD free).',
+      'Evaluate parallel questions over text, images, audio, video and PDFs.',
   },
   {
     id: 'perplexity/pplx-decider-v1.3:free',
@@ -1318,7 +1318,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '27B · 2-Pool Judge',
+    bestFor: 'Multimodal Judge',
     powerScore: 95,
     specLabel: '262K · T+I',
     speedLabel: '~90ms',
@@ -1349,7 +1349,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Open-weight Apache-2.0 27B multimodal decision model (Decision Index 70, 262K ctx) supporting noul, choice, score & locate spans with automatic 2-pool failover across OpenRouter and NVIDIA NIM.',
+      'Open-weight decision model for choices, scores and locating spans in multimodal input.',
   },
   {
     id: 'cloudflare/clef-2',
@@ -1380,7 +1380,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Dec 2026 second-generation Cloudflare Qwen4 MoE multimodal decision model (up to 32 images + JSON/text, Apache-2.0, ZDR) running on your own 10,000 Neurons/day Workers AI free tier.',
+      'Apache-2.0 multimodal decision model for images, JSON and text.',
   },
   {
     id: 'cloudflare/clairic',
@@ -1411,7 +1411,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Nov 2026 open-weight 27B multimodal Cloudflare Workers AI model for strongly-typed extraction, estimation, and calibrated confidence scoring (PDF + vision, 0 output charge, ZDR).',
+      'Open-weight 27B model for typed extraction, estimation and calibrated confidence scores.',
   },
   {
     id: 'langchain/raven-1:free',
@@ -1442,7 +1442,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Dec 2026 LangChain trajectory judge with a massive 5,000,000-token context scoring full multi-turn agent message, tool-call, and tool-result traces via 1-Click OpenRouter :free.',
+      'Evaluate multi-turn agent traces including model messages, tool calls and tool results.',
   },
   {
     id: 'nvidia/nemotron-3.5-decision-8b',
@@ -1451,9 +1451,9 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '8B Open · 2-Pool Guard',
+    bestFor: 'Tool Selection',
     powerScore: 91,
-    specLabel: '131K · 8B · 2-Pool',
+    specLabel: '131K · 8B',
     speedLabel: '~45ms',
     accessMode: 'openrouter-free',
     resetSchedule: '00:00 UTC',
@@ -1483,7 +1483,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Top sub-10B open-weight decision model (131K ctx, up to 512 parallel questions) for agent tool pre-selection and safety checks with 2-pool failover across OpenRouter :free and NVIDIA NIM.',
+      'Open-weight decision model for agent tool selection and safety checks.',
   },
   {
     id: 'google/gemini-decision-1',
@@ -1492,7 +1492,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: '5-Modal · 10K RPD Free',
+    bestFor: 'Multimodal Decisions',
     powerScore: 90,
     specLabel: '262K · 10K RPD',
     speedLabel: '~85ms',
@@ -1515,7 +1515,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Nov 2026 multimodal Google Decisions API model (Decision Index 66) with separate 200 RPM / 10,000 RPD free quota across text, image, audio, video, and PDF inputs.',
+      'Evaluate choices across text, image, audio, video and PDF inputs.',
   },
   {
     id: 'perplexity/pplx-decider-flash-v1.3:free',
@@ -1546,7 +1546,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Ultra-fast 4B multimodal sibling of Perplexity Decider V1.3 (Decision Index 64, 262K ctx) supporting text + image decisions and span extraction via 1-Click OpenRouter :free.',
+      'Compact decision model for text and image inputs and span extraction.',
   },
   {
     id: 'cloudflare/clef',
@@ -1576,7 +1576,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 27B Qwen3.8 multimodal decision model on Cloudflare Workers AI (10,000 Neurons/day ZDR free tier) evaluating text, JSON, images, and video.',
+      'Apache-2.0 decision model for text, JSON, image and video inputs.',
   },
   {
     id: 'cloudflare/clef-omni',
@@ -1606,7 +1606,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Apache-2.0 30B MoE (3B active) omnimodal decision model reading text, JSON, images, audio clips, and video on Cloudflare Workers AI ZDR free tier.',
+      'Mixture of experts for decisions over text, JSON, images, audio clips and video.',
   },
   {
     id: 'cloudflare/clairic-flash',
@@ -1637,7 +1637,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Low-latency Nov 2026 9B Cloudflare Clairic Flash sibling for high-volume subagent typed extraction and calibrated estimation on Workers AI ZDR free tier.',
+      'Compact model for typed extraction and calibrated estimation.',
   },
   {
     id: 'cloudflare/clef-flash',
@@ -1646,7 +1646,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     modality: 'decision',
     tabGroup: 'decision',
     endpoint: '/v1/decisions',
-    bestFor: 'Ultra-Low-Latency Edge',
+    bestFor: 'Routing and Vision',
     powerScore: 86,
     specLabel: '24K · 9B · ZDR',
     speedLabel: '~35ms',
@@ -1668,7 +1668,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Sub-40ms Apache-2.0 9B edge decision model tuned for high-throughput subagent routing and vision checks on Cloudflare Workers AI ZDR free tier.',
+      'Apache-2.0 model for agent routing and vision checks.',
   },
   {
     id: 'antdigital/lingdt-decision-fast-1.0:free',
@@ -1699,7 +1699,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Nov 2026 open-weight Ling-architecture decision model specialized for software engineering classification, code-review triage, and structured judgments on OpenRouter :free.',
+      'Open-weight decision model for software classification, code review triage and structured judgments.',
   },
   {
     id: 'respan/span-01-lite:free',
@@ -1730,7 +1730,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
       },
     ],
     description:
-      'Lightweight conversation-span behavior scorer and guardrail judge evaluating plain-text yes/no checks via 1-Click OpenRouter :free.',
+      'Evaluate yes/no checks over a segment of a conversation.',
   },
 ] as const;
 
@@ -1838,7 +1838,7 @@ export const MEDIA_SEMANTIC_ALIASES: readonly MediaSemanticAlias[] = [
     modality: 'decision',
     endpoint: '/v1/decisions',
     description:
-      'Best available 2026 recurring $0 calibrated Decision / System One model with 4-provider failover.',
+      'Route calibrated decisions through eligible models for the requested task.',
   },
 ] as const;
 

@@ -129,6 +129,13 @@ describe('catalog claims and machine parity', () => {
     expect(JSON.stringify(ALL_COMPARE_PAGES).includes('OpenAI or Anthropic SDK from localhost:8080/v1')).toBe(false);
   });
 
+  it('discloses that the Gonka embedding route uses a different model in the Qwen FAQ', () => {
+    const hub = MODEL_FAMILY_HUBS.find(h => h.family === 'qwen-api')!;
+    const markdown = renderRouteMarkdown('/free/' + hub.family).markdown;
+    expect(markdown.includes('BAAI/bge-m3')).toBe(true);
+    expect(markdown.includes('qwen/qwen3-embedding-8b:free:zdr')).toBe(true);
+  });
+
   it('does not promise an alternate model for a single-target media alias', async () => {
     const alias = MEDIA_SEMANTIC_ALIASES.find(a => !a.fallbackModelIds.length)!;
     const html = await pageFor(alias.targetModelId);

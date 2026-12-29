@@ -98,6 +98,41 @@ import {
 } from '../index.js';
 
 describe('Recurring zero-card model catalog, providers and aliases', () => {
+  it('keeps volatile route counts, ranks and marketing dates out of evergreen card copy', () => {
+    for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+      const copy = [model.bestFor, model.description, 'specLabel' in model ? model.specLabel : ''].join(' ');
+      expect.soft(copy, model.id).not.toMatch(/\b\d+[- ](?:pools?|providers?)\b|\bdual \$0 failover|across \d+ recurring \$0 pools|\b20\d\d\b|#1\b/i);
+    }
+  });
+
+  it('keeps combo and alias descriptions independent of the current inventory', () => {
+    for (const { description } of [...SEMANTIC_ALIASES, ...MEDIA_SEMANTIC_ALIASES, ...STARTER_COMBO_TEMPLATES]) {
+      expect.soft(description).not.toMatch(/\b(?:20\d\d|\d+[- ](?:pools?|models?|providers?))\b/i);
+    }
+  });
+
+  it('does not advertise blanket ZDR on cards with a non-ZDR route', () => {
+    for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+      if (model.routes.every(r => r.privacyPolicy === 'zdr')) continue;
+      expect.soft([model.bestFor, 'specLabel' in model ? model.specLabel : ''].join(' '), model.id).not.toMatch(/\bZDR\b/i);
+    }
+  });
+
+  it('preserves data licensing notices and exposes distinct upstream mappings', () => {
+    for (const model of ALL_MODELS.filter(m => m.routes.some(r => r.provider === 'coarena'))) {
+      expect.soft(model.description, model.id).toMatch(/CoArena.+(data|licens)/i);
+    }
+    for (const [id, provider] of [
+      ['qwen/qwen3-embedding-8b:free', 'gonka'],
+      ['qwen/qwen3.8-27b', 'synap402'],
+      ['deepseek/deepseek-v4.1-flash-1017', 'gonka'],
+    ] as const) {
+      const model = getModelById(id) ?? getMediaModelById(id)!;
+      const upstream = model.routes.find(r => r.provider === provider)!.upstreamModelId;
+      expect.soft(model.description, id).toContain(upstream);
+    }
+  });
+
   it('distinguishes an empty opt-out list from malformed or unknown pool preferences', () => {
     expect(parseDisabledZeroSignupPools([])).toEqual([]);
     expect(parseDisabledZeroSignupPools([' KILO-GATEWAY ', 'kilo-gateway', 'blockrun'])).toEqual(['kilo-gateway', 'blockrun']);

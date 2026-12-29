@@ -99,6 +99,45 @@ it('does not send or remember an upstream key in the Wireseal field, and preserv
   expect(storage.setItem.mock.calls.length).toBe(0);
 });
 
+it.each([
+  ['never-stop', 'neverStop'], ['online', 'online'], ['compact', 'compact'], ['cache', 'cache'],
+] as const)('shows and removes a linked :%s option before dispatch', async (suffix, key) => {
+  const base = ALL_MODELS.find((m) => m.id.endsWith(':free'))!.id;
+  chat.params.set('model', base + ':' + suffix.toUpperCase() + ':fast');
+  await probe.render();
+  expect(composer().modifiers[key]).toBe(true);
+  await act(async () => composer().onToggleModifier(key));
+  expect(composer().modifiers[key]).toBe(false);
+  await setInput('hello');
+  await send();
+  expect(chat.stream.mock.calls[0]?.[0].model).toBe(base + ':fast');
+});
+
+it('retains explicit Never-Stop intent when opening a concrete model from a link', async () => {
+  const base = ALL_MODELS.find((m) => m.id.endsWith(':free'))!.id;
+  Object.assign(window, { localStorage: {
+    getItem: (name: string) => name === 'wireseal:routing-prefs:v1' ? JSON.stringify({ neverStop: false }) : null,
+  } });
+  chat.params.set('model', base + ':never-stop:fast');
+  await probe.render();
+  await setInput('hello');
+  await send();
+  expect(chat.stream.mock.calls[0]?.[0].modifiers.neverStop).toBe(true);
+});
+
+it.each([true, false])('keeps strict requests free of hidden online suffixes (linked ZDR=%s)', async (strict) => {
+  const base = 'wireseal/auto-code:ONLINE,wireseal/fast:online:redact';
+  chat.params.set('model', base + (strict ? ':zdr' : ''));
+  await probe.render();
+  if (!strict) await act(async () => composer().onToggleModifier('zdr'));
+  expect(composer().modifiers).toMatchObject({ online: false, zdr: true, redact: true });
+  await setInput('hello');
+  await send();
+  const request = chat.stream.mock.calls[0]?.[0];
+  expect(request.modifiers.zdr).toBe(true);
+  expect(request.model).toBe('wireseal/auto-code,wireseal/fast:redact' + (strict ? ':zdr' : ''));
+});
+
 it('keeps the active keyboard option on quota refresh', async () => {
   await probe.render();
   await act(async () => { probe.find('aria-haspopup', 'dialog')!.props.onClick!(); });

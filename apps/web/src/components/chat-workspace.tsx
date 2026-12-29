@@ -347,6 +347,15 @@ function isLikelyUpstreamProviderKey(raw: string): boolean {
   return Boolean(detectProviderFromKeyPrefix(trimmed));
 }
 
+function removeLinkedOption(model: string, key: keyof ChatModifierFlags): string {
+  const name = key === 'neverStop' ? 'never-stop' : key;
+  return model.split(',').map((part) => {
+    const { raw, baseModelId } = parseModelSlugModifiers(part);
+    const suffixes = raw.slice(baseModelId.length).split(':').filter((s) => s && s.toLowerCase() !== name);
+    return [baseModelId, ...suffixes].join(':');
+  }).join(',');
+}
+
 export function resetNeverStopOnModelSwitch(modifiers: ChatModifierFlags): ChatModifierFlags {
   return modifiers.neverStop ? { ...modifiers, neverStop: false } : modifiers;
 }
@@ -498,13 +507,22 @@ export function ChatWorkspace() {
     modifiers.zdr || (comboSlug && userCombos.some((combo) => combo.slug === comboSlug && combo.zdrOnly)),
   );
   const lockedRedact = selection.some(({ modifiers }) => modifiers.redact);
+  const linkedOnline = selection.some(({ modifiers }) => modifiers.online);
+  const strict = lockedZdr || preferences.zdr;
   const modifiers: ChatModifierFlags = {
-    ...preferences,
-    zdr: lockedZdr || preferences.zdr,
-    online: !lockedZdr && preferences.online,
+    zdr: strict,
+    online: !strict && (linkedOnline || preferences.online),
     redact: lockedRedact || preferences.redact,
+    compact: preferences.compact || selection.some(({ modifiers }) => modifiers.compact),
+    cache: preferences.cache || selection.some(({ modifiers }) => modifiers.cache),
+    neverStop: preferences.neverStop || selection.some(({ modifiers }) => modifiers.neverStop),
   };
   const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState<'online' | 'zdr' | null>(null);
+  React.useEffect(() => {
+    if (!strict || !linkedOnline) return;
+    setSelectedModelId((prev) => removeLinkedOption(prev, 'online'));
+    setZdrOnlineNotice('zdr');
+  }, [strict, linkedOnline, selectedModelId]);
   const [attachment, setPendingAttachment] = React.useState<PendingImageAttachment | null>(null);
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
   const [thinkingActiveId, setThinkingActiveId] = React.useState<string | null>(null);
@@ -1075,9 +1093,12 @@ export function ChatWorkspace() {
     }
     const disablingOnline = key === 'zdr' && !modifiers.zdr && modifiers.online;
     setZdrOnlineNotice(disablingOnline ? 'zdr' : null);
+    if (modifiers[key] && selection.some((part) => part.modifiers[key])) {
+      setSelectedModelId((prev) => removeLinkedOption(prev, key));
+    }
     setModifiers((prev) => ({
       ...prev,
-      [key]: !prev[key],
+      [key]: !modifiers[key],
       ...(disablingOnline ? { online: false } : {}),
     }));
   }
@@ -1246,7 +1267,8 @@ export function ChatWorkspace() {
       return;
     }
     const effectiveModifiers = options.modifiersOverride ?? modifiers;
-    const effectiveModelId = selectedModelId;
+    const effectiveModelId = effectiveModifiers.zdr && linkedOnline
+      ? removeLinkedOption(selectedModelId, 'online') : selectedModelId;
 
     const now = Date.now();
     const isNewThread = !options.existingThreadId;
@@ -1654,7 +1676,7 @@ export function ChatWorkspace() {
 
       const nextModifiers: ChatModifierFlags = { ...modifiers, neverStop: true };
       setKeyError(null);
-      setModifiers(nextModifiers);
+      setModifiers((prev) => ({ ...prev, neverStop: true }));
       await deleteMessage(targetAssistant.id);
       if (!ownsHistory()) return;
       const trimmedHistory = messages.slice(0, assistantMsgIndex);
@@ -1683,7 +1705,7 @@ export function ChatWorkspace() {
       ? { ...modifiers, online: true }
       : undefined;
     if (nextModifiers) {
-      setModifiers(nextModifiers);
+      setModifiers((prev) => ({ ...prev, online: true }));
       setZdrOnlineNotice(null);
     }
     if (!effectiveApiKey) {

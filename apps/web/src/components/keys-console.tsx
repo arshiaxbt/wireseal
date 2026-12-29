@@ -55,6 +55,7 @@ import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
+import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
@@ -2962,14 +2963,25 @@ export function KeysConsole({
                               ) : null}
                             </div>
 
-                            <Link
-                              href={connectGuideHref}
-                              prefetch={false}
-                              className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
-                            >
-                              <span>{ui.openConnectGuide}</span>
-                              <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
-                            </Link>
+                            <div className="flex flex-wrap items-center gap-4">
+                              <a
+                                href={WIRESEAL_GITHUB_URL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                <Github className="size-3 shrink-0" aria-hidden="true" />
+                                <span>{t.chat.starCta}</span>
+                              </a>
+                              <Link
+                                href={connectGuideHref}
+                                prefetch={false}
+                                className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
+                              >
+                                <span>{ui.openConnectGuide}</span>
+                                <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
+                              </Link>
+                            </div>
                           </div>
                         </section>
                       </motion.div>

@@ -51,6 +51,12 @@ export async function GET(request: Request) {
   const q = url.searchParams.get('q')?.trim().toLowerCase() || '';
   const rawIncludeOffline = url.searchParams.get('include_offline')?.trim().toLowerCase() || '';
   const includeOffline = rawIncludeOffline === 'true' || rawIncludeOffline === '1';
+  const rawLimit = url.searchParams.get('limit')?.trim() || '';
+  const parsedLimitNum = /^\d+$/.test(rawLimit) ? Number.parseInt(rawLimit, 10) : NaN;
+  const limit =
+    Number.isFinite(parsedLimitNum) && parsedLimitNum > 0
+      ? Math.min(500, parsedLimitNum)
+      : null;
 
   const canonicalUrl = new URL('/api/models', url.origin);
   if (category) canonicalUrl.searchParams.set('category', category);
@@ -59,6 +65,7 @@ export async function GET(request: Request) {
   if (flagship) canonicalUrl.searchParams.set('flagship', flagship);
   if (q) canonicalUrl.searchParams.set('q', q);
   if (includeOffline) canonicalUrl.searchParams.set('include_offline', 'true');
+  if (limit !== null) canonicalUrl.searchParams.set('limit', String(limit));
 
   const edgeCache = getEdgeCache();
   const cacheKey = new Request(canonicalUrl.toString(), { method: 'GET' });
@@ -90,15 +97,18 @@ export async function GET(request: Request) {
         return true;
       });
 
-  const models = includeOffline
+  const allVisibleModels = includeOffline
     ? matchingModels
     : matchingModels.filter(
         (entry) => entry.liveAvailable !== false && entry.healthState !== 'pruned',
       );
-  const hiddenOfflineCount = matchingModels.length - models.length;
+  const hiddenOfflineCount = matchingModels.length - allVisibleModels.length;
+  const models = limit !== null ? allVisibleModels.slice(0, limit) : allVisibleModels;
 
   const filteredIds =
-    isUnfiltered && includeOffline ? null : new Set(models.map((m) => m.model.id));
+    isUnfiltered && includeOffline && limit === null
+      ? null
+      : new Set(models.map((m) => m.model.id));
   const eliteSource = filteredIds
     ? data.eliteModels.filter((m) => filteredIds.has(m.model.id))
     : data.eliteModels;
@@ -126,6 +136,7 @@ export async function GET(request: Request) {
     jwks: data.jwks,
     checkpoint: data.checkpoint,
     models,
+    totalModels: allVisibleModels.length,
     eliteModels: eliteSource.map(toCompactTierEntry),
     optionalByokModels: optionalByokSource.map(toCompactTierEntry),
     eliteModelIds: eliteSource.map((m) => m.id),

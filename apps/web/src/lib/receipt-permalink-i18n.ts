@@ -75,6 +75,8 @@ export interface ReceiptPermalinkCopy {
   readonly rootLabel: string;
   readonly testSseDecoding: string;
   readonly providerShort: string;
+  readonly receiptVerifierTab: string;
+  readonly kyotoLabTab: string;
 }
 
 const EN_COPY: ReceiptPermalinkCopy = {
@@ -143,7 +145,8 @@ const EN_COPY: ReceiptPermalinkCopy = {
   stageMerkle: '02 · RFC 6962 / C2SP',
   unchecked: 'Unchecked',
   invalidReceipt: 'Invalid receipt',
-  noSavedReceiptNote: 'No saved receipt available · Unpersisted, expired or still propagating',
+  noSavedReceiptNote:
+    'Unpersisted or expired — server store keeps 1% by default (unless X-Wireseal-Persist-Receipt: true) for 7 days. Paste receipt JSON or headers below to verify offline.',
   rootMismatch: 'Root mismatch',
   checkpointUnavailable: 'Checkpoint unavailable',
   invalidCheckpoint: 'Invalid checkpoint',
@@ -152,6 +155,8 @@ const EN_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Root',
   testSseDecoding: 'Test SSE decoding',
   providerShort: 'Provider',
+  receiptVerifierTab: 'Receipt Verifier',
+  kyotoLabTab: 'Kyoto Lab',
 };
 
 const FA_COPY: ReceiptPermalinkCopy = {
@@ -220,7 +225,8 @@ const FA_COPY: ReceiptPermalinkCopy = {
   stageMerkle: '۰۲ · RFC 6962 / C2SP',
   unchecked: 'بررسی‌نشده',
   invalidReceipt: 'رسید نامعتبر',
-  noSavedReceiptNote: 'رسید ذخیره‌شده‌ای موجود نیست · ذخیره نشده، منقضی یا در حال انتشار',
+  noSavedReceiptNote:
+    'در مخزن سرور یافت نشد (ذخیره‌سازی پیش‌فرض ۱٪ مگر با هدر X-Wireseal-Persist-Receipt: true، ماندگاری ۷ روز). JSON یا هدرهای رسید را در پایین جای‌گذاری کنید تا آفلاین بررسی شود.',
   rootMismatch: 'عدم تطابق ریشه',
   checkpointUnavailable: 'چک‌پوینت در دسترس نیست',
   invalidCheckpoint: 'چک‌پوینت نامعتبر',
@@ -229,6 +235,8 @@ const FA_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'ریشه',
   testSseDecoding: 'آزمایش رمزگشایی SSE',
   providerShort: 'ارائه‌دهنده',
+  receiptVerifierTab: 'بررسی رسید',
+  kyotoLabTab: 'آزمایشگاه کیوتو',
 };
 
 const ZH_COPY: ReceiptPermalinkCopy = {
@@ -306,6 +314,8 @@ const ZH_COPY: ReceiptPermalinkCopy = {
   rootLabel: '根哈希',
   testSseDecoding: '测试 SSE 解码',
   providerShort: '提供商',
+  receiptVerifierTab: '回执验证器',
+  kyotoLabTab: '京都实验室',
 };
 
 const ES_COPY: ReceiptPermalinkCopy = {
@@ -383,6 +393,8 @@ const ES_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Raíz',
   testSseDecoding: 'Probar decodificación SSE',
   providerShort: 'Proveedor',
+  receiptVerifierTab: 'Verificador de recibos',
+  kyotoLabTab: 'Laboratorio Kyoto',
 };
 
 const JA_COPY: ReceiptPermalinkCopy = {
@@ -460,6 +472,8 @@ const JA_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'ルート',
   testSseDecoding: 'SSE デコードをテスト',
   providerShort: 'プロバイダー',
+  receiptVerifierTab: 'レシート検証',
+  kyotoLabTab: '京都ラボ',
 };
 
 const KO_COPY: ReceiptPermalinkCopy = {
@@ -537,6 +551,8 @@ const KO_COPY: ReceiptPermalinkCopy = {
   rootLabel: '루트',
   testSseDecoding: 'SSE 디코딩 테스트',
   providerShort: '제공자',
+  receiptVerifierTab: '영수증 검증기',
+  kyotoLabTab: '교토 랩',
 };
 
 const DE_COPY: ReceiptPermalinkCopy = {
@@ -614,6 +630,8 @@ const DE_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Root',
   testSseDecoding: 'SSE-Decodierung testen',
   providerShort: 'Anbieter',
+  receiptVerifierTab: 'Belegprüfer',
+  kyotoLabTab: 'Kyoto-Labor',
 };
 
 const FR_COPY: ReceiptPermalinkCopy = {
@@ -691,6 +709,8 @@ const FR_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Racine',
   testSseDecoding: 'Tester le décodage SSE',
   providerShort: 'Fournisseur',
+  receiptVerifierTab: 'Vérificateur de reçus',
+  kyotoLabTab: 'Labo Kyoto',
 };
 
 const PT_COPY: ReceiptPermalinkCopy = {
@@ -768,6 +788,8 @@ const PT_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Raiz',
   testSseDecoding: 'Testar decodificação SSE',
   providerShort: 'Provedor',
+  receiptVerifierTab: 'Verificador de recibos',
+  kyotoLabTab: 'Laboratório Kyoto',
 };
 
 const RU_COPY: ReceiptPermalinkCopy = {
@@ -845,6 +867,8 @@ const RU_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Корень',
   testSseDecoding: 'Тест декодирования SSE',
   providerShort: 'Провайдер',
+  receiptVerifierTab: 'Проверка квитанций',
+  kyotoLabTab: 'Лаборатория Киото',
 };
 
 const AR_COPY: ReceiptPermalinkCopy = {
@@ -913,7 +937,8 @@ const AR_COPY: ReceiptPermalinkCopy = {
   stageMerkle: '٠٢ · RFC 6962 / C2SP',
   unchecked: 'غير مفحوص',
   invalidReceipt: 'إيصال غير صالح',
-  noSavedReceiptNote: 'لا يوجد إيصال محفوظ · غير مُخزّن أو منتهي الصلاحية أو قيد النشر',
+  noSavedReceiptNote:
+    'غير موجود في خادم التخزين (حفظ افتراضي ١٪ ما لم يُفعّل X-Wireseal-Persist-Receipt: true، صلاحية 7 أيام). الصق JSON أو ترويسات الإيصال أدناه للتحقق دون اتصال.',
   rootMismatch: 'عدم تطابق الجذر',
   checkpointUnavailable: 'نقطة التحقق غير متاحة',
   invalidCheckpoint: 'نقطة تحقق غير صالحة',
@@ -922,6 +947,8 @@ const AR_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'الجذر',
   testSseDecoding: 'اختبار فك تشفير SSE',
   providerShort: 'المزوّد',
+  receiptVerifierTab: 'مدقق الإيصالات',
+  kyotoLabTab: 'مختبر كيوتو',
 };
 
 const TR_COPY: ReceiptPermalinkCopy = {
@@ -999,6 +1026,8 @@ const TR_COPY: ReceiptPermalinkCopy = {
   rootLabel: 'Kök',
   testSseDecoding: 'SSE çözümlemeyi test et',
   providerShort: 'Sağlayıcı',
+  receiptVerifierTab: 'Makbuz Doğrulayıcı',
+  kyotoLabTab: 'Kyoto Laboratuvarı',
 };
 
 const RECEIPT_PERMALINK_COPY_BY_LOCALE: Readonly<Record<Locale, ReceiptPermalinkCopy>> = {

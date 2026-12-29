@@ -11,8 +11,54 @@ import {
   hasConfiguredEmailTransport,
 } from './email-delivery';
 import { isDisposableEmailDomain } from './email-guard';
-import { readRuntimeEnvVar } from './runtime-env';
+import { getCloudflareExecutionContext, readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
+
+const LOOPS_CONTACTS_UPDATE_ENDPOINT = 'https://app.loops.so/api/v1/contacts/update';
+const LOOPS_CONTACT_SYNC_TIMEOUT_MS = 4_000;
+
+async function syncVerifiedUserToLoops(
+  loopsApiKey: string | undefined,
+  user: { readonly email?: string | null; readonly emailVerified?: boolean | null; readonly name?: string | null },
+): Promise<void> {
+  const apiKey = loopsApiKey?.trim();
+  const email = user.email?.trim().toLowerCase();
+  if (!apiKey || !email || !user.emailVerified) return;
+  if (isSyntheticOAuthEmail(email) || isDisposableEmailDomain(email)) return;
+
+  const task = (async () => {
+    try {
+      const payload: Record<string, unknown> = {
+        email,
+        userGroup: 'developers',
+        source: 'wireseal_signup',
+        subscribed: true,
+      };
+      if (user.name?.trim()) {
+        payload.firstName = user.name.trim().split(/\s+/)[0]?.slice(0, 80);
+      }
+      await fetch(LOOPS_CONTACTS_UPDATE_ENDPOINT, {
+        method: 'POST',
+        redirect: 'manual',
+        signal: AbortSignal.timeout(LOOPS_CONTACT_SYNC_TIMEOUT_MS),
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+    } catch {
+      // Never block or fail auth on optional CRM/audience sync.
+    }
+  })();
+
+  const execCtx = await getCloudflareExecutionContext().catch(() => null);
+  if (execCtx && typeof execCtx.waitUntil === 'function') {
+    execCtx.waitUntil(task);
+  } else {
+    void task;
+  }
+}
 
 interface RuntimeAuthConfig {
   readonly databaseUrl: string | undefined;
@@ -253,6 +299,20 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         enabled: true,
         maxAge: 5 * 60,
         strategy: 'compact',
+      },
+    },
+    databaseHooks: {
+      user: {
+        create: {
+          after: async (user) => {
+            await syncVerifiedUserToLoops(config.loopsApiKey, user);
+          },
+        },
+        update: {
+          after: async (user) => {
+            await syncVerifiedUserToLoops(config.loopsApiKey, user);
+          },
+        },
       },
     },
     ...(Object.keys(socialProviders).length > 0 ? { socialProviders } : {}),

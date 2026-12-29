@@ -42,6 +42,7 @@ import { ReceiptSeal, sealState } from './receipt-seal';
 import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { ViewModeTabs } from './view-mode-tabs';
+import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -733,8 +734,8 @@ export function VerifyLedger({
       <ViewModeTabs
         ariaLabel="Verify and Kyoto Lab views"
         items={[
-          { href: localizePath('/verify', locale), label: 'Receipt Verifier', active: true },
-          { href: localizePath('/kyoto', locale), label: 'Kyoto Lab', active: false },
+          { href: localizePath('/verify', locale), label: permalinkCopy.receiptVerifierTab, active: true },
+          { href: localizePath('/kyoto', locale), label: permalinkCopy.kyotoLabTab, active: false },
         ]}
       />
       <div className="space-y-2">
@@ -1048,6 +1049,15 @@ export function VerifyLedger({
                         {permalinkCopy.openPermalink}
                         <ArrowUpRight className="size-3 rtl:-scale-x-100" />
                       </Link>
+                      <a
+                        href={WIRESEAL_GITHUB_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ms-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                      >
+                        <span>{t.chat.starCta}</span>
+                        <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
+                      </a>
                     </div>
                   )}
                 </div>

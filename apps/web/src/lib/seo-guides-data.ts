@@ -915,9 +915,9 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
     slug: 'free-claude-code-api',
     shortTitle: 'Free Claude Code API',
     categoryBadge: 'Anthropic Messages',
-    title: 'Free Claude Code API via /v1/messages',
+    title: 'Claude Code ANTHROPIC_BASE_URL — Free API Setup',
     metaDescription:
-      'Run Claude Code on zero-card free tiers via Wireseal. Test /v1/messages, configure ANTHROPIC_BASE_URL and enforce :redact and :zdr on private code.',
+      'Set ANTHROPIC_BASE_URL & unset ANTHROPIC_API_KEY to route Claude Code /v1/messages over free zero-card tiers with :redact, :zdr & auto-failover.',
     headline: 'Run Claude Code on free tiers with :redact and :zdr',
     targetKeywords: [
       'free Claude Code API',

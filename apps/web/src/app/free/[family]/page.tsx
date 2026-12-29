@@ -28,6 +28,7 @@ import {
   getOfferAvailabilitySchemaUrl,
 } from '@/lib/live-availability';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
+import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import {
   buildSeoMetadata,
   getProviderAccessLabel,
@@ -337,6 +338,17 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
               <span>All Models</span>
               <ArrowUpRight className="size-3.5" aria-hidden="true" />
             </Link>
+            {hub.family === 'deepseek-api' && (
+              <a
+                href={WIRESEAL_GITHUB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground"
+              >
+                <span>Star on GitHub</span>
+                <ArrowUpRight className="size-3.5" aria-hidden="true" />
+              </a>
+            )}
           </div>
         </div>
 

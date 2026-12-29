@@ -67,9 +67,9 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'deepseek-api',
     shortTitle: 'Free DeepSeek API',
     familyLabel: 'DeepSeek V4',
-    title: 'Free DeepSeek API — V4.1 Flash & V4 Pro',
+    title: 'Free DeepSeek API — V4.1 Flash & V4 Pro (No Card)',
     metaDescription:
-      'Call DeepSeek V4.1 Flash (1M ctx, 249 tok/s) & DeepSeek V4 Pro free across ZDR zero-card pools (Munito EU, TokenRouter, Vaaya, Kado, DL.new) at 0% markup.',
+      'Call DeepSeek V4.1 Flash (1M ctx) & V4 Pro free without a credit card. OpenAI & Anthropic compatible, ZDR routing, 429 failover & 0% BYOK markup.',
     headline: 'Free DeepSeek API — Multi-Pool ZDR & 1M-Context Routes',
     keywords: [
       'free DeepSeek API',

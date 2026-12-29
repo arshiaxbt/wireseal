@@ -4007,7 +4007,7 @@ function SetupCode({
 
 export function ConnectSkeleton({ title }: { title: string }) {
   const tileGrid = (count: number) => (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-hidden="true">
       {Array.from({ length: count }, (_, n) => (
         <div
           key={n}
@@ -4017,14 +4017,22 @@ export function ConnectSkeleton({ title }: { title: string }) {
     </div>
   );
   return (
-    <section aria-busy="true" className={workspaceLayout}>
+    <section className={workspaceLayout}>
       <WorkspaceHeaderStrip title={title} seed={studioSeed('', null)} />
       <div className="flex min-w-0 flex-col gap-2.5 md:flex-row">
-        <div className="h-10 rounded-full bg-surface-hover md:w-72" />
-        <div className="h-10 rounded-full bg-surface-hover md:w-[20rem]" />
+        <BaseUrlPill label="Base URL" value="https://api.wireseal.dev/v1" />
+        <div
+          aria-hidden="true"
+          className="h-10 rounded-full border border-border bg-surface md:w-[20rem]"
+        />
       </div>
-      <div className="h-11 rounded-xl border border-border bg-inset" />
-      <div className="space-y-6">
+      <div
+        aria-hidden="true"
+        className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground"
+      >
+        <Search className="size-4 shrink-0" />
+      </div>
+      <div aria-busy="true" className="space-y-6">
         {tileGrid(STUDIO_APPS.length + 1)}
         <div className="space-y-3">
           <div className="h-5 w-28 rounded bg-surface-hover" />

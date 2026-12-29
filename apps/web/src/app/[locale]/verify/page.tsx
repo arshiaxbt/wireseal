@@ -46,7 +46,7 @@ export default async function LocalizedVerifyPage({
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
-      <Suspense fallback={<VerifySkeleton copy={t.verify} loading={t.common.loading} />}>
+      <Suspense fallback={<VerifySkeleton copy={t.verify} loading={t.common.loading} locale={locale} />}>
         <DirectoryProvider>
           <VerifyLedger />
         </DirectoryProvider>

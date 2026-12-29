@@ -28,7 +28,7 @@ export default function VerifyPage() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: BREADCRUMB_JSON_LD }} />
-      <Suspense fallback={<VerifySkeleton copy={t.verify} loading={t.common.loading} />}>
+      <Suspense fallback={<VerifySkeleton copy={t.verify} loading={t.common.loading} locale="en" />}>
         <DirectoryProvider>
           <VerifyLedger />
         </DirectoryProvider>

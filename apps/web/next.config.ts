@@ -255,6 +255,16 @@ const nextConfig: NextConfig = {
       statusCode: 301,
     },
     {
+      source: '/login',
+      destination: '/keys',
+      statusCode: 301,
+    },
+    {
+      source: '/:locale(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)/login',
+      destination: '/:locale/keys',
+      statusCode: 301,
+    },
+    {
       source: '/models/openai/gpt-6.2-astra',
       destination: '/models/openai/gpt-6.2-sol',
       statusCode: 301,

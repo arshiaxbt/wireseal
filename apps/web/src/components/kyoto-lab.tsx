@@ -18,6 +18,7 @@ import { StripActionLabel, WorkspaceHeaderStrip } from './workspace-header-strip
 import { ViewModeTabs } from './view-mode-tabs';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
+import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
 
 const control =
   'instrument-press inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border-strong px-3 text-xs font-medium hover:bg-surface-hover disabled:opacity-40';
@@ -32,6 +33,7 @@ const sizeLabel = (size: ChunkSize) =>
 
 export function KyotoLab() {
   const { locale } = useI18n();
+  const permalinkCopy = getReceiptPermalinkCopy(locale);
   const [size, setSize] = useState<ChunkSize>(1);
   const [errorCase, setErrorCase] = useState(false);
   const fixture = useMemo(() => buildKyotoFixture(size), [size]);
@@ -54,8 +56,8 @@ export function KyotoLab() {
       <ViewModeTabs
         ariaLabel="Verify and Kyoto Lab views"
         items={[
-          { href: localizePath('/verify', locale), label: 'Receipt Verifier', active: false },
-          { href: localizePath('/kyoto', locale), label: 'Kyoto Lab', active: true },
+          { href: localizePath('/verify', locale), label: permalinkCopy.receiptVerifierTab, active: false },
+          { href: localizePath('/kyoto', locale), label: permalinkCopy.kyotoLabTab, active: true },
         ]}
       />
       <p className={`${pageSubtitle} max-w-none`}>

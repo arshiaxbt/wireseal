@@ -2,12 +2,24 @@
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { formatMessage } from '@/lib/i18n';
-import type { Messages } from '@/lib/i18n/types';
+import { localizePath } from '@/lib/i18n/routing';
+import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
+import type { Locale, Messages } from '@/lib/i18n/types';
 import { incidentBadge, workspaceLayout, pageSubtitle } from '@/lib/page-layout';
 import { WorkspaceHeaderStrip } from './workspace-header-strip';
+import { ViewModeTabs } from './view-mode-tabs';
 import { WiresealLogo } from './wireseal-logo';
 
-export function VerifySkeleton({ copy, loading }: { copy: Messages['verify']; loading: string }) {
+export function VerifySkeleton({
+  copy,
+  loading,
+  locale = 'en',
+}: {
+  copy: Messages['verify'];
+  loading: string;
+  locale?: Locale;
+}) {
+  const permalinkCopy = getReceiptPermalinkCopy(locale);
   const health = (
     <span role="status" data-incident-state="loading" className={incidentBadge}>
       {loading}
@@ -19,6 +31,13 @@ export function VerifySkeleton({ copy, loading }: { copy: Messages['verify']; lo
         title={copy.title}
         seed={4.8}
         metadata={<div className="hidden lg:flex">{health}</div>}
+      />
+      <ViewModeTabs
+        ariaLabel="Verify and Kyoto Lab views"
+        items={[
+          { href: localizePath('/verify', locale), label: permalinkCopy.receiptVerifierTab, active: true },
+          { href: localizePath('/kyoto', locale), label: permalinkCopy.kyotoLabTab, active: false },
+        ]}
       />
       <div className="space-y-2">
         <div className="flex lg:hidden">{health}</div>

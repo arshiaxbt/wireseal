@@ -9,7 +9,11 @@ function toolList(names: readonly string[]) {
   return names.map((name) => '`' + name + '`').join(', ');
 }
 
-const MCP_TOOLS = `- Anonymous tools include ${toolList(PUBLIC_MCP_TOOLS)}.
+const ANONYMOUS_MCP_TOOLS = Array.from(
+  new Set([...PUBLIC_MCP_TOOLS, 'wireseal_get_live_observatory', 'wireseal_can_run']),
+);
+
+const MCP_TOOLS = `- Anonymous tools include ${toolList(ANONYMOUS_MCP_TOOLS)}.
 - Authenticated tools include ${toolList(AUTHENTICATED_MCP_TOOLS)}.`;
 
 export const WIRESEAL_SKILL_NAME = 'wireseal-gateway';
@@ -79,14 +83,12 @@ Covers all gateway endpoints plus offline WebCrypto Ed25519 receipt verification
 import { createWiresealClient } from '@wireseal/sdk';
 
 const client = createWiresealClient({ apiKey: process.env.WIRESEAL_API_KEY! });
-const { data, meta } = await client.chat.completions.create(
-  {
-    model: 'wireseal/never-stop',
-    messages: [{ role: 'user', content: 'Explain Ed25519 receipts.' }],
-    modifiers: { zdr: true, redact: true },
-  },
-  { headers: { 'X-Wireseal-Persist-Receipt': 'true' } },
-);
+const { data, meta } = await client.chat.completions.create({
+  model: 'wireseal/never-stop',
+  messages: [{ role: 'user', content: 'Explain Ed25519 receipts.' }],
+  modifiers: { zdr: true, redact: true },
+  headers: { 'X-Wireseal-Persist-Receipt': 'true' },
+});
 if (meta.receiptId) {
   const check = await client.receipts.verify(meta.receiptId);
   console.log(check.valid);
@@ -94,7 +96,7 @@ if (meta.receiptId) {
 \`\`\`
 
 ### Vercel AI SDK (\`@wireseal/ai-sdk-provider\`)
-Native \`ProviderV2\` / \`LanguageModelV2\` with concurrency-safe per-call \`providerMetadata.wireseal\` (including SSE \`: wireseal-receipt\` trailer extraction on \`streamText\`):
+Native \`ProviderV3\` / \`LanguageModelV3\` (Vercel AI SDK v6) with concurrency-safe per-call \`providerMetadata.wireseal\` (including SSE \`: wireseal-receipt\` trailer extraction on \`streamText\`):
 \`\`\`ts
 import { generateText } from 'ai';
 import { wireseal } from '@wireseal/ai-sdk-provider';
@@ -107,7 +109,7 @@ console.log(providerMetadata?.wireseal.receiptId, providerMetadata?.wireseal.sig
 \`\`\`
 
 ### Python (\`wireseal\` v2)
-Typed (\`py.typed\`) sync \`Wireseal\` and async \`AsyncWireseal\` across all gateway endpoints plus \`verify_receipt()\` (uses \`httpx\` / \`cryptography\` when installed, zero-dep stdlib otherwise):
+Typed (\`py.typed\`) sync \`Wireseal\` and async \`AsyncWireseal\` across all gateway endpoints plus \`verify_receipt()\` (zero-dep stdlib HTTP by default; install the optional \`cryptography\` extra via \`pip install "wireseal[crypto]"\` for Ed25519 signature verification, or \`pip install "wireseal[async]"\` for \`httpx\`):
 \`\`\`python
 import os
 from wireseal import AsyncWireseal

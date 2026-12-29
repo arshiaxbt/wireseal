@@ -163,7 +163,9 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
           });
           void trackFunnelEvent('wireseal_receipt_verified', {
             source: 'proof-drawer',
+            signatureValid: true,
             merkleStatus: merkleResult.status,
+            merkleVerified: merkleResult.status === 'verified',
             zdrEnforced: Boolean(receiptToVerify.zdrEnforced),
           });
         } else {
@@ -474,31 +476,43 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                             }
                             className="overflow-hidden"
                           >
-                            <div className="space-y-1 border-s-2 border-verified ps-3 py-1 text-xs text-verified">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <span className="flex items-center gap-1.5 font-medium">
-                                  <svg
-                                    viewBox="0 0 16 16"
-                                    fill="none"
-                                    aria-hidden="true"
-                                    className="size-3.5 shrink-0"
-                                  >
-                                    <path
-                                      d="M3 8.5L6.5 12L13 4.5"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                      strokeLinecap="round"
-                                      strokeLinejoin="round"
-                                      className="check-draw"
-                                    />
-                                  </svg>
-                                  {copy.validSignature}
-                                </span>
-                                <span dir="ltr" className="font-mono text-[11px] tabular-nums">
-                                  {verifyState.durationMs}ms · {verifyState.kid}
-                                </span>
+                            <div className="space-y-1.5 text-xs">
+                              <div className="border-s-2 border-verified ps-3 py-1 text-verified">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="flex items-center gap-1.5 font-medium">
+                                    <svg
+                                      viewBox="0 0 16 16"
+                                      fill="none"
+                                      aria-hidden="true"
+                                      className="size-3.5 shrink-0"
+                                    >
+                                      <path
+                                        d="M3 8.5L6.5 12L13 4.5"
+                                        stroke="currentColor"
+                                        strokeWidth="2"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        className="check-draw"
+                                      />
+                                    </svg>
+                                    {copy.validSignature}
+                                  </span>
+                                  <span dir="ltr" className="font-mono text-[11px] tabular-nums">
+                                    {verifyState.durationMs}ms · {verifyState.kid}
+                                  </span>
+                                </div>
                               </div>
-                              <div className="font-mono text-[10.5px] opacity-85">
+                              <div
+                                data-merkle-stage-status={verifyState.merkle.status}
+                                className={cn(
+                                  'border-s-2 ps-3 py-1 font-mono text-[10.5px]',
+                                  verifyState.merkle.status === 'verified'
+                                    ? 'border-verified text-verified'
+                                    : verifyState.merkle.status === 'failed'
+                                      ? 'border-failed text-failed'
+                                      : 'border-degraded text-degraded',
+                                )}
+                              >
                                 {verifyState.merkle.status === 'verified'
                                   ? formatMessage(copy.tileVerified, {
                                       index: verifyState.merkle.merkleIndex,
@@ -695,15 +709,21 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                             )
                           }
                           status={
-                            verifyState.status === 'valid' &&
-                            verifyState.merkle.status === 'verified'
-                              ? 'verified'
+                            verifyState.status === 'valid'
+                              ? verifyState.merkle.status === 'verified'
+                                ? 'verified'
+                                : verifyState.merkle.status === 'failed'
+                                  ? 'failed'
+                                  : 'degraded'
                               : undefined
                           }
                           badge={
-                            verifyState.status === 'valid' &&
-                            verifyState.merkle.status === 'verified'
-                              ? copy.proven
+                            verifyState.status === 'valid'
+                              ? verifyState.merkle.status === 'verified'
+                                ? copy.proven
+                                : verifyState.merkle.status === 'failed'
+                                  ? copy[verifyState.merkle.code]
+                                  : copy.queued
                               : receipt.merkleIndex !== null && receipt.merkleIndex !== undefined
                                 ? copy.compacted
                                 : copy.queued

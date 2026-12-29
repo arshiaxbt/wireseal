@@ -244,19 +244,4 @@ export function clearChatTabSessionKey(storageOverride?: Storage | null): boolea
   }
 }
 
-export function isPrivacySignalEnabled(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const nav = navigator as Navigator & {
-    readonly globalPrivacyControl?: boolean;
-    readonly msDoNotTrack?: string;
-  };
-  const win =
-    typeof window !== 'undefined'
-      ? (window as Window & { readonly doNotTrack?: string })
-      : null;
-  if (nav.globalPrivacyControl === true) return true;
-  if (nav.doNotTrack === '1' || nav.doNotTrack === 'yes') return true;
-  if (nav.msDoNotTrack === '1') return true;
-  if (win?.doNotTrack === '1') return true;
-  return false;
-}
+export { isPrivacySignalEnabled } from './analytics';

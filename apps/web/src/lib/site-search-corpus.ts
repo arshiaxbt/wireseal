@@ -26,7 +26,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       summary:
         'Unified OpenAI, Anthropic (/v1/messages), Responses, Calibrated Decisions (/v1/decisions), and Streamable HTTP MCP gateway across recurring zero-card free providers with 0% BYOK markup, Ed25519 receipts, and RFC 6962 C2SP Merkle transparency logs.',
       keywords:
-        'wireseal free ai api gateway openai anthropic mcp ed25519 merkle zdr redact compact cache online never-stop byok 0% markup',
+        'wireseal free ai api gateway openai anthropic mcp ed25519 merkle zdr redact compact cache online never-stop byok 0% markup مدل رایگان نموذج مجاني 免费模型 無料モデル',
     },
     {
       title: 'Wireseal API & Developer Portal (OpenAPI 3.1, MCP, SDKs)',
@@ -60,7 +60,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/compare`,
       category: 'Comparison',
       summary:
-        'Side-by-side comparisons of Wireseal against OpenRouter (5% BYOK fee above $25,000/mo in list-price inference for Standard/Business as of Dec 2026; $4 per 1,000 search results), LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across BYOK markup (0% as of Dec 2026), zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
+        'Side-by-side comparisons of Wireseal against OpenRouter (5% BYOK fee above $25,000/mo in list-price inference for Standard/Business; $4 per 1,000 search results), LiteLLM, Requesty, Portkey, Cloudflare AI Gateway, Vercel AI Gateway, Helicone, Kilo Gateway, One API / New API, and Bifrost across 0% BYOK markup, zero-card free-tier stacking, Ed25519 cryptographic receipts, fail-closed :zdr, and RAM-only :redact secret scrubbing.',
       keywords:
         'compare openrouter litellm requesty portkey cloudflare ai gateway vercel ai gateway helicone kilo gateway one api new api bifrost alternative byok fee markup comparison benchmark',
     },
@@ -95,7 +95,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/pricing.md`,
       category: 'Pricing',
       summary:
-        'As of Dec 2026, $0.00/month platform fee with 0% BYOK markup (advance notice provided before any fee policy change), no credit card required, and self-hostable on Cloudflare Workers Free + Neon Postgres Free.',
+        '$0.00/month platform fee with 0% BYOK markup (advance notice provided before any fee policy change), no credit card required, and self-hostable on Cloudflare Workers Free + Neon Postgres Free.',
       keywords: 'pricing free cost 0% markup byok zero card self host',
     },
     {
@@ -115,6 +115,15 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
         'Live free-AI speed, uptime, p50 TTFT, and 429 reliability leaderboard powered by real gateway telemetry across zero-card providers.',
       keywords:
         'observatory live latency ttft uptime 429 reliability leaderboard benchmark speed',
+    },
+    {
+      title: 'The Kyoto Test — Streaming UTF-8 & SSE Tool-Call Decoder Lab',
+      url: `${SITE_SEARCH_ORIGIN}/kyoto`,
+      category: 'Testing Lab',
+      summary:
+        'Replay interleaved parallel SSE tool calls (京都 and Zürich) one UTF-8 byte at a time, isolate first-frame HTTP 429 keepalive errors, and download the Apache-2.0 kyoto.json fixture for offline decoder testing.',
+      keywords:
+        'kyoto test sse server sent events utf-8 utf8 streaming tool calls decoder fixture apache-2.0 crlf 429 keepalive 京都 zürich zurich',
     },
     {
       title: 'Connect IDEs, Coding Agents & MCP Clients',
@@ -246,18 +255,25 @@ export function sanitizeSearchQuery(raw: string): string {
     .trim();
 }
 
+const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
 export function extractSearchTerms(rawQuery: string): string[] {
   const query = sanitizeSearchQuery(rawQuery).toLowerCase();
-  const terms = query
-    .split(/[^a-z0-9._:/-]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+  const matches = query.match(/[\p{L}\p{N}._:/-]+/gu) ?? [];
+  const terms = matches
+    .map((t) => t.replace(/^[._:/-]+|[._:/-]+$/g, '').trim())
+    .filter((t) => t.length >= 2 || (t.length === 1 && CJK_CHAR_RE.test(t)));
   return Array.from(new Set(terms)).slice(0, MAX_SEARCH_TERMS);
 }
 
 export function runSiteSearch(rawQuery: string, limit = 8): ScoredSearchDoc[] {
   const safeLimit = Number.isFinite(limit) ? Math.min(20, Math.max(1, Math.floor(limit))) : 8;
-  const terms = extractSearchTerms(rawQuery);
+  const cleaned = sanitizeSearchQuery(rawQuery);
+  const terms = extractSearchTerms(cleaned);
+
+  if (cleaned.length > 0 && terms.length === 0) {
+    return [];
+  }
 
   const scored = SITE_SEARCH_CORPUS.map((doc) => ({
     ...doc,

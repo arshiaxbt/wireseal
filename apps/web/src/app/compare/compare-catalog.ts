@@ -98,7 +98,7 @@ const EXTENDED_COMPARE_PAGES: readonly CompareEntry[] = [
       },
       {
         label: 'BYOK Markup & Cost',
-        wiresealValue: '$0.00 · 0% markup (Dec 2026 policy)',
+        wiresealValue: '$0.00 · 0% markup',
         competitorValue: 'Free core · paid logs/DLP tiers',
       },
     ] satisfies readonly ComparisonStat[],
@@ -216,7 +216,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'zero card Next.js AI gateway',
     ],
     verdictSummary:
-      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change), ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts compacted every 15 min into a C2SP Merkle log, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
+      'Vercel AI Gateway gives Vercel-hosted projects OIDC authentication and unified paid credit billing across commercial labs with zero markup on list token rates. Wireseal focuses on verified $0.00 recurring zero-card free pools ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change), ships a first-class @wireseal/ai-sdk-provider for Vercel AI SDK, and adds Ed25519 receipts compacted every 15 min into a C2SP Merkle log, fail-closed :zdr (HTTP 422), RAM-only :redact, and :compact.',
     tldrStats: [
       {
         label: 'Recurring $0 Free Pools',

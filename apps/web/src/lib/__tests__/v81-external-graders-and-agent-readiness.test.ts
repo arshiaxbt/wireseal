@@ -459,7 +459,7 @@ describe('V81 External Graders, Agentic Discovery, Security Headers & Lighthouse
     expect(secRes.status).toBe(200);
     expect(secRes.headers.get('content-type')).toContain('text/plain');
     const secBody = await secRes.text();
-    expect(secBody).toContain('Contact: mailto:support@wireseal.dev');
+    expect(secBody).toContain('Contact: mailto:security@wireseal.dev');
     expect(secBody).toContain('Expires: 2027-12-25T00:00:00.000Z');
     expect(secBody).toContain('Preferred-Languages: en, fa');
     expect(secBody).toContain('Canonical: https://wireseal.dev/.well-known/security.txt');

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { workspaceLayout, pageHeader, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { workspaceLayout, pageSubtitle } from '@/lib/page-layout';
+import { WorkspaceHeaderStrip } from './workspace-header-strip';
 import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
@@ -36,6 +37,7 @@ import { Sparkline24h } from './sparkline-24h';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion, getWaveDelay } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
@@ -178,7 +180,7 @@ function formatCompactLimitSummary(
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
   const { incidentsLoaded, incidentFeedFailed } = useDirectory();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const reduceMotion = useReducedMotion();
 
   const [filter, setFilter] = React.useState<StatusFilter>('all');
@@ -284,31 +286,13 @@ export function StatusRegistry() {
   return (
     <div className={workspaceLayout}>
       {/* Header */}
-      <header className={pageHeader}>
-        <div>
-          <h1 className={pageTitle}>{t.status.title}</h1>
-          <p className={pageSubtitle}>
-            {formatMessage(t.status.subtitleTemplate, {
-              models: catalogCounts.totalCatalog,
-              llms: totalLlmDenominator,
-              providers: directory.providers.length,
-            })}{' '}
-            <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-              {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
-                total: catalogCounts.totalCatalog,
-                llms: totalLlmDenominator,
-                media: MEDIA_MODELS.length,
-              })}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+      <WorkspaceHeaderStrip title={t.status.title} seed={3.1}>
+        <div className="flex flex-wrap items-center gap-3 font-mono text-xs">
           <a
             href="/api/status"
             target="_blank"
             rel="nofollow noopener noreferrer"
-            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+            className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-background/75 px-3 py-1.5 text-muted-foreground backdrop-blur-md transition-colors hover:text-foreground"
           >
             JSON
             <ExternalLink className="size-3" />
@@ -317,13 +301,27 @@ export function StatusRegistry() {
             href="/api/incidents?format=rss"
             target="_blank"
             rel="nofollow noopener noreferrer"
-            className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
+            className="inline-flex items-center gap-1 rounded-full border border-border-strong bg-background/75 px-3 py-1.5 text-muted-foreground backdrop-blur-md transition-colors hover:text-foreground"
           >
             <Rss className="size-3 text-verified" />
             RSS
           </a>
         </div>
-      </header>
+      </WorkspaceHeaderStrip>
+      <p className={pageSubtitle}>
+        {formatMessage(t.status.subtitleTemplate, {
+          models: catalogCounts.totalCatalog,
+          llms: totalLlmDenominator,
+          providers: directory.providers.length,
+        })}{' '}
+        <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
+          {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
+            total: catalogCounts.totalCatalog,
+            llms: totalLlmDenominator,
+            media: MEDIA_MODELS.length,
+          })}
+        </span>
+      </p>
 
       {/* Borderless 3-KPI Live Telemetry Strip (Direct on Canvas — Zero Gray Box) */}
       <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">
@@ -894,7 +892,7 @@ export function StatusRegistry() {
               <div className="mt-5 space-y-4 border-t border-dashed border-border pt-5">
                 <div className="flex justify-end">
                   <Link
-                    href="/keys"
+                    href={localizePath('/keys', locale)}
                     className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
                   >
                     <span>{t.status.connectInKeys}</span>

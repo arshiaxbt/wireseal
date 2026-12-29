@@ -1,10 +1,114 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import type { NextConfig } from 'next';
 import { buildHtmlCspHeader, NON_HTML_CSP_HEADER } from './src/lib/csp-config';
 
+function isNonPlaceholderEnv(value: string | undefined): value is string {
+  return typeof value === 'string' && value.trim().length > 0 && !/^REPLACE_WITH_/i.test(value.trim());
+}
+
+function stripJsonc(raw: string): string {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    const next = raw[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+  return out.replace(/,\s*([}\]])/g, '$1');
+}
+
+function readLocalWranglerPublicVars(): Record<string, string> {
+  if (process.env.VITEST || process.env.NODE_ENV === 'test') return {};
+  const targetEnv = process.env.WIRESEAL_WRANGLER_ENV === 'staging' ? 'staging' : 'production';
+  const localPath = path.join(process.cwd(), `wrangler.${targetEnv}.local.jsonc`);
+  if (!fs.existsSync(localPath)) return {};
+  try {
+    const parsed = JSON.parse(stripJsonc(fs.readFileSync(localPath, 'utf8'))) as {
+      vars?: Record<string, unknown>;
+      env?: Record<string, { vars?: Record<string, unknown> }>;
+    };
+    const merged = { ...(parsed.vars ?? {}), ...(parsed.env?.[targetEnv]?.vars ?? {}) };
+    const result: Record<string, string> = {};
+    for (const [k, v] of Object.entries(merged)) {
+      if (k.startsWith('NEXT_PUBLIC_') && typeof v === 'string' && isNonPlaceholderEnv(v)) {
+        result[k] = v.trim();
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+const LOCAL_PUBLIC_VARS = readLocalWranglerPublicVars();
+
+function resolvePublicBuildVar(
+  primaryKey: string,
+  fallbackKey?: string,
+): string | undefined {
+  const fromPrimary = process.env[primaryKey];
+  if (isNonPlaceholderEnv(fromPrimary)) return fromPrimary.trim();
+  if (fallbackKey) {
+    const fromFallback = process.env[fallbackKey];
+    if (isNonPlaceholderEnv(fromFallback)) return fromFallback.trim();
+  }
+  const fromWrangler = LOCAL_PUBLIC_VARS[primaryKey];
+  if (isNonPlaceholderEnv(fromWrangler)) return fromWrangler.trim();
+  return undefined;
+}
+
+const RESOLVED_TURNSTILE_SITE_KEY = resolvePublicBuildVar(
+  'NEXT_PUBLIC_TURNSTILE_SITE_KEY',
+  'TURNSTILE_SITE_KEY',
+);
+const RESOLVED_POSTHOG_KEY = resolvePublicBuildVar('NEXT_PUBLIC_POSTHOG_KEY');
+const RESOLVED_POSTHOG_HOST = resolvePublicBuildVar('NEXT_PUBLIC_POSTHOG_HOST');
+
 const HTML_CSP_HEADER = buildHtmlCspHeader({
   env: {
-    NEXT_PUBLIC_API_BASE_URL: process.env.NEXT_PUBLIC_API_BASE_URL,
-    NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+    NEXT_PUBLIC_API_BASE_URL:
+      resolvePublicBuildVar('NEXT_PUBLIC_API_BASE_URL') ?? process.env.NEXT_PUBLIC_API_BASE_URL,
+    NEXT_PUBLIC_POSTHOG_HOST: RESOLVED_POSTHOG_HOST,
   },
 });
 
@@ -24,6 +128,11 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: process.env.SENTRY_UPLOAD_SOURCEMAPS === '1',
   env: {
     NEXT_PUBLIC_BUILD_DATE: BUILD_DATE_ISO,
+    ...(RESOLVED_TURNSTILE_SITE_KEY
+      ? { NEXT_PUBLIC_TURNSTILE_SITE_KEY: RESOLVED_TURNSTILE_SITE_KEY }
+      : {}),
+    ...(RESOLVED_POSTHOG_KEY ? { NEXT_PUBLIC_POSTHOG_KEY: RESOLVED_POSTHOG_KEY } : {}),
+    ...(RESOLVED_POSTHOG_HOST ? { NEXT_PUBLIC_POSTHOG_HOST: RESOLVED_POSTHOG_HOST } : {}),
   },
   transpilePackages: ['@wireseal/shared', '@wireseal/db'],
   poweredByHeader: false,
@@ -117,7 +226,7 @@ const nextConfig: NextConfig = {
     },
     {
       source:
-        '/:file(openapi\\.json|server\\.json|manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|apple-touch-icon\\.png|og-image\\.png|favicon\\.ico|llms\\.txt|llms-full\\.txt|pricing\\.md|SKILL\\.md|auth\\.md|index\\.md|robots\\.txt|sitemap\\.xml|schemamap\\.xml|ask)',
+        '/:file(openapi\\.json|server\\.json|manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|apple-touch-icon\\.png|og-image\\.png|favicon\\.ico|llms\\.txt|llms-full\\.txt|pricing\\.md|SKILL\\.md|skill\\.md|auth\\.md|index\\.md|robots\\.txt|sitemap\\.xml|schemamap\\.xml|ask)',
       headers: [
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
         { key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER },

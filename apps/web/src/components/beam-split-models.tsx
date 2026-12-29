@@ -52,6 +52,7 @@ import { AnimatedNumber } from './animated-number';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
+import { localizePath } from '@/lib/i18n/routing';
 import {
   EASE_DRAWER,
   EASE_OUT,
@@ -247,7 +248,7 @@ export function BeamSplitModels() {
     setZdrOnly,
   } = useWireseal();
   const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
-  const { isRtl, t } = useI18n();
+  const { isRtl, t, locale } = useI18n();
   const ui = React.useMemo(() => {
     const m = t.extras.modelsUi;
     return {
@@ -2144,6 +2145,7 @@ export function BeamSplitModels() {
                             role="region"
                             aria-label={`${model.name} integration code snippet`}
                             data-code-snippet={model.id}
+                            data-clarity-mask="true"
                             className="overflow-x-auto rounded-lg border border-border bg-inset px-4 py-3 font-mono text-xs leading-relaxed text-secondary-foreground"
                           >
                             <HighlightedCode code={snippet} />
@@ -2587,6 +2589,7 @@ export function BeamSplitModels() {
                             tabIndex={0}
                             role="region"
                             aria-label={`${media.name} integration code snippet`}
+                            data-clarity-mask="true"
                             className="overflow-x-auto border-l-2 border-border-strong pl-4 font-mono text-xs leading-relaxed text-foreground/90"
                           >
                             <HighlightedCode code={snippet} />
@@ -2666,8 +2669,10 @@ export function BeamSplitModels() {
             seed={1.2}
             title={
               <>
-                <span className="hidden @lg/catalog:inline">{t.home.title}</span>
-                <span className="@lg/catalog:hidden">{t.nav.models}</span>
+                <span className="sr-only @lg/catalog:not-sr-only">{t.home.title}</span>{' '}
+                <span aria-hidden="true" className="@lg/catalog:hidden">
+                  {t.nav.models}
+                </span>
               </>
             }
             metadata={<div className="hidden items-baseline gap-2 @2xl/catalog:flex">{count}</div>}
@@ -2994,7 +2999,7 @@ export function BeamSplitModels() {
                   </p>
                   <div className="mt-5">
                     <Link
-                      href="/keys"
+                      href={localizePath('/keys', locale)}
                       data-connect-free-sources="true"
                       className="cta-glint inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                     >
@@ -3038,7 +3043,7 @@ export function BeamSplitModels() {
                       </span>
                     </div>
                     <Link
-                      href="/keys"
+                      href={localizePath('/keys', locale)}
                       data-unlock-more-sources="true"
                       className="inline-flex shrink-0 items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
                     >
@@ -3501,6 +3506,7 @@ export function BeamSplitModels() {
                         type="button"
                         data-sort-col="name"
                         aria-pressed={sortKey === 'name'}
+                        aria-label={`${t.home.colModel}${sortKey === 'name' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
                         onClick={() => handleSortClick('name')}
                         className={cn(
                           'group inline-flex cursor-pointer items-center gap-1 transition-colors instrument-press',
@@ -3516,6 +3522,7 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="pools"
                           aria-pressed={sortKey === 'pools'}
+                          aria-label={`${t.home.colPools}${sortKey === 'pools' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
                           onClick={() => handleSortClick('pools')}
                           className={cn(
                             'group hidden w-20 cursor-pointer items-center justify-end gap-1 text-end transition-colors lg:inline-flex instrument-press',
@@ -3530,6 +3537,7 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="context"
                           aria-pressed={sortKey === 'context'}
+                          aria-label={`${t.home.sortContext}${sortKey === 'context' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
                           onClick={() => handleSortClick('context')}
                           className={cn(
                             'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-16 sm:gap-1 instrument-press',
@@ -3547,6 +3555,7 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="speed"
                           aria-pressed={sortKey === 'speed'}
+                          aria-label={`${t.home.sortSpeed}${sortKey === 'speed' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
                           onClick={() => handleSortClick('speed')}
                           className={cn(
                             'group inline-flex w-14 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-20 sm:gap-1 instrument-press',
@@ -3577,9 +3586,9 @@ export function BeamSplitModels() {
                             setSortKey(null);
                             setSortDir('desc');
                           }}
-                          className="absolute inset-0 inline-flex cursor-pointer items-center justify-end whitespace-nowrap text-[11px] font-medium text-verified hover:underline underline-offset-4 instrument-press"
+                          className="absolute inset-y-0 end-0 inline-flex min-w-max cursor-pointer items-center justify-end whitespace-nowrap bg-background ps-2 text-[11px] font-medium text-verified hover:underline underline-offset-4 instrument-press"
                         >
-                          <span className="truncate">{t.common.reset}</span>
+                          <span>{t.common.reset}</span>
                         </button>
                       )}
                     </div>

@@ -207,7 +207,7 @@ export function buildReceiptPermalinkMetadata(
       type: 'website',
       url: canonicalPath,
       images: proofCard
-        ? [{ url: proofCard, width: 1200, height: 630, type: 'image/svg+xml', alt: description }]
+        ? [{ url: proofCard, width: 1200, height: 630, type: 'image/png', alt: description }]
         : undefined,
       siteName: 'Wireseal',
       title: `${title} · Wireseal`,

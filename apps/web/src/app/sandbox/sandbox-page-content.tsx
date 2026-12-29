@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { workspaceLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
+import { directoryLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import Link from 'next/link';
 import { localizePath } from '@/lib/i18n/routing';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
@@ -47,7 +47,7 @@ export function SandboxPageContent({ locale = 'en' }: { readonly locale?: Locale
   ] as const;
 
   return (
-    <div className={workspaceLayout}>
+    <div className={directoryLayout}>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: breadcrumbJsonLd }} />
 
       <header className="space-y-1.5 border-b border-border pb-5">

@@ -79,6 +79,7 @@ export const LOCALE_OG_CODES: Readonly<Record<Locale, string>> = {
 
 const LOCALIZED_ROUTE_SET: ReadonlySet<string> = new Set<string>(LOCALIZED_ROUTES);
 const LOCALE_PREFIX_RE = /^\/(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\/(.*))?$/;
+export const LOCALIZED_RECEIPT_PERMALINK_RE = /^\/verify\/rcpt_[A-Za-z0-9_-]{8,64}$/;
 
 export function isNonDefaultLocale(raw: unknown): raw is NonDefaultLocale {
   return (
@@ -100,6 +101,11 @@ export function isLocalizedBaseRoute(pathname: string): pathname is LocalizedRou
   return LOCALIZED_ROUTE_SET.has(normalizeRoutePath(pathname));
 }
 
+export function isLocalizedRoutePath(pathname: string): boolean {
+  const normalized = normalizeRoutePath(pathname);
+  return LOCALIZED_ROUTE_SET.has(normalized) || LOCALIZED_RECEIPT_PERMALINK_RE.test(normalized);
+}
+
 export interface ParsedLocalizedPath {
   readonly locale: Locale;
   readonly hasPrefix: boolean;
@@ -119,7 +125,7 @@ export function parseLocalizedPathname(
       hasPrefix: false,
       hasEnglishPrefix: false,
       basePath: normalized,
-      isLocalizedRoute: LOCALIZED_ROUTE_SET.has(normalized),
+      isLocalizedRoute: isLocalizedRoutePath(normalized),
     };
   }
 
@@ -132,7 +138,7 @@ export function parseLocalizedPathname(
     hasPrefix: true,
     hasEnglishPrefix: rawLocale === DEFAULT_LOCALE,
     basePath,
-    isLocalizedRoute: LOCALIZED_ROUTE_SET.has(basePath),
+    isLocalizedRoute: isLocalizedRoutePath(basePath),
   };
 }
 
@@ -153,7 +159,7 @@ export function localizePath(href: string, locale: Locale): string {
   const suffix = suffixIdx >= 0 ? href.slice(suffixIdx) : '';
 
   const basePath = stripLocalePrefix(pathPart);
-  if (!isLocalizedBaseRoute(basePath) || locale === DEFAULT_LOCALE) {
+  if (!isLocalizedRoutePath(basePath) || locale === DEFAULT_LOCALE) {
     return `${basePath}${suffix}`;
   }
 

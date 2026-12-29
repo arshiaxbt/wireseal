@@ -160,6 +160,15 @@ export function CommandPalette({ onPresenceChange }: OverlayProps = {}) {
         run: () => router.push(localizePath('/verify', locale)),
       },
       {
+        id: 'nav-kyoto',
+        group: 'Navigate',
+        label: 'The Kyoto Test',
+        hint: '/kyoto',
+        keywords: 'kyoto sse utf-8 utf8 streaming tool calls decoder fixture 京都 zürich zurich',
+        icon: Terminal,
+        run: () => router.push('/kyoto'),
+      },
+      {
         id: 'nav-connect',
         group: 'Navigate',
         label: t.nav.connect,

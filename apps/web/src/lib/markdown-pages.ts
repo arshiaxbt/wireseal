@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
-import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@wireseal/shared/discovery';
+import {
+  ACCOUNT_HELP,
+  CATALOG_SUMMARY,
+  EXHAUSTION_HELP,
+  GATEWAY_VERSION,
+  ROUTING_HELP,
+} from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
   MAX_CREDENTIALS_PER_USER,
@@ -92,7 +98,7 @@ export function renderHomeMarkdown(): string {
   const totalModels = ALL_MODELS.length + MEDIA_MODELS.length;
   const flagship = ALL_MODELS.filter((m) => m.isFlagship).slice(0, 10);
 
-  return `# Wireseal — Verified Free AI API Gateway (v5.3.0)
+  return `# Wireseal — Verified Free AI API Gateway (v${GATEWAY_VERSION})
 
 > Open-source OpenAI, Anthropic (\`/v1/messages\`), Responses, and MCP gateway unifying recurring \`$0.00\` zero-card AI providers with Ed25519 cryptographic receipts, RFC 6962 C2SP Merkle transparency logs, and 0% BYOK markup.
 
@@ -109,7 +115,7 @@ export function renderHomeMarkdown(): string {
 - **Agent Setup Skill:** ${APP_URL}/SKILL.md
 - **Concise AI Index:** ${APP_URL}/llms.txt
 - **Full AI Reference:** ${APP_URL}/llms-full.txt
-- **Streamable HTTP MCP Server:** ${API_URL}/mcp
+- **Streamable HTTP MCP Server:** ${API_URL}/mcp · **Zero-Auth Docs MCP:** ${API_URL}/docs/mcp
 - **GitHub Open-Source Repository:** https://github.com/arshiaxbt/wireseal
 - **X (Twitter):** ${WIRESEAL_X_URL}
 - **LinkedIn:** ${WIRESEAL_LINKEDIN_URL}
@@ -117,15 +123,15 @@ export function renderHomeMarkdown(): string {
 
 ## Core Capabilities
 - **100% Zero-Card Free Ecosystem:** ${PROVIDER_LIST.length} recurring free-tier providers (no credit cards, no expiring starter-credit traps, 0% BYOK markup, Zero-Operator-AI-Spend).
-- **Drop-In API Compatibility:** OpenAI Chat Completions (\`${API_URL}/v1/chat/completions\`), Responses (\`${API_URL}/v1/responses\`), Anthropic Messages (\`${API_URL}/v1/messages\`), Calibrated Decisions (\`${API_URL}/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`${API_URL}/mcp\`).
-- **Cryptographic Authenticity:** Every completion carries an Ed25519 receipt (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\`) anchored every 15 minutes into an RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log (\`${APP_URL}/verify\`).
-- **Composable Modifiers:** Append \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:fast\`, or \`:fallback\` to any model ID.
-- **Official Zero-Dependency SDKs (Apache-2.0):** TypeScript \`@wireseal/sdk\` + \`@wireseal/ai-sdk-provider\`, Python \`wireseal\`, and offline verifier CLI \`wireseal-verify\`.
+- **Drop-In API Compatibility:** OpenAI Chat Completions (\`${API_URL}/v1/chat/completions\`), Responses (\`${API_URL}/v1/responses\`), Anthropic Messages (\`${API_URL}/v1/messages\`), Calibrated Decisions (\`${API_URL}/v1/decisions\`), Multimodal routes, Streamable HTTP MCP (\`${API_URL}/mcp\`, including \`wireseal_can_run\` preflight), and Zero-Auth Docs MCP (\`${API_URL}/docs/mcp\`).
+- **Cryptographic Authenticity:** Every completion carries an Ed25519 receipt (\`X-Wireseal-Receipt-Id\`, \`X-Wireseal-Signature\` on non-streaming JSON or \`: wireseal-receipt\` SSE trailer on streams; persisted to D1 on incidents, 1% default sample, or \`X-Wireseal-Persist-Receipt: true\`) compacted every 15 minutes into an RFC 6962 C2SP \`tlog-tiles\` Merkle transparency log (\`${APP_URL}/verify\`).
+- **Composable Modifiers:** Append \`:never-stop\`, \`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\` (bypassed on \`:zdr\`/\`:redact\`/\`:online\`/streams), \`:online\`, \`:fast\`, or \`:fallback\` to any model ID.
+- **Official Zero-Dependency SDKs (Apache-2.0):** TypeScript \`@wireseal/sdk\` + \`@wireseal/ai-sdk-provider\` (\`ProviderV3\`), \`@wireseal/cli\`, Python \`wireseal\`, and offline verifier CLI \`wireseal-verify\`.
 
 ## Comparison vs Alternatives
 | Feature | Wireseal | OpenRouter | LiteLLM |
 | :--- | :--- | :--- | :--- |
-| BYOK Markup | 0% (Dec 2026 policy; $0.00) | 5% above $25,000/mo inference (Dec 2026) | Self-hosted / enterprise |
+| BYOK Markup | 0% ($0.00) | 5% above $25,000/mo inference | Self-hosted / enterprise |
 | Zero-Card Providers | ${PROVIDER_LIST.length} recurring (${totalModels} models) | 1 aggregator | DIY credentials |
 | Cryptographic Receipts | Ed25519 + C2SP Merkle log | None | None |
 | Secret Redaction (\`:redact\`) | Built-in RAM-only reversible shield | None | Custom guardrails |
@@ -144,7 +150,7 @@ ${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.m
 }
 
 function renderDevelopersMarkdown(): string {
-  return `# Wireseal API & Developer Portal (v5.3.0)
+  return `# Wireseal API & Developer Portal (v${GATEWAY_VERSION})
 
 > Unified OpenAI, Anthropic, Responses, Decision, Multimodal, and Streamable HTTP MCP gateway serving recurring zero-card free models with 0% BYOK markup.
 
@@ -204,7 +210,7 @@ function renderAboutMarkdown(): string {
 > Wireseal is an open-source, Zero-Operator-AI-Spend gateway that unifies recurring \`$0.00\` zero-card AI providers behind OpenAI, Anthropic, Responses, and MCP APIs with cryptographic proof of authenticity.
 
 ## Mission & Economics
-- **Zero-Operator-AI-Spend:** Wireseal never sells tokens, charges 0% BYOK markup as of Dec 2026 (advance notice provided before any fee policy change), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
+- **Zero-Operator-AI-Spend:** Wireseal never sells tokens, charges 0% BYOK markup (advance notice provided before any fee policy change), and never pools operator-funded keys. Every request runs on the user's own free-tier OAuth PKCE or encrypted AES-256-GCM BYOK credentials.
 - **Zero-Card Standard:** Only recurring \`$0.00\` free tiers that require no credit card and no expiring starter-credit trap are eligible for the live catalog.
 - **Hybrid Open-Core License:** AGPL-3.0-only for gateway, verifier, portal, and DB schema; Apache-2.0 for \`@wireseal/shared\`, \`@wireseal/sdk\`, \`@wireseal/ai-sdk-provider\`, \`@wireseal/cli\`, Python \`wireseal\`, and \`wireseal-verify\` CLI.
 
@@ -550,8 +556,10 @@ npx --package=wireseal-verify wireseal init --client claude-code
 
 ## Official Zero-Dependency SDKs (Apache-2.0)
 - **TypeScript / JS:** \`npm install @wireseal/sdk\`
-- **Python 3.10+:** \`pip install wireseal\`
-- **Offline Verifier & MCP Bridge:** \`npx wireseal-verify log-verify\` / \`npx --package=wireseal-verify wireseal mcp\`
+- **Vercel AI SDK v6 (\`ProviderV3\`):** \`npm install @wireseal/ai-sdk-provider\`
+- **Interactive CLI:** \`npx @wireseal/cli init\`
+- **Python 3.10+:** \`pip install wireseal\` (optional \`pip install "wireseal[crypto]"\` for Ed25519 verification)
+- **Offline Verifier & MCP Bridge:** \`npx wireseal-verify log-verify\` / \`npx @wireseal/cli mcp\`
 
 ## Quickstart (OpenAI-Compatible cURL)
 \`\`\`bash
@@ -569,7 +577,8 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 \`\`\`
 
 ## Streamable HTTP MCP Server
-- **Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE or \`Authorization: Bearer wsl_live_...\`)
+- **Product MCP Endpoint:** \`${API_URL}/mcp\` (OAuth 2.1 PKCE or \`Authorization: Bearer wsl_live_...\`, includes \`wireseal_can_run\` preflight)
+- **Zero-Auth Docs MCP:** \`${API_URL}/docs/mcp\`
 - **Registry ID:** \`dev.wireseal/gateway\` (\`${APP_URL}/server.json\`)
 - **Server Card:** \`${APP_URL}/.well-known/mcp/server-card.json\`
 
@@ -605,7 +614,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       status: 200,
       markdown: `# Wireseal Scoped Virtual Keys, Usage Analytics & BYOK Vault
 
-> Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).
+> Mint free Scoped Virtual Keys (\`wsl_live_...\`) with custom expiry (\`1..365\` days), \`1..120\` RPM limits, model allowlists, auto-modifiers, 24h/7d/30d Usage Analytics, 1-Click OAuth, zero-signup cloud pools, and up to ${MAX_CREDENTIALS_PER_USER} AES-256-GCM BYOK slots — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change).
 
 ## How to Get Started in 60 Seconds
 1. **Sign In** at ${APP_URL}/keys. ${ACCOUNT_HELP}
@@ -627,7 +636,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       status: 200,
       markdown: `# Wireseal Pricing — $0.00 Gateway & 0% BYOK Markup
 
-> As of Dec 2026, Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
+> Wireseal is $0.00/month with 0% BYOK markup and zero credit card required; advance notice provided before any fee policy change.
 
 - **Canonical URL:** ${APP_URL}/pricing
 - ${ACCOUNT_HELP}
@@ -640,7 +649,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - ${MCP_APPS_MARKDOWN}
 - [The Kyoto Test](${APP_URL}/kyoto) includes an Apache-2.0 fixture for offline SSE replay.
 - **Included at $0.00:** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
-- **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
+- **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
 - **Commercial AGPL-3.0 License & Hosting Support:** Commercial licensing or Enterprise SLA via \`support@wireseal.dev\`. Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
 - **Get Started:** ${APP_URL}/keys`,
     };
@@ -685,7 +694,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/terms': {
         title: 'Wireseal Terms of Service',
         summary:
-          'Effective December 25, 2026. Zero-Operator-AI-Spend operating model, as of Dec 2026 $0.00 with 0% BYOK markup (advance notice before fee changes), virtual-key vs public catalog paths, regional/non-commercial upstream compliance, and AGPL-3.0 / Apache-2.0 open-core licensing.',
+          'Effective December 25, 2026. Zero-Operator-AI-Spend operating model, $0.00 with 0% BYOK markup (advance notice before fee changes), virtual-key vs public catalog paths, regional/non-commercial upstream compliance, and AGPL-3.0 / Apache-2.0 open-core licensing.',
       },
     };
     const meta = descriptions[normalized]!;

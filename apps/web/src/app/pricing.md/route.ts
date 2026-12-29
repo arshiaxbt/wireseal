@@ -33,18 +33,18 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 - [Setup and troubleshooting](https://wireseal.dev/guides) includes ${CATALOG.guides} guides. ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Custom Failover Combos:** Up to ${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` chains (${MAX_COMBO_STEPS} steps each)
 - **Included Features ($0.00):**
-  - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, and Streamable HTTP MCP (\`/mcp\`)
+  - OpenAI Chat Completions (\`/v1/chat/completions\`), Responses (\`/v1/responses\`), Anthropic Messages (\`/v1/messages\`), Calibrated Decisions (\`/v1/decisions\`), Multimodal routes, Streamable HTTP MCP (\`/mcp\`, including \`wireseal_can_run\` route preflight), and Zero-Auth Docs MCP (\`/docs/mcp\`)
   - ${MCP_APPS_MARKDOWN}
   - [The Kyoto Test](https://wireseal.dev/kyoto) includes an Apache-2.0 fixture for offline SSE replay.
-  - Per-response Ed25519 cryptographic receipts (100% signed; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
-  - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4 per 1,000 search results on OpenRouter), \`:cache\` ($0 edge exact-match caching)
+  - Per-response Ed25519 cryptographic receipts (100% signed via \`X-Wireseal-Signature\` on non-streaming JSON or \`: wireseal-receipt\` SSE trailer on streams; persisted to D1 on incidents, 1% default sampling, or \`X-Wireseal-Persist-Receipt: true\`) + RFC 6962 C2SP Merkle compactor (15-minute cadence, up to 500 persisted receipts per batch)
+  - All 8 composable modifiers: \`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\` (live web search included at $0.00 vs $4 per 1,000 search results on OpenRouter), \`:cache\` ($0 edge exact-match caching, strictly bypassed on \`:zdr\`, \`:redact\`, \`:online\`, and streaming)
   - 24h / 7d / 30d Usage Analytics Dashboard (zero prompt logging)
   - Broadcast Observability & Smart Alerts (zero-PII OTLP, Langfuse, Helicone, PostHog, Sentry, Discord, signed Webhooks) + Live Free AI Observatory (\`/observatory\`) with model identity match rates and silent-swap alerts
-  - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), native Vercel AI SDK (\`@wireseal/ai-sdk-provider\`), Python (\`wireseal\` + \`AsyncWireseal\`), and CLI (\`@wireseal/cli\` / \`wireseal-verify\`)
+  - Official Apache-2.0 TypeScript (\`@wireseal/sdk\`), native Vercel AI SDK v6 (\`@wireseal/ai-sdk-provider\`, \`ProviderV3\`), Python (\`wireseal\` + \`AsyncWireseal\`), and CLI (\`@wireseal/cli\` / \`wireseal-verify\`)
 
 ## Self-Hosted Open-Core Deployment
 - **Server License:** AGPL-3.0-only (Gateway, Verifier, Web Portal, DB schema)
-- **SDK & CLI License:** Apache-2.0 (\`@wireseal/shared\`, \`@wireseal/sdk\`, \`wireseal\`, \`wireseal-verify\`)
+- **SDK & CLI License:** Apache-2.0 (\`@wireseal/shared\`, \`@wireseal/sdk\`, \`@wireseal/ai-sdk-provider\`, \`@wireseal/cli\`, \`wireseal\`, \`wireseal-verify\`)
 - **Infrastructure Cost:** $0.00 / month up to ~48,000 requests/day on Cloudflare Workers Free + Neon Serverless Postgres Free
 - **Source Code:** https://github.com/arshiaxbt/wireseal
 

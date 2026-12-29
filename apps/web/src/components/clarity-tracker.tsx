@@ -4,15 +4,16 @@
 import * as React from 'react';
 import { usePathname } from 'next/navigation';
 import { stripLocalePrefix } from '@/lib/i18n/routing';
-import { isPrivacySignalEnabled } from '@/lib/routing-prefs';
+import { isPrivacySignalEnabled, isProductionPublicHostname } from '@/lib/analytics';
 
 declare global {
   interface Window {
-    clarity?: ((...args: unknown[]) => void) & { q?: unknown[][] };
+    clarity?: ((...args: unknown[]) => void) & { q?: Array<IArguments | unknown[]> };
   }
 }
 
 const DEFAULT_CLARITY_PROJECT_ID = 'zxsqx9ilvs';
+const CLARITY_IDLE_DELAY_MS = 2500;
 
 function isClarityExcludedPathname(rawPathname: string | null): boolean {
   if (!rawPathname) return false;
@@ -25,11 +26,6 @@ function isClarityExcludedPathname(rawPathname: string | null): boolean {
     pathname === '/admin' ||
     pathname.startsWith('/admin/')
   );
-}
-
-function isProductionPublicHostname(hostname: string): boolean {
-  const normalized = hostname.trim().toLowerCase();
-  return normalized === 'wireseal.dev' || normalized === 'www.wireseal.dev';
 }
 
 export function ClarityTracker({
@@ -47,11 +43,21 @@ export function ClarityTracker({
       return;
     }
 
-    if (isClarityExcludedPathname(pathname) || isPrivacySignalEnabled()) {
+    if (isPrivacySignalEnabled()) {
       try {
         window.clarity?.('consent', false);
+        window.clarity?.('stop');
       } catch {
-        // Ignore Clarity teardown errors on excluded routes
+        // Ignore Clarity teardown errors when DNT/GPC is enabled
+      }
+      return;
+    }
+
+    if (isClarityExcludedPathname(pathname)) {
+      try {
+        window.clarity?.('stop');
+      } catch {
+        // Ignore Clarity stop errors on excluded routes
       }
       return;
     }
@@ -92,12 +98,18 @@ export function ClarityTracker({
       }
       window.clarity =
         window.clarity ||
-        function (...args: unknown[]) {
-          (window.clarity!.q = window.clarity!.q || []).push(args);
+        function () {
+          // Clarity's loader expects the native `arguments` object pushed onto `clarity.q`
+          // eslint-disable-next-line prefer-rest-params
+          (window.clarity!.q = window.clarity!.q || []).push(arguments);
         };
       const script = document.createElement('script');
       script.async = true;
       script.src = `https://www.clarity.ms/tag/${encodeURIComponent(projectId)}?ref=bwt`;
+      script.onerror = () => {
+        script.remove();
+        injected = false;
+      };
       document.head.appendChild(script);
     }
 
@@ -109,11 +121,11 @@ export function ClarityTracker({
       return;
     }
 
-    // Load Clarity on first real user interaction or after 7.5s idle so initial TBT stays 0ms
+    // Load Clarity on first real user interaction or after 2.5s idle so initial TBT stays 0ms
     for (const evt of interactionEvents) {
       window.addEventListener(evt, triggerOnInteraction, { passive: true, once: true });
     }
-    timerId = setTimeout(injectClarityScript, 7500);
+    timerId = setTimeout(injectClarityScript, CLARITY_IDLE_DELAY_MS);
 
     return () => {
       cancelled = true;

@@ -198,6 +198,16 @@ function withStagingRobotsTag(
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const isStaging = isStagingOrWorkersDevRequest(request);
+  const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
+
+  if (isGetOrHead && pathname === '/skill.md') {
+    const rewriteUrl = request.nextUrl.clone();
+    rewriteUrl.pathname = '/SKILL.md';
+    rewriteUrl.search = '';
+    const response = NextResponse.rewrite(rewriteUrl);
+    response.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+    return withStagingRobotsTag(response, isStaging);
+  }
 
   if (
     SKIP_EXACT_PATHS.has(pathname) ||
@@ -205,8 +215,6 @@ export function proxy(request: NextRequest) {
   ) {
     return withStagingRobotsTag(NextResponse.next(), isStaging);
   }
-
-  const isGetOrHead = request.method === 'GET' || request.method === 'HEAD';
 
   // 0. Subfolder i18n canonicalization:
   //    - /en and /en/... -> 308 to unprefixed canonical English route

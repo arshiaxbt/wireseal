@@ -27,20 +27,20 @@ function merkleLabel(merkle: BrowserProof['merkle'] | undefined, copy: ReceiptPe
     case 'verified':
       return merkle.path.computedRoot === merkle.rootHashB64
         ? copy.merkleVerified
-        : 'Root mismatch';
+        : copy.rootMismatch;
     case 'uncompacted':
       return copy.merklePendingCompaction;
     case 'pending':
       return copy.merklePendingLag;
     case 'failed':
       return {
-        checkpointUnavailable: 'Checkpoint unavailable',
+        checkpointUnavailable: copy.checkpointUnavailable,
         missingJwk: copy.signatureMissingKey,
-        checkpointFailed: 'Invalid checkpoint',
-        merkleFailed: 'Inclusion failed',
+        checkpointFailed: copy.invalidCheckpoint,
+        merkleFailed: copy.inclusionFailed,
       }[merkle.code];
     default:
-      return 'Unchecked';
+      return copy.unchecked;
   }
 }
 
@@ -60,6 +60,7 @@ export function ReceiptSeal({
   const missingKey = signature && !signature.ok && signature.code === 'missingJwk';
   const invalidPayload = signature && !signature.ok && signature.code === 'invalidReceipt';
   const failed = merkle?.status === 'failed' || (merkle?.status === 'verified' && !right);
+  const pendingMerkle = merkle?.status === 'uncompacted' || merkle?.status === 'pending';
 
   return (
     <section
@@ -67,14 +68,11 @@ export function ReceiptSeal({
       className="min-w-0 rounded-xl border border-border bg-inset px-4 text-xs"
     >
       <h3 className="pt-4 text-center text-sm font-semibold tracking-tight text-foreground">
-        The Seal Closes Twice
+        {copy.sealTitle}
       </h3>
-      <div
-        dir="ltr"
-        className="grid items-center gap-2 py-3 text-center sm:grid-cols-[1fr_auto_1fr] sm:gap-4"
-      >
+      <div className="grid items-center gap-2 py-3 text-center sm:grid-cols-[1fr_auto_1fr] sm:gap-4">
         <div className="min-w-0 space-y-1">
-          <div className="font-mono text-[11px] text-muted-foreground">01 · Receipt signature</div>
+          <div className="font-mono text-[11px] text-muted-foreground">{copy.stageSignature}</div>
           <div
             className={
               left
@@ -85,17 +83,17 @@ export function ReceiptSeal({
             }
           >
             {!signature
-              ? 'Unchecked'
+              ? copy.unchecked
               : left
                 ? copy.browserSigValid
                 : missingKey
                   ? copy.signatureMissingKey
                   : invalidPayload
-                    ? 'Invalid receipt'
+                    ? copy.invalidReceipt
                     : copy.signatureInvalid}
           </div>
           {signature?.kid && (
-            <p className="break-all font-mono text-[11px] text-secondary-foreground">
+            <p dir="ltr" className="break-all font-mono text-[11px] text-secondary-foreground">
               {signature.engine}{' '}
               {signature.ed25519Ms !== undefined && `${signature.ed25519Ms.toFixed(3)} ms · `}kid{' '}
               {signature.kid}
@@ -128,17 +126,23 @@ export function ReceiptSeal({
             width="8"
             height="8"
             transform="rotate(45 32 32)"
-            fill={closed ? '#10B981' : 'var(--border-strong)'}
+            fill={closed ? 'var(--status-verified)' : 'var(--border-strong)'}
             initial={reduce ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: reduce ? 0 : 0.16, delay: reduce || !closed ? 0 : 0.32 }}
           />
         </svg>
         <div className="min-w-0 space-y-1">
-          <div className="font-mono text-[11px] text-muted-foreground">02 · RFC 6962 / C2SP</div>
+          <div className="font-mono text-[11px] text-muted-foreground">{copy.stageMerkle}</div>
           <p
             className={
-              failed ? 'text-failed' : right ? 'text-verified' : 'text-secondary-foreground'
+              failed
+                ? 'text-failed'
+                : right
+                  ? 'text-verified'
+                  : pendingMerkle
+                    ? 'text-degraded'
+                    : 'text-muted-foreground'
             }
           >
             {merkleLabel(merkle, copy)}
@@ -146,17 +150,20 @@ export function ReceiptSeal({
           {merkle && 'treeSize' in merkle && (
             <div className="space-y-1 font-mono text-[11px] text-secondary-foreground">
               <p>
-                #{merkle.merkleIndex} / {merkle.treeSize} · Checkpoint signed
+                <bdi dir="ltr">
+                  #{merkle.merkleIndex} / {merkle.treeSize}
+                </bdi>{' '}
+                · {copy.checkpointSigned}
               </p>
-              <p className="break-all">Root {merkle.rootHashB64}</p>
+              <p dir="ltr" className="break-all">
+                {copy.rootLabel} {merkle.rootHashB64}
+              </p>
             </div>
           )}
         </div>
       </div>
       {!proof && (
-        <p className="pb-4 text-center text-muted-foreground">
-          No saved receipt available · Unpersisted, expired or still propagating
-        </p>
+        <p className="pb-4 text-center text-muted-foreground">{copy.noSavedReceiptNote}</p>
       )}
       {signature && !signature.ok && (
         <p className="wrap-anywhere pb-3 text-failed">

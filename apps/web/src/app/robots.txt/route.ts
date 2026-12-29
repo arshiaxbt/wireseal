@@ -70,6 +70,7 @@ export async function GET(): Promise<Response> {
       'User-Agent: *',
       'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
       'Allow: /',
+      'Allow: /api/og/',
       ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
     ].join('\n'),
   ];
@@ -80,6 +81,7 @@ export async function GET(): Promise<Response> {
         `User-Agent: ${userAgent}`,
         'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
         'Allow: /',
+        'Allow: /api/og/',
         ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
       ].join('\n'),
     );

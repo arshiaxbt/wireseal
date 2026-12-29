@@ -454,6 +454,10 @@ export async function getAuth(requestUrl?: URL): Promise<WiresealAuth> {
     twitterClientSecret,
   });
 
+  // Resolve Better Auth's internal $context Promise before caching at module scope so no
+  // unresolved Promise crosses Cloudflare Worker requests, and failed init stays uncached.
+  await instance.$context;
+
   if (cache.size >= MAX_AUTH_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value;
     if (oldestKey !== undefined) {

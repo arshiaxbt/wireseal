@@ -57,8 +57,6 @@ const BALANCE_PROVIDERS = [
   'cartesia',
   'aihorde',
   'cloudflare-workers-ai',
-  'inpherio',
-  'siliconflow',
 ] as const;
 
 function unwrapOAuthAccessToken(rawKey: string): { readonly token: string; readonly accountId?: string } {
@@ -410,21 +408,6 @@ async function handleGet(request: Request) {
             token,
             'Cartesia 20K cr/mo',
             { 'Cartesia-Version': '2026-08-14' },
-          );
-          break;
-        case 'inpherio':
-          summary = await fetchBearerProbeBalance(
-            'https://inpherio.co.uk/v1/models',
-            token,
-            'Inpherio 25 RPD',
-            { 'X-Inpherio-Free-Only': '1' },
-          );
-          break;
-        case 'siliconflow':
-          summary = await fetchBearerProbeBalance(
-            'https://api.siliconflow.cn/v1/models?sub_type=chat',
-            token,
-            'SiliconFlow Free',
           );
           break;
       }

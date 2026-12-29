@@ -26,8 +26,48 @@ export function MinimalDisclosure({
   summaryClassName,
   ...details
 }: DisclosureProps) {
+  const rootRef = React.useRef<HTMLDetailsElement>(null);
   const panel = React.useRef<HTMLDivElement>(null);
   const transition = React.useRef<Animation | null>(null);
+
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    function syncFromHash() {
+      const root = rootRef.current;
+      if (!root) return;
+      const rawHash = window.location.hash.replace(/^#/, '');
+      if (!rawHash) return;
+      let targetId = rawHash;
+      try {
+        targetId = decodeURIComponent(rawHash);
+      } catch {
+        // Keep rawHash when percent-decoding fails
+      }
+      const matchesDirect = targetId === bodyId || targetId === headingId;
+      const targetEl = document.getElementById(targetId);
+      const matchesNested = Boolean(targetEl && root.contains(targetEl));
+      if (!matchesDirect && !matchesNested) return;
+
+      if (!root.open) {
+        root.open = true;
+      }
+      const scrollTarget = targetEl ?? root;
+      const prefersReduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      requestAnimationFrame(() => {
+        scrollTarget.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      });
+    }
+
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [bodyId, headingId]);
+
   function toggle(event: React.MouseEvent<HTMLElement>) {
     const body = panel.current;
     const root = body?.parentElement;
@@ -82,6 +122,7 @@ export function MinimalDisclosure({
   );
   return (
     <details
+      ref={rootRef}
       {...details}
       className={cn(
         'ws-disclosure group/row min-w-0',

@@ -353,7 +353,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     competitorCategory: 'Hosted Paid & Free AI Model Marketplace',
     title: 'Wireseal vs OpenRouter — 0% BYOK Fee',
     metaDescription:
-      'Wireseal vs OpenRouter: 0% vs 5% BYOK fee above $25,000/mo inference (Dec 2026), stacking zero-card free providers, Ed25519 receipts & :redact.',
+      'Wireseal vs OpenRouter: 0% vs 5% BYOK fee above $25,000/mo inference, stacking zero-card free providers, Ed25519 receipts & :redact.',
     headline: 'Wireseal vs OpenRouter',
     targetKeywords: [
       'OpenRouter alternative',
@@ -361,12 +361,12 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
       'OpenRouter 50 RPD free limit',
       'free OpenRouter alternative',
     ],
-    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway (As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026 (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
+    verdictSummary: `Wireseal is an open-source, $0.00 recurring AI gateway ($0.00 with 0% BYOK markup; advance notice provided before any fee policy change) stacking ${LIVE_STATS.providerCount} truly free zero-card providers (${LIVE_STATS.totalModels} verified models), including OpenRouter Free via 1-Click OAuth PKCE. OpenRouter caps $0-balance free usage at 50 RPD and charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) (plus $4 per 1,000 search results for :online), whereas Wireseal adds cross-provider :never-stop failover, Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose OpenRouter if you want prepaid credit billing for hundreds of paid proprietary models under one invoice; choose Wireseal to stack $0.00 recurring pools at 0% markup with cryptographic authenticity.`,
     tldrStats: [
       {
         label: 'BYOK Markup Fee',
-        wiresealValue: '0% (Dec 2026 policy)',
-        competitorValue: '5% BYOK fee above $25,000/mo inference (Dec 2026)',
+        wiresealValue: '0% ($0.00)',
+        competitorValue: '5% BYOK fee above $25,000/mo inference',
       },
       {
         label: '$0.00 Free Daily Pool',
@@ -386,7 +386,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     masterSummary: {
       pricingModel: 'Prepaid credits + 50 RPD free tier',
-      byokFee: '5% BYOK fee above $25,000/mo inference (Dec 2026)',
+      byokFee: '5% BYOK fee above $25,000/mo inference',
       freeTierCeiling: '50 RPD ($0) / 1,000 RPD (≥$10)',
       cryptoReceipts: 'No',
       privacyModifiers: 'ZDR toggle & :online ($4 / 1,000 search results)',
@@ -395,8 +395,8 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     comparisonRows: [
       {
         feature: 'Platform & BYOK Markup',
-        wireseal: 'As of Dec 2026, $0.00 with 0% BYOK markup; advance notice provided before any fee policy change',
-        competitor: 'Credit purchase fee + 5% BYOK fee above $25,000/mo in list-price inference (Standard/Business; custom Enterprise) as of Dec 2026',
+        wireseal: '$0.00 with 0% BYOK markup; advance notice provided before any fee policy change',
+        competitor: 'Credit purchase fee + 5% BYOK fee above $25,000/mo in list-price inference (Standard/Business; custom Enterprise)',
         note: 'Wireseal enforces 100% Zero-Operator-AI-Spend — you never deposit funds.',
       },
       {
@@ -440,7 +440,7 @@ export const COMPARE_PAGES: readonly ComparePageData[] = [
     ],
     whenChooseWireseal: [
       `You want truly $0.00 recurring AI capacity without a credit card by stacking ${LIVE_STATS.providerCount} providers (OpenRouter, Groq, Google AI Studio, Cloudflare Workers AI, NVIDIA NIM, Kado, Munito, and more) behind a single wsl_live_ key.`,
-      'You refuse to pay a 5% BYOK fee above $25,000/mo in list-price inference (as of Dec 2026) on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
+      'You refuse to pay a 5% BYOK fee above $25,000/mo in list-price inference on your own upstream provider credentials or hit OpenRouter’s 50 RPD free wall mid-session.',
       'You need cryptographic proof against silent quantization or model swaps via Ed25519 signed receipts and 15-minute RFC 6962 C2SP Merkle compaction.',
       'You want reversible RAM-only secret scrubbing (:redact), prompt compaction (:compact), $0 edge caching (:cache), and fail-closed :zdr (HTTP 422) out of the box.',
       'You want native Anthropic /v1/messages for Claude Code, Streamable HTTP MCP (/mcp), and an open-source Cloudflare Workers deployment.',
@@ -482,7 +482,7 @@ const res = await client.chat.completions.create({
       {
         question: 'Does Wireseal charge a 5% BYOK fee like OpenRouter?',
         answer:
-          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), whereas OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) as of Dec 2026. Every Wireseal request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
+          'No. Wireseal is $0.00 with 0% BYOK markup (advance notice provided before any fee policy change), whereas OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise). Every Wireseal request executes directly on your own 1-Click OAuth or zero-card BYOK credentials encrypted with AES-256-GCM in your vault (up to 100 slots) or passed statelessly via X-Provider-Key.',
       },
       {
         question: 'Can I keep using my OpenRouter Free account inside Wireseal?',
@@ -657,7 +657,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'Requesty alternative',
       'free coding AI router',
     ],
-    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
+    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
     tldrStats: [
       {
         label: 'Open Source & Verifiable',
@@ -666,7 +666,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
       {
         label: 'BYOK Markup',
-        wiresealValue: '0% (Dec 2026 policy)',
+        wiresealValue: '0% ($0.00)',
         competitorValue: 'Commercial plan / credit billing',
       },
       {
@@ -702,7 +702,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
       {
         feature: 'Pricing & BYOK Markup',
-        wireseal: 'As of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) · Zero-Operator-AI-Spend',
+        wireseal: '$0.00 with 0% BYOK markup (advance notice provided before any fee policy change) · Zero-Operator-AI-Spend',
         competitor: 'Prepaid credits & commercial router plans for paid models',
       },
       {
@@ -727,7 +727,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
     ],
     whenChooseWireseal: [
-      'You want an open-source, self-hostable AI router with 0% BYOK markup (as of Dec 2026; advance notice before any fee change) and zero vendor lock-in.',
+      'You want an open-source, self-hostable AI router with 0% BYOK markup (advance notice before any fee change) and zero vendor lock-in.',
       `You want to stack Requesty’s 200 RPD free pool alongside ${LIVE_STATS.providerCount - 1} other zero-card providers so coding sessions never stall on HTTP 429.`,
       'You need provable non-substitution (Ed25519 receipts + 15 min C2SP Merkle log) and Anti-StealC tool-call schema validation for coding agents.',
       'You want RAM-only :redact secret scrubbing and :compact prompt compaction at $0 cost.',
@@ -766,7 +766,7 @@ Model:    wireseal/never-stop:compact:redact
       {
         question: 'Does Wireseal charge any fee when routing through my own keys?',
         answer:
-          'No. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup across all zero-card providers and verified models; advance notice will be provided before any fee policy change.',
+          'No. Wireseal is $0.00 with 0% BYOK markup across all zero-card providers and verified models; advance notice will be provided before any fee policy change.',
       },
     ],
   },
@@ -784,7 +784,7 @@ Model:    wireseal/never-stop:compact:redact
       'Portkey vs Wireseal',
       'cryptographically verified AI gateway',
     ],
-    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) — as of Dec 2026, $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
+    verdictSummary: `Portkey is an enterprise AI gateway and observability platform known for its lightweight open-source core plus commercial SOC 2/HIPAA SaaS offering, prompt management UI, and guardrails marketplace. Wireseal is a cryptographically verified open-source AI gateway built on Cloudflare Workers that unites ${LIVE_STATS.providerCount} truly $0.00 recurring zero-card providers (${LIVE_STATS.totalModels} verified models) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — sealing every response with Ed25519 receipts compacted every 15 min into an RFC 6962 C2SP Merkle log, fail-closed :zdr (HTTP 422), Anti-StealC tool validation, and RAM-only :redact secret scrubbing. Choose Portkey for commercial enterprise SaaS compliance contracts and prompt-ops governance; choose Wireseal for cryptographic authenticity, zero-card free-tier stacking, and $0 edge self-hosting.`,
     tldrStats: [
       {
         label: 'Authenticity Proofs',
@@ -798,7 +798,7 @@ Model:    wireseal/never-stop:compact:redact
       },
       {
         label: 'Pricing & BYOK Markup',
-        wiresealValue: '$0.00 · 0% markup (Dec 2026 policy)',
+        wiresealValue: '$0.00 · 0% markup',
         competitorValue: 'OSS core + tiered SaaS plans',
       },
       {
@@ -1148,7 +1148,7 @@ z-ai/glm-5.3:free:zdr:redact`,
       {
         question: 'Does Cursor BYOK work with Wireseal on a $0.00 account?',
         answer:
-          'Yes. As of Dec 2026, Wireseal is $0.00 with 0% BYOK markup across zero-card free providers (advance notice provided before any fee policy change). Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
+          'Yes. Wireseal is $0.00 with 0% BYOK markup across zero-card free providers (advance notice provided before any fee policy change). Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
       },
       {
         question: 'What happens if a free provider rate-limits my Cursor request?',

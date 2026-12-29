@@ -10,11 +10,10 @@ import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import { SPRING_CONTROL } from '@/lib/motion';
 import {
   Activity,
-  BookOpen,
   ChevronRight,
   Code2,
   FlaskConical,
-  GitCompareArrows,
+  Gauge,
   KeyRound,
   Layers,
   Linkedin,
@@ -22,12 +21,11 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  Radar,
   Search,
-  Server,
   ShieldCheck,
   Sparkles,
   Sun,
-  Tag,
 } from 'lucide-react';
 import { useWiresealCore, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
@@ -200,17 +198,32 @@ export function AppShellFrame({
     [t.nav],
   );
 
+  const desktopNavItems = React.useMemo(
+    () =>
+      [
+        ...navItems,
+        { href: '/observatory', label: t.nav.observatory, icon: Radar },
+      ] as const,
+    [navItems, t.nav.observatory],
+  );
+
   const moreItems = React.useMemo(
     () =>
       [
-        { href: '/guides', label: t.nav.guides, icon: BookOpen },
-        { href: '/providers', label: t.nav.providers, icon: Server },
-        { href: '/free-ai-api', label: t.nav.freeApis, icon: Sparkles },
-        { href: '/compare', label: t.nav.compare, icon: GitCompareArrows },
-        { href: '/pricing', label: t.nav.pricing, icon: Tag },
+        { href: '/kyoto', label: 'Kyoto Test', icon: Gauge },
         { href: '/sandbox', label: t.nav.sandbox, icon: FlaskConical },
+        { href: '/free-ai-api', label: t.nav.freeApis, icon: Sparkles },
       ] as const,
     [t.nav],
+  );
+
+  const mobileMoreItems = React.useMemo(
+    () =>
+      [
+        { href: '/observatory', label: t.nav.observatory, icon: Radar },
+        ...moreItems,
+      ] as const,
+    [moreItems, t.nav.observatory],
   );
 
   const basePath = React.useMemo(() => stripLocalePrefix(pathname), [pathname]);
@@ -221,6 +234,14 @@ export function AppShellFrame({
       basePath.startsWith('/free/') ||
       basePath.startsWith('/free-'),
     [moreItems, basePath],
+  );
+
+  const isMobileMoreActive = React.useMemo(
+    () =>
+      isMoreActive ||
+      basePath === '/observatory' ||
+      basePath.startsWith('/observatory/'),
+    [isMoreActive, basePath],
   );
 
   const themeLabel =
@@ -247,6 +268,12 @@ export function AppShellFrame({
       (item) => basePath === item.href || basePath.startsWith(`${item.href}/`),
     );
   }, [navItems, basePath]);
+
+  const activeDesktopNavIndex = React.useMemo(() => {
+    return desktopNavItems.findIndex(
+      (item) => basePath === item.href || basePath.startsWith(`${item.href}/`),
+    );
+  }, [desktopNavItems, basePath]);
 
   const isStatusActive = basePath === '/status' || basePath.startsWith('/status/');
   const isChatRoute = basePath === '/chat' || basePath.startsWith('/chat/');
@@ -352,9 +379,9 @@ export function AppShellFrame({
 
           <LayoutGroup id="desktop-rail">
             <nav aria-label="Main routes" className="relative flex flex-col gap-1">
-              {navItems.map((item, idx) => {
+              {desktopNavItems.map((item, idx) => {
                 const Icon = item.icon;
-                const isActive = idx === activeNavIndex;
+                const isActive = idx === activeDesktopNavIndex;
                 return (
                   <div key={item.href} className="rail-item relative flex items-center">
                     {isActive && (
@@ -399,7 +426,7 @@ export function AppShellFrame({
                 );
               })}
 
-              {/* More Menu (Guides, Providers, Free APIs, Compare, Pricing, Sandbox) */}
+              {/* More Menu (Kyoto Test, Sandbox, Free APIs) */}
               <div ref={moreMenuRef} className="rail-item relative flex items-center">
                 {isMoreActive && (
                   <span
@@ -660,7 +687,7 @@ export function AppShellFrame({
               onClick={() => setMobileMoreOpen((prev) => !prev)}
               className={cn(
                 'inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium whitespace-nowrap cursor-pointer instrument-press',
-                isMoreActive || mobileMoreOpen
+                isMobileMoreActive || mobileMoreOpen
                   ? 'border-transparent bg-primary text-primary-foreground'
                   : 'border-border bg-surface text-muted-foreground hover:text-foreground',
               )}
@@ -674,7 +701,7 @@ export function AppShellFrame({
               aria-label={t.nav.more}
               className="absolute end-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
             >
-              {moreItems.map((item) => {
+              {mobileMoreItems.map((item) => {
                 const Icon = item.icon;
                 const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
                 return (

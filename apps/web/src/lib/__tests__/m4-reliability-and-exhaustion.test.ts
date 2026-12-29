@@ -406,7 +406,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     expect(html).not.toContain('Requires NVIDIA NIM / BlockRun');
   });
 
-  it('keeps Docs in footer next to Privacy · Terms · Security and keeps Observatory hidden from main nav', () => {
+  it('keeps Docs in footer next to Privacy · Terms · Security and promotes Observatory to desktop rail', () => {
     const html = renderToStaticMarkup(
       React.createElement(AppProviders, {
         modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
@@ -422,6 +422,9 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     expect(html).toContain('href="/privacy"');
     expect(html).toContain('href="/terms"');
     expect(html).toContain('href="/security"');
-    expect(html).not.toContain('href="/observatory"');
+    expect(html).toContain('href="/observatory"');
+    const mobileNavMatch = html.match(/<nav aria-label="Mobile navigation"[\s\S]*?<\/nav>/);
+    expect(mobileNavMatch).not.toBeNull();
+    expect(mobileNavMatch![0]).not.toContain('href="/observatory"');
   });
 });

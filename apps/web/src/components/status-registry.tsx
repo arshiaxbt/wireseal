@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ExternalLink,
   KeyRound,
+  Radar,
   Rss,
   Search,
   Shield,
@@ -308,20 +309,33 @@ export function StatusRegistry() {
           </a>
         </div>
       </WorkspaceHeaderStrip>
-      <p className={pageSubtitle}>
-        {formatMessage(t.status.subtitleTemplate, {
-          models: catalogCounts.totalCatalog,
-          llms: totalLlmDenominator,
-          providers: directory.providers.length,
-        })}{' '}
-        <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-          {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
-            total: catalogCounts.totalCatalog,
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <p className={pageSubtitle}>
+          {formatMessage(t.status.subtitleTemplate, {
+            models: catalogCounts.totalCatalog,
             llms: totalLlmDenominator,
-            media: MEDIA_MODELS.length,
-          })}
-        </span>
-      </p>
+            providers: directory.providers.length,
+          })}{' '}
+          <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
+            {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
+              total: catalogCounts.totalCatalog,
+              llms: totalLlmDenominator,
+              media: MEDIA_MODELS.length,
+            })}
+          </span>
+        </p>
+        <Link
+          href={localizePath('/observatory', locale)}
+          prefetch={false}
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/55 hover:text-verified instrument-press"
+        >
+          <Radar className="size-3.5 text-verified" aria-hidden="true" />
+          <span>{t.nav.observatory}</span>
+          <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
+            →
+          </span>
+        </Link>
+      </div>
 
       {/* Borderless 3-KPI Live Telemetry Strip (Direct on Canvas — Zero Gray Box) */}
       <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">

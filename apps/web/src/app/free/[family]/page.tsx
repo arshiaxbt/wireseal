@@ -309,11 +309,25 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link
               prefetch={false}
-              href="/keys"
+              href={`/keys?model=${encodeURIComponent(sampleModelId)}`}
               className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
             >
               <KeyRound className="size-3.5" aria-hidden="true" />
               <span>Get Free Key</span>
+            </Link>
+            <Link
+              prefetch={false}
+              href={`/connect?model=${encodeURIComponent(sampleModelId)}`}
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+            >
+              <span>Connect</span>
+            </Link>
+            <Link
+              prefetch={false}
+              href={`/chat?model=${encodeURIComponent(sampleModelId)}`}
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+            >
+              <span>Try Chat</span>
             </Link>
             <Link
               prefetch={false}

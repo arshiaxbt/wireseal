@@ -649,13 +649,18 @@ html[lang="ar"] .lusion-emerald-dot {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  pointer-events: none;
+  background: transparent;
+  border: 0;
+  padding: 6px 12px;
+  cursor: pointer;
+  pointer-events: auto;
   opacity: 1;
   transition: opacity 280ms var(--lusion-ease-out), transform 280ms var(--lusion-ease-out);
 }
 
 .lusion-scroll-cue[data-hidden="true"] {
   opacity: 0;
+  pointer-events: none;
   transform: translateX(-50%) translateY(8px);
 }
 

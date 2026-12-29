@@ -52,6 +52,7 @@ import { formatContextLength, formatModalitiesLabel, getPublicApiBaseUrl, getPub
 import { formatProviderShort, getModelDirectOAuthStart } from '@/lib/catalog-utils';
 import { BRAND_META, BrandIcon, getModelBrandKey } from '@/components/brand-icon';
 import { CopyButton } from '@/components/copy-button';
+import { CopyInlineCode } from '@/components/copy-inline-code';
 import { ModelDetailSnippets } from '@/components/model-detail-snippets';
 import { ModelLiveAvailability } from '@/components/model-live-availability';
 
@@ -723,10 +724,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               <h1 className={pageTitle}>{model.name}</h1>
 
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs">
-                <code dir="ltr" className="min-w-0 wrap-anywhere font-mono text-foreground">
-                  {model.id}
-                </code>
-                <CopyButton value={model.id} label="Copy" copiedLabel="Copied" />
+                <CopyInlineCode value={model.id} className="text-xs" />
                 <span className="text-border-strong">·</span>
                 {model.releasedAt && (
                   <>
@@ -744,15 +742,10 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               </p>
 
               {llmSemanticAliases.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                   <span>Aliases:</span>
-                  {llmSemanticAliases.map((a, idx) => (
-                    <span key={a.id}>
-                      <code dir="ltr" className="font-mono text-foreground">
-                        {a.id}
-                      </code>
-                      {idx < llmSemanticAliases.length - 1 ? ',' : ''}
-                    </span>
+                  {llmSemanticAliases.map((a) => (
+                    <CopyInlineCode key={a.id} value={a.id} className="text-[11px]" />
                   ))}
                 </div>
               )}
@@ -902,12 +895,10 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                       </div>
                     </td>
                     <td className="px-3 py-3">
-                      <code
-                        dir="ltr"
-                        className="rounded border border-border bg-inset px-1.5 py-0.5 font-mono text-[11px] text-secondary-foreground"
-                      >
-                        {route.upstreamModelId}
-                      </code>
+                      <CopyInlineCode
+                        value={route.upstreamModelId}
+                        className="text-[11px] text-secondary-foreground"
+                      />
                     </td>
                     <td className="whitespace-nowrap px-3 py-3">
                       {route.zeroKyc ? (
@@ -959,9 +950,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 Pass{' '}
-                <code dir="ltr" className="min-w-0 wrap-anywhere font-mono text-foreground">
-                  {model.id}:never-stop
-                </code>{' '}
+                <CopyInlineCode value={`${model.id}:never-stop`} className="text-[11px]" />{' '}
                 or header{' '}
                 <code dir="ltr" className="font-mono text-foreground">
                   X-Wireseal-Never-Stop: true
@@ -1044,9 +1033,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {mediaAlias.description} Pass{' '}
-                <code dir="ltr" className="font-mono text-foreground">
-                  {mediaAlias.id}
-                </code>{' '}
+                <CopyInlineCode value={mediaAlias.id} className="text-[11px]" />{' '}
                 to{' '}
                 <code dir="ltr" className="font-mono text-foreground">
                   POST {mediaAlias.endpoint}

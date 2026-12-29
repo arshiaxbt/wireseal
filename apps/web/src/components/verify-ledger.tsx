@@ -731,20 +731,27 @@ export function VerifyLedger({
       </WorkspaceHeaderStrip>
       <div className="space-y-2">
         <div className="flex lg:hidden">{health}</div>
-        <p className={pageSubtitle}>
-          {formatMessage(t.verify.subtitleTemplate, {
-            models: directory.models.length + MEDIA_MODELS.length,
-          })}{' '}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <p className={pageSubtitle}>
+            {formatMessage(t.verify.subtitleTemplate, {
+              models: directory.models.length + MEDIA_MODELS.length,
+            })}
+          </p>
           <Link
-            href="/kyoto"
-            className="whitespace-nowrap underline underline-offset-4 hover:text-verified"
+            href={localizePath('/kyoto', locale)}
+            prefetch={false}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-verified/55 hover:text-verified instrument-press"
           >
-            {permalinkCopy.testSseDecoding}{' '}
+            <span>The Kyoto Test</span>
+            <span aria-hidden="true" className="text-muted-foreground">
+              ·
+            </span>
+            <span className="text-secondary-foreground">{permalinkCopy.testSseDecoding}</span>
             <span aria-hidden="true" className="inline-block rtl:-scale-x-100">
               →
             </span>
           </Link>
-        </p>
+        </div>
       </div>
 
       <AnimatePresence initial={false}>

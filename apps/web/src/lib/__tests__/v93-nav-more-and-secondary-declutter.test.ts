@@ -17,7 +17,7 @@ import DevelopersPage from '@/app/developers/page';
 import { ModalityHubPage, MULTIMODAL_HUB_CONFIGS } from '@/app/free/modality-hub';
 
 describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declutter', () => {
-  it('renders desktop & mobile More triggers, exposes Guides/Providers/Compare/Pricing/Docs in footer, and keeps Observatory hidden', () => {
+  it('exposes Observatory in desktop rail, keeps mobile bottom bar strictly 5 columns, shrinks More, and keeps footer intact', () => {
     const html = renderToStaticMarkup(
       React.createElement(AppProviders, {
         modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
@@ -31,12 +31,18 @@ describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declu
 
     expect(html).toContain('data-nav-more="true"');
     expect(html).toContain('data-mobile-nav-more="true"');
+    expect(html).toContain('href="/observatory"');
+    expect(html).toContain('grid-cols-5');
     expect(html).toContain('href="/guides"');
     expect(html).toContain('href="/providers"');
     expect(html).toContain('href="/compare"');
     expect(html).toContain('href="/pricing"');
     expect(html).toContain('href="/developers"');
-    expect(html).not.toContain('href="/observatory"');
+
+    // Mobile bottom bar stays strictly 5 primary links (no Observatory 6th tab)
+    const mobileNavMatch = html.match(/<nav aria-label="Mobile navigation"[\s\S]*?<\/nav>/);
+    expect(mobileNavMatch).not.toBeNull();
+    expect(mobileNavMatch![0]).not.toContain('href="/observatory"');
   });
 
   it('places 1-command npx @wireseal/cli init --client claude-code above manual steps on /guides/free-claude-code-api', async () => {

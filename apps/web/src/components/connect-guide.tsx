@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -15,6 +16,7 @@ import {
 } from 'motion/react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Check,
   ChevronRight,
   Ellipsis,
@@ -1845,13 +1847,34 @@ export function ConnectGuide() {
       const normalized = initialModelParam.endsWith(':zdr')
         ? initialModelParam.slice(0, -':zdr'.length).trim()
         : initialModelParam;
-      const matched = directory.models.find((m) => m.model.id === normalized);
+      const lower = normalized.toLowerCase();
+      const withoutFree = lower.endsWith(':free') ? lower.slice(0, -':free'.length) : lower;
+      const matchLlm = (candidate: string) =>
+        directory.models.find((m) => m.model.id === candidate) ??
+        directory.models.find((m) => m.model.id.toLowerCase() === candidate.toLowerCase());
+      const matched =
+        matchLlm(normalized) ??
+        matchLlm(withoutFree) ??
+        (() => {
+          const suffixMatches = directory.models.filter((m) => {
+            const idLower = m.model.id.toLowerCase();
+            const slug = idLower.split('/').pop() ?? '';
+            return slug === lower || slug === withoutFree;
+          });
+          return suffixMatches.length === 1 ? suffixMatches[0] : undefined;
+        })();
       if (matched) return matched.model.id;
-      const matchedMedia = MEDIA_MODELS.find((m) => m.id === normalized);
+      const matchedMedia =
+        MEDIA_MODELS.find((m) => m.id === normalized) ??
+        MEDIA_MODELS.find((m) => m.id.toLowerCase() === lower);
       if (matchedMedia) return matchedMedia.id;
-      const matchedAlias = directory.aliases.find((a) => a.id === normalized);
+      const matchedAlias =
+        directory.aliases.find((a) => a.id === normalized) ??
+        directory.aliases.find((a) => a.id.toLowerCase() === lower);
       if (matchedAlias) return matchedAlias.id;
-      const matchedMediaAlias = MEDIA_SEMANTIC_ALIASES.find((a) => a.id === normalized);
+      const matchedMediaAlias =
+        MEDIA_SEMANTIC_ALIASES.find((a) => a.id === normalized) ??
+        MEDIA_SEMANTIC_ALIASES.find((a) => a.id.toLowerCase() === lower);
       if (matchedMediaAlias) return matchedMediaAlias.id;
       if (
         normalized.startsWith(COMBO_MODEL_PREFIX) &&
@@ -3030,9 +3053,10 @@ export function ConnectGuide() {
             <Link
               prefetch={false}
               href="/guides/free-opencode-api"
-              className="inline-flex text-xs text-secondary-foreground underline underline-offset-4"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-foreground transition-colors hover:border-verified/55 hover:text-verified instrument-press"
             >
-              OpenCode v2 · opencode.json
+              <span>OpenCode v2 · opencode.json</span>
+              <ArrowUpRight className="size-3.5 shrink-0" aria-hidden="true" />
             </Link>
           )}
           {isSdkTarget && (
@@ -3165,24 +3189,7 @@ export function ConnectGuide() {
           </button>
         </WorkspaceHeaderStrip>
         <div className="flex w-full min-w-0 flex-col gap-2.5 md:flex-row">
-          <div className="inline-flex h-10 min-w-0 items-center gap-2 rounded-full border border-border-strong bg-background/80 ps-3.5 pe-1.5 backdrop-blur-md">
-            <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
-              {copy.baseUrlLabel}
-            </span>
-            <bdi
-              dir="ltr"
-              className="min-w-0 truncate font-mono text-xs font-medium text-foreground"
-            >
-              {apiBase}/v1
-            </bdi>
-            <CopyButton
-              iconOnly
-              value={`${apiBase}/v1`}
-              copiedLabel={t.common.copied}
-              ariaLabel={`${t.common.copy} ${copy.baseUrlLabel}`}
-              className="ms-auto size-8 rounded-full border-transparent text-foreground"
-            />
-          </div>
+          <BaseUrlPill label={copy.baseUrlLabel} value={`${apiBase}/v1`} />
           <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
         </div>
 
@@ -3731,14 +3738,21 @@ function SetupSheet({
   };
 
   React.useLayoutEffect(() => {
-    const node = dialog.current!;
+    const node = dialog.current;
+    if (!node) return;
     const previousOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-    node.showModal();
+    if (!node.open) node.showModal();
     // A native dialog becomes measurable only in the top layer. Share the same
     // spring for both transforms so the moving sheet never displaces the icon.
-    const frame = sheet.current!;
-    const icon = mark.current!;
+    const frame = sheet.current;
+    const icon = mark.current;
+    if (!frame || !icon) {
+      return () => {
+        if (node.open) node.close();
+        document.documentElement.style.overflow = previousOverflow;
+      };
+    }
     const rect = frame.getBoundingClientRect();
     const style = getComputedStyle(frame);
     const dx = (rect.width * parseFloat(style.getPropertyValue('--sheet-x'))) / 100;
@@ -3757,7 +3771,7 @@ function SetupSheet({
     return () => {
       enter?.cancel();
       counterSlide?.cancel();
-      node.close();
+      if (node.open) node.close();
       document.documentElement.style.overflow = previousOverflow;
     };
   }, []);
@@ -3825,6 +3839,47 @@ function SetupSheet({
   );
 }
 
+function BaseUrlPill({ label, value }: { readonly label: string; readonly value: string }) {
+  const { t } = useI18n();
+  const { status, copy } = useClipboardFeedback(value);
+  const copied = status === 'copied';
+  return (
+    <div
+      className={cn(
+        'inline-flex h-10 min-w-0 items-center gap-2 rounded-full border bg-background/80 ps-3.5 pe-1.5 backdrop-blur-md transition-colors',
+        copied
+          ? 'border-verified-border'
+          : 'border-border-strong hover:border-foreground/45',
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => void copy(value)}
+        aria-label={`${t.common.copy} ${label}: ${value}`}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
+      >
+        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{label}</span>
+        <bdi
+          dir="ltr"
+          className={cn(
+            'min-w-0 truncate font-mono text-xs font-medium',
+            copied ? 'text-verified' : 'text-foreground',
+          )}
+        >
+          {copied ? t.common.copied : value}
+        </bdi>
+      </button>
+      <CopyButton
+        iconOnly
+        value={value}
+        copiedLabel={t.common.copied}
+        ariaLabel={`${t.common.copy} ${label}`}
+        className="ms-auto size-8 rounded-full border-transparent text-foreground"
+      />
+    </div>
+  );
+}
+
 function SetupField({
   label,
   value,
@@ -3839,10 +3894,17 @@ function SetupField({
   const { t } = useI18n();
   const strings = t.workspace;
   const [visible, setVisible] = React.useState(false);
+  const { status, copy } = useClipboardFeedback(value);
+  const copied = status === 'copied';
   return (
     <div className="min-w-0 space-y-1.5">
       <div className="text-xs font-medium text-secondary-foreground">{label}</div>
-      <div className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-inset ps-3 pe-1.5 focus-within:border-border-strong">
+      <div
+        className={cn(
+          'flex min-h-12 items-center gap-2 rounded-xl border bg-inset ps-3 pe-1.5 transition-colors focus-within:border-border-strong',
+          copied ? 'border-verified-border' : 'border-border hover:border-border-strong',
+        )}
+      >
         {secret ? (
           <>
             <input
@@ -3867,9 +3929,16 @@ function SetupField({
             </button>
           </>
         ) : (
-          <bdi dir="ltr" className="min-w-0 flex-1 py-2 font-mono text-xs break-all">
-            {value}
-          </bdi>
+          <button
+            type="button"
+            onClick={() => void copy(value)}
+            aria-label={`${t.common.copy} ${label}`}
+            className="min-w-0 flex-1 cursor-pointer py-2 text-start font-mono text-xs break-all"
+          >
+            <bdi dir="ltr" className={copied ? 'text-verified' : 'text-foreground'}>
+              {copied ? t.common.copied : value}
+            </bdi>
+          </button>
         )}
         {value && (
           <CopyButton

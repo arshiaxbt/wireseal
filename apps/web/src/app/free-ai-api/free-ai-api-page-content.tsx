@@ -127,6 +127,18 @@ export function FreeAiApiPageContent({ locale = 'en' }: { readonly locale?: Loca
               <span>{c.ctaGetKey}</span>
             </Link>
             <Link
+              href={localizePath('/chat', locale)}
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+            >
+              <span>Try Chat</span>
+            </Link>
+            <Link
+              href={localizePath('/connect', locale)}
+              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
+            >
+              <span>Connect</span>
+            </Link>
+            <Link
               href={localizePath('/models', locale)}
               className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
             >

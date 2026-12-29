@@ -82,7 +82,6 @@ function inferProviderForKey(
 function buildNormalizedLiveResponse(
   raw: VerifierLiveProofRpcResponse,
   mode: 'service-binding' | 'internal-http',
-  meta?: { readonly selectedProvider?: UpstreamProviderId; readonly zdrEnforced?: boolean },
 ) {
   const probeTrack = raw.telemetry?.probeTrack ?? 'track-b-behavioral';
   const isLogprob = probeTrack === 'track-a-logprob';
@@ -93,8 +92,8 @@ function buildNormalizedLiveResponse(
     nonce: raw.nonce,
     checkedAt: raw.checkedAt ?? raw.receipt.issuedAt,
     durationMs: raw.durationMs ?? raw.receipt.latencyMs ?? 0,
-    selectedProvider: meta?.selectedProvider ?? raw.receipt.upstreamProvider,
-    zdrEnforced: Boolean(meta?.zdrEnforced ?? raw.receipt.zdrEnforced),
+    selectedProvider: raw.receipt.upstreamProvider,
+    zdrEnforced: raw.receipt.zdrEnforced === true,
     receipt: raw.receipt,
     ...(raw.merkleCheckpoint ? { merkleCheckpoint: raw.merkleCheckpoint } : {}),
     ...(raw.merkleProof ? { merkleProof: raw.merkleProof } : {}),
@@ -229,7 +228,7 @@ async function callVerifierInternalHttp(input: {
         json.message ?? json.error ?? `Live proof challenge failed (HTTP ${res.status}).`;
       return {
         ok: false,
-        status: res.status || 502,
+        status: res.ok ? 502 : res.status || 502,
         code: json.code ?? json.error ?? 'verifier_error',
         message: scrubSecretFromText(rawMessage, input.providerApiKey, internalSecret),
       };
@@ -271,7 +270,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const zdrOnly = Boolean(parsed.data.zdrOnly);
+  const zdrOnly = parsed.data.zdrOnly === true || resolved.modifiers?.zdr === true;
   const eligibleRoutes = zdrOnly
     ? resolved.model.routes.filter((r) => r.privacyPolicy === 'zdr')
     : resolved.model.routes;
@@ -415,30 +414,40 @@ export async function POST(request: Request) {
   // Never allow custom prompts or unauthenticated callers to overwrite global models:status:latest trust scores or exhaust KV write quota!
   const skipGlobalStatusMutation = Boolean(prompt) || !isSignedInActor;
 
-  // 1. Prefer zero-hop Cloudflare VERIFIER Service Binding (`VERIFIER.runLiveProof(...)`)
-  const bindingOutcome = await callVerifierServiceBinding({
-    modelId: resolved.resolvedModelId,
+  // Keep the policy in the slug so both verifier transports repeat the eligibility check.
+  const input = {
+    modelId: resolved.resolvedModelId + (zdrOnly ? ':zdr' : ''),
     prompt,
     nonce: parsed.data.nonce,
     upstreamOverride: targetProvider,
     providerApiKey,
     skipGlobalStatusMutation,
-  });
-
-  if (bindingOutcome) {
-    if (!bindingOutcome.ok) {
+  };
+  const bindingOutcome = await callVerifierServiceBinding(input);
+  const outcome = bindingOutcome ?? await callVerifierInternalHttp(input);
+  if (outcome) {
+    if (!outcome.ok) {
       return NextResponse.json(
         {
-          error: scrubSecretFromText(bindingOutcome.message, providerApiKey),
-          code: bindingOutcome.code,
+          error: scrubSecretFromText(outcome.message, providerApiKey),
+          code: outcome.code,
         },
-        { status: bindingOutcome.status, headers: { 'Cache-Control': 'no-store' } },
+        { status: outcome.status, headers: { 'Cache-Control': 'no-store' } },
       );
     }
-    const payload = buildNormalizedLiveResponse(bindingOutcome.data, 'service-binding', {
-      selectedProvider: targetProvider,
-      zdrEnforced: zdrOnly || Boolean(bindingOutcome.data.receipt.zdrEnforced),
-    });
+    const { receipt } = outcome.data;
+    if (zdrOnly && (
+      receipt.zdrEnforced !== true || receipt.privacyPolicy !== 'zdr' ||
+      receipt.upstreamProvider !== targetProvider || !allowedProviders.has(receipt.upstreamProvider)
+    )) {
+      return NextResponse.json(
+        { error: 'The verifier receipt does not attest the requested ZDR route.', code: 'zdr_unverified' },
+        { status: 422, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+    const payload = buildNormalizedLiveResponse(
+      outcome.data, bindingOutcome ? 'service-binding' : 'internal-http',
+    );
     return NextResponse.json(payload, {
       status: 200,
       headers: {
@@ -454,46 +463,6 @@ export async function POST(request: Request) {
     });
   }
 
-  // 2. Fallback to Verifier internal HTTP endpoint (`${VERIFIER_URL}/internal/live-proof`)
-  const httpOutcome = await callVerifierInternalHttp({
-    modelId: resolved.resolvedModelId,
-    prompt,
-    nonce: parsed.data.nonce,
-    upstreamOverride: targetProvider,
-    providerApiKey,
-    skipGlobalStatusMutation,
-  });
-
-  if (httpOutcome) {
-    if (!httpOutcome.ok) {
-      return NextResponse.json(
-        {
-          error: scrubSecretFromText(httpOutcome.message, providerApiKey),
-          code: httpOutcome.code,
-        },
-        { status: httpOutcome.status, headers: { 'Cache-Control': 'no-store' } },
-      );
-    }
-    const payload = buildNormalizedLiveResponse(httpOutcome.data, 'internal-http', {
-      selectedProvider: targetProvider,
-      zdrEnforced: zdrOnly || Boolean(httpOutcome.data.receipt.zdrEnforced),
-    });
-    return NextResponse.json(payload, {
-      status: 200,
-      headers: {
-        'Cache-Control': 'no-store',
-        [WIRESEAL_HEADERS.RECEIPT_ID]: payload.receipt.receiptId,
-        [WIRESEAL_HEADERS.SIGNATURE]: payload.receipt.signature,
-        [WIRESEAL_HEADERS.MODEL_REQUESTED]: payload.receipt.modelRequested,
-        [WIRESEAL_HEADERS.MODEL_SERVED]: payload.receipt.modelServed,
-        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: payload.receipt.upstreamProvider,
-        [WIRESEAL_HEADERS.PROOF_TIER]: payload.receipt.proofTier,
-        [WIRESEAL_HEADERS.QUOTA_SOURCE]: payload.receipt.quotaSource,
-      },
-    });
-  }
-
-  // 3. Honest error when verifier service is not configured — NEVER fabricate a fake receipt!
   return NextResponse.json(
     {
       error:

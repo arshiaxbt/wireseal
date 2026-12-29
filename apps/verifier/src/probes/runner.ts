@@ -62,6 +62,7 @@ import { runToolVerifier } from './tool-verifier.js';
 
 export interface SelectRouteOptions {
   readonly upstreamOverride?: UpstreamProviderId;
+  readonly zdrOnly?: boolean;
   readonly providerKeys?: CallerProviderKeys;
   /** When true, only considers routes whose provider has a caller-supplied key in `providerKeys`. */
   readonly requireConfigured?: boolean;
@@ -94,6 +95,7 @@ export function selectProbeRoute(
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
 
   const isRouteAllowed = (route: UpstreamRoute): boolean => {
+    if (options.zdrOnly && route.privacyPolicy !== 'zdr') return false;
     if (options.requireConfigured && !isProviderConfigured(options.providerKeys, route.provider)) {
       return false;
     }
@@ -230,14 +232,19 @@ export async function runModelProbe(
     throw new Error(`Unknown Wireseal model or alias: "${options.modelId}"`);
   }
   const { model } = resolved;
+  const zdrOnly = resolved.modifiers?.zdr === true;
 
   const route =
     options.routeOverride ??
     selectProbeRoute(model, {
+      zdrOnly,
       upstreamOverride: options.upstreamOverride,
       providerKeys: options.providerKeys,
       requireConfigured: !options.invoker,
     });
+  if (zdrOnly && route?.privacyPolicy !== 'zdr') {
+    throw new Error('No eligible ZDR route for this probe.');
+  }
   if (!route) {
     throw new Error(
       `No eligible Zero-KYC upstream route available for model "${model.id}"${

@@ -497,7 +497,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
                 latencyMs: 120,
               } as WiresealReceipt,
               telemetry: {
-                trustScore: 62,
+                trustScore: callCount === 1 ? { total: 62 } : 37,
               },
             };
           }),
@@ -508,7 +508,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
         new Request('https://wireseal.dev/api/verify/live/batch', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ maxModels: 2 }),
+          body: JSON.stringify({ maxModels: 3 }),
         }),
       );
       expect(okRes.status).toBe(200);
@@ -522,8 +522,9 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
           error?: string;
         }>;
       };
-      expect(json.results).toHaveLength(2);
+      expect(json.results).toHaveLength(3);
       expect(json.results[0]?.trustScore).toBe(62);
+      expect(json.results[2]?.trustScore).toBe(37);
       expect(json.results[1]?.ok).toBe(false);
       expect(json.results[1]?.error).not.toContain(userOrSecret);
       expect(json.results[1]?.error).not.toContain('internal_super_secret_token_999');

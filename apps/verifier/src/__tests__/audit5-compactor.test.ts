@@ -150,6 +150,19 @@ function published({ env }: Fixture) {
 }
 
 describe('Audit #5 public challenge state', () => {
+  it('updates the challenge without replacing a newer passive receipt', async () => {
+    const options = await fixture();
+    const traffic = await prove(options, NOW + 60_000, true);
+    await runBatchCompaction({ ...options, nowMs: NOW + 60_000 });
+    const challenge = await prove(options, NOW + 30_000);
+    expect(published(options)).toMatchObject({
+      latestReceiptId: traffic.receipt.receiptId,
+      latestReceiptAt: iso(NOW + 60_000),
+      challengeReceiptId: challenge.receipt.receiptId,
+      challengeReceiptAt: iso(NOW + 30_000),
+    });
+  });
+
   it('#33 persists public proofs before KV, rejecting late older proofs and ignoring private ones', async () => {
     const options = await fixture();
     const latest = await prove(options, NOW);

@@ -66,7 +66,7 @@ export interface VerifierLiveProofRpcResponse {
     readonly topTokenLogprob?: number | null;
     readonly apiTailScore?: number | null;
     readonly behavioralScore?: number | null;
-    readonly trustScore?: number;
+    readonly trustScore?: number | { readonly total: number };
     readonly responsePreview?: string;
   };
 }

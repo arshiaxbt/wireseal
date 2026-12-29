@@ -40,6 +40,13 @@ function scrubSecretFromText(
   return sanitized.replace(ECHOED_API_KEY_PATTERN, '[REDACTED]');
 }
 
+function scoreTotal(score: unknown): number | null {
+  const total = score && typeof score === 'object' && 'total' in score ? score.total : score;
+  return typeof total === 'number' && Number.isFinite(total) && total >= 0 && total <= 100
+    ? total
+    : null;
+}
+
 interface BatchVerifyResultItem {
   readonly modelId: string;
   readonly ok: boolean;
@@ -196,11 +203,7 @@ export async function POST(request: Request) {
           passed,
           provider: out.receipt.upstreamProvider,
           receiptId: out.receipt.receiptId,
-          trustScore:
-            typeof out.telemetry?.trustScore === 'number' &&
-            Number.isFinite(out.telemetry.trustScore)
-              ? out.telemetry.trustScore
-              : null,
+          trustScore: scoreTotal(out.telemetry?.trustScore),
           latencyMs: out.durationMs ?? out.receipt.latencyMs ?? 0,
         });
         continue;
@@ -236,7 +239,7 @@ export async function POST(request: Request) {
         const data = (await res.json().catch(() => ({}))) as {
           passed?: boolean;
           receipt?: { receiptId?: string; upstreamProvider?: string; latencyMs?: number };
-          telemetry?: { trustScore?: number };
+          telemetry?: { trustScore?: unknown };
           durationMs?: number;
           message?: string;
           error?: string;
@@ -258,11 +261,7 @@ export async function POST(request: Request) {
           passed,
           provider: data.receipt.upstreamProvider ?? cred.provider,
           receiptId: data.receipt.receiptId,
-          trustScore:
-            typeof data.telemetry?.trustScore === 'number' &&
-            Number.isFinite(data.telemetry.trustScore)
-              ? data.telemetry.trustScore
-              : null,
+          trustScore: scoreTotal(data.telemetry?.trustScore),
           latencyMs: data.durationMs ?? data.receipt.latencyMs ?? 0,
         });
         continue;

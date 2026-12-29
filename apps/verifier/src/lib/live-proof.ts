@@ -50,13 +50,14 @@ export type LiveProofErrorCode =
   | 'missing_user_credential'
   | 'unknown_model'
   | 'route_unavailable'
+  | 'zdr_unavailable'
   | 'upstream_error';
 
 export class LiveProofError extends Error {
-  readonly status: 400 | 404 | 502;
+  readonly status: 400 | 404 | 422 | 502;
   readonly code: LiveProofErrorCode;
 
-  constructor(status: 400 | 404 | 502, code: LiveProofErrorCode, message: string) {
+  constructor(status: LiveProofError['status'], code: LiveProofErrorCode, message: string) {
     super(message);
     this.name = 'LiveProofError';
     this.status = status;
@@ -157,8 +158,15 @@ export async function executeLiveProof(
   if (detected && parsed.upstreamOverride && detected !== parsed.upstreamOverride) {
     throw new LiveProofError(400, 'route_unavailable', 'Provider key conflicts with upstreamOverride');
   }
-  const route = selectProbeRoute(model, { upstreamOverride: parsed.upstreamOverride ?? detected ?? undefined });
+  const zdrOnly = parsed.zdrOnly === true || resolved.modifiers?.zdr === true;
+  const route = selectProbeRoute(model, {
+    upstreamOverride: parsed.upstreamOverride ?? detected ?? undefined,
+    zdrOnly,
+  });
   if (!route) {
+    if (zdrOnly) {
+      throw new LiveProofError(422, 'zdr_unavailable', 'No eligible ZDR route for this live proof.');
+    }
     throw new LiveProofError(
       400,
       'route_unavailable',
@@ -169,7 +177,10 @@ export async function executeLiveProof(
   }
 
   const providerKeys = { [route.provider]: providerApiKey };
-  const probeTrack = resolveAdaptiveProbeTrack(model, route);
+  // A nonce-bound tool response cannot be measured with a single-token logprob anchor.
+  const probeTrack = parsed.includeToolCheck && model.supportsTools
+    ? 'track-b-behavioral'
+    : resolveAdaptiveProbeTrack(model, route);
   const profile = getModelFingerprintProfile(model.family, probeTrack === 'track-a-logprob');
   const upstreamOrigin = computeUpstreamOrigin(route.provider);
 
@@ -213,7 +224,9 @@ export async function executeLiveProof(
   const effectiveSystem = useSingleTokenAnchor
     ? LIVE_SINGLE_TOKEN_CHALLENGE_PROMPT.system
     : shouldAttachToolChallenge
-      ? LIVE_TOOL_CALL_CHALLENGE.system
+      ? customPrompt
+        ? `${LIVE_TOOL_CALL_CHALLENGE.system} ${LIVE_TOOL_CALL_CHALLENGE.buildPrompt(parsed.nonce)}`
+        : LIVE_TOOL_CALL_CHALLENGE.system
       : 'You are answering a minimal-token Wireseal live authenticity challenge. Reply accurately and concisely.';
 
   const effectivePrompt =
@@ -490,6 +503,7 @@ export async function executeLiveProof(
         (!previousAt || Date.parse(previousAt) <= Date.parse(checkedAt))
       ) {
         // Compaction owns rolling traffic counts and medians. A probe is not passive traffic.
+        const newerReceipt = prev?.latestReceiptAt && Date.parse(prev.latestReceiptAt) > Date.parse(checkedAt);
         const updatedRecord: ModelStatusRecord = ModelStatusRecordSchema.parse({
           modelId: model.id,
           liveAvailable: true,
@@ -498,11 +512,11 @@ export async function executeLiveProof(
           passive: prev?.passive ?? createEmptyPassiveModelMetrics(),
           hourly24h: prev?.hourly24h ?? [],
           quantization: prev?.quantization ?? null,
-          latestReceiptId: merkle.updatedReceipt.receiptId,
-          latestReceiptAt: checkedAt,
+          latestReceiptId: newerReceipt ? prev.latestReceiptId : merkle.updatedReceipt.receiptId,
+          latestReceiptAt: newerReceipt ? prev.latestReceiptAt : checkedAt,
           challengeReceiptId: merkle.updatedReceipt.receiptId,
           challengeReceiptAt: checkedAt,
-          activeProvider: route.provider,
+          activeProvider: newerReceipt ? prev.activeProvider : route.provider,
         });
 
         try {

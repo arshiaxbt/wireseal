@@ -316,6 +316,7 @@ export const LiveProofRequestSchema = z
       .max(128, 'nonce must be at most 128 characters')
       .regex(/^[A-Za-z0-9._:-]+$/, 'nonce may only contain URL-safe characters'),
     upstreamOverride: z.enum(UPSTREAM_PROVIDER_IDS).optional(),
+    zdrOnly: z.boolean().optional(),
     /** Caller-owned RAM-only provider key (required at runtime; NEVER stored, logged, or operator-owned). */
     providerApiKey: z.string().trim().min(1).max(512).optional(),
     /** Optional active quotaSource attestation override (retired sources rejected on new probes). */

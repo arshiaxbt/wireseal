@@ -54,6 +54,44 @@ import {
 } from './test-helpers.js';
 
 describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authenticated HTTP Endpoints', () => {
+  it('enforces a ZDR slug before RPC, HTTP or explicit probe route overrides can dispatch', async () => {
+    const { store } = createTestD1ReceiptStore();
+    const invoke = vi.fn(async (req: UpstreamCompletionRequest) =>
+      makeMockResponse({ text: req.nonce, modelServed: req.upstreamModelId }));
+    const env: VerifierEnv = { ENVIRONMENT: 'test', INTERNAL_VERIFIER_SECRET: 'fixture' };
+    const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
+    entrypoint.configureDependenciesForTest({ invoker: { invoke }, store });
+    const model = ALL_MODELS.find((m) => m.id === 'upstage/solar-mini-4-5-free')!;
+    const request = {
+      modelId: model.id + ':zdr:fast',
+      nonce: 'strict-route-fixture',
+      providerApiKey: 'fixture',
+      upstreamOverride: 'kilo-gateway' as const,
+    };
+    await expect(entrypoint.runLiveProof(request)).rejects.toMatchObject({
+      status: 422, code: 'zdr_unavailable',
+    });
+    const res = await entrypoint.fetch(new Request('https://verifier.internal/internal/live-proof', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Wireseal-Internal-Secret': 'fixture' },
+      body: JSON.stringify({ ...request, modelId: model.id, zdrOnly: true }),
+    }));
+    expect(res.status).toBe(422);
+    await expect(runModelProbe({
+      env, modelId: request.modelId, invoker: { invoke },
+      routeOverride: model.routes.find((r) => r.provider === 'kilo-gateway'),
+    })).rejects.toThrow(/ZDR/);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(await store.getTreeSize()).toBe(0);
+    const proof = await entrypoint.runLiveProof({
+      ...request, upstreamOverride: 'nous-portal', includeToolCheck: false,
+    });
+    expect(proof.receipt).toMatchObject({
+      upstreamProvider: 'nous-portal', zdrEnforced: true, privacyPolicy: 'zdr',
+    });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
   it('strictly rejects missing providerApiKey with 400 missing_user_credential ($0 operator spend guard) in both RPC and POST /internal/live-proof', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const keyFixture = await createTestEd25519Fixture('wireseal-byok-guard');
@@ -355,6 +393,22 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(okRes.telemetry.toolCallSafety).toBe('schema-valid');
     expect(okRes.receipt.toolCallSafety).toBe('schema-valid');
     expect(okRes.receipt.silentSwapDetected).toBe(false);
+
+    // An explicit tool challenge on a logprob-capable route still needs a nonce and a full call.
+    const invoke = vi.spyOn(cleanInvoker, 'invoke');
+    const toolProof = await entrypoint.runLiveProof({
+      modelId: 'prime-intellect/intellect-4:free',
+      upstreamOverride: 'openrouter',
+      nonce: 'valid-tool-nonce-02',
+      providerApiKey: 'fixture',
+      includeToolCheck: true,
+    });
+    const sent = invoke.mock.calls[0]![0];
+    expect(sent.maxTokens).toBeGreaterThan(1);
+    expect(sent.messages.at(-1)?.content).toContain('valid-tool-nonce-02');
+    expect(sent.logprobs).toBe(false);
+    expect(toolProof.passed).toBe(true);
+    expect(toolProof.telemetry.probeTrack).toBe('track-b-behavioral');
   });
 
   it('folds Gemma system parts and removes unsupported nested tool schema fields', async () => {

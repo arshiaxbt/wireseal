@@ -238,6 +238,53 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it.each(['rpc', 'http'])('keeps strict live proof routing and receipt claims consistent over %s', async (transport) => {
+    const modelId = 'upstage/solar-mini-4-5-free';
+    const forwarded: string[] = [];
+    let attested = true;
+    const respond = (input: { modelId: string; nonce: string }) => {
+      forwarded.push(input.modelId);
+      return {
+        ok: true as const, passed: true, nonce: input.nonce,
+        receipt: {
+          receiptId: 'rcpt_fixture_123456789', upstreamProvider: 'nous-portal',
+          modelRequested: input.modelId, modelServed: modelId, signature: 'fixture',
+          privacyPolicy: 'zdr', zdrEnforced: attested,
+        } as import('@wireseal/shared').WiresealReceipt,
+      };
+    };
+    if (transport === 'rpc') {
+      mockGetCloudflareEnv.mockResolvedValue({ VERIFIER: { runLiveProof: async (req) => respond(req) } });
+    } else {
+      process.env.INTERNAL_VERIFIER_SECRET = 'fixture';
+      process.env.VERIFIER_INTERNAL_URL = 'https://verifier.internal';
+      vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
+        Response.json(respond(JSON.parse(String(init.body)))));
+    }
+    const post = (upstreamOverride: string, zdrOnly: boolean) => postVerifyLive(
+      new Request('https://wireseal.dev/api/verify/live', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json', [WIRESEAL_HEADERS.PROVIDER_KEY]: 'fixture',
+          'cf-connecting-ip': transport === 'rpc' ? '192.0.2.1' : '192.0.2.2',
+        },
+        body: JSON.stringify({
+          modelId: zdrOnly ? modelId : modelId + ':zdr:fast',
+          nonce: 'strict-proof-fixture', upstreamOverride, zdrOnly,
+        }),
+      }),
+    );
+    expect((await post('kilo-gateway', false)).status).toBe(422);
+    expect(forwarded).toEqual([]);
+    const valid = await post('nous-portal', false);
+    expect(valid.status).toBe(200);
+    expect(await valid.json()).toMatchObject({ zdrEnforced: true });
+    attested = false;
+    const mismatch = await post('nous-portal', true);
+    expect(mismatch.status).toBe(422);
+    expect(forwarded).toEqual([modelId + ':zdr', modelId + ':zdr']);
+  });
+
   it('#6: resolveCredentialActor forwards disableCookieCache to Better Auth getSession', async () => {
     const getSession = vi.fn(async () => ({ user: { id: 'usr_fresh_1' } }));
     mockGetAuth.mockResolvedValue({ api: { getSession } });

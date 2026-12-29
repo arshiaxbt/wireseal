@@ -69,6 +69,8 @@ console.log('Dimensions:', embedding.length);
 
 ## Routing and errors
 
+Use `provider: { only: ["groq"] }` to restrict routing. Omit `only` to leave it unrestricted. An explicitly empty list raises `TypeError` before dispatch. A separate `X-Wireseal-Provider-Only` header and a JSON allowlist must both permit a route. Set `allow_fallbacks` to `false` to try one route, including with `:never-stop`.
+
 `await wireseal.models.list({ include_offline: true, connected_only: false })` returns the catalog. Check `data[i].routes?.[j]?.live_available` for the health of a specific route. Missing health means unknown.
 
 Set `defaultModifiers` on the provider, `modifiers` on the model, or `providerOptions.wireseal.modifiers` on a call. A call override takes precedence. The flags `zdr`, `fast`, `fallback`, `neverStop`, `redact`, `compact`, `online`, and `cache` map to `:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, and `:cache` (with `fast` also setting `X-Wireseal-Sort: latency` when no explicit sort is configured, and `fallback` setting `X-Wireseal-Allow-Fallback: true`). An explicit `false` removes the corresponding suffix.

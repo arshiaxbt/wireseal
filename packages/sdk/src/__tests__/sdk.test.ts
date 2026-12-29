@@ -2,6 +2,8 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   buildWiresealModelId,
+  buildWiresealRequestHeaders,
+  mergeProviderRouting,
   canonicalizeReceiptPayload,
   createWiresealClient,
   DEFAULT_WIRESEAL_BASE_URL,
@@ -23,6 +25,21 @@ import {
   WIRESEAL_AI_SDK_DEPRECATION_NOTICE,
   WIRESEAL_CLIENT_REQUEST_ID_HEADER,
 } from '../ai-sdk.js';
+
+describe('explicit provider allowlists', () => {
+  it.each([[], [' '], ['groq,openrouter']].map(only => ({ only })))(
+    'rejects invalid overrides before building an unrestricted request (%#)', (providerRouting) => {
+      expect(() => buildWiresealRequestHeaders({ providerRouting })).toThrow(/only/);
+      expect(() => mergeProviderRouting({ only: ['vaaya'] }, providerRouting)).toThrow(/only/);
+    },
+  );
+
+  it('distinguishes an omitted provider allowlist from a nonempty one', () => {
+    expect(buildWiresealRequestHeaders({ providerRouting: { order: [] } })).toEqual({});
+    const options = { providerRouting: { only: [' groq ', 'openrouter'] } };
+    expect(buildWiresealRequestHeaders(options)['X-Wireseal-Provider-Only']).toBe('groq,openrouter');
+  });
+});
 
 function createSseResponse(chunks: readonly string[], headers: Record<string, string> = {}): Response {
   const encoder = new TextEncoder();

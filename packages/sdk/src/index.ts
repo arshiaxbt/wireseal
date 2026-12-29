@@ -912,6 +912,15 @@ export function mergeWiresealModifiers(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+function cleanAllowlist(values?: readonly string[]): string[] | undefined {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || !values.length ||
+      Array.from(values).some(id => typeof id !== 'string' || !id.trim() || id.includes(','))) {
+    throw new TypeError('provider.only must contain one or more individual provider IDs.');
+  }
+  return values.map(id => id.trim());
+}
+
 function cleanStringList(values?: readonly string[]): string[] | undefined {
   if (!values || values.length === 0) return undefined;
   const cleaned = values.map((v) => v.trim()).filter(Boolean);
@@ -928,7 +937,7 @@ export function mergeProviderRouting(
   if (!defaults && !overrides) return undefined;
   const order = cleanStringList(overrides?.order ?? defaults?.order);
   const ignore = cleanStringList(overrides?.ignore ?? defaults?.ignore);
-  const only = cleanStringList(overrides?.only ?? defaults?.only);
+  const only = cleanAllowlist(overrides?.only !== undefined ? overrides.only : defaults?.only);
   const sort = overrides?.sort ?? defaults?.sort;
   const allowFallbacks =
     overrides?.allow_fallbacks !== undefined
@@ -997,7 +1006,7 @@ export function buildWiresealRequestHeaders(options: {
   if (ignore) {
     headers[WIRESEAL_SDK_HEADERS.PROVIDER_IGNORE] = ignore.join(',');
   }
-  const only = cleanStringList(providerRouting?.only);
+  const only = cleanAllowlist(providerRouting?.only);
   if (only) {
     headers[WIRESEAL_SDK_HEADERS.PROVIDER_ONLY] = only.join(',');
   }

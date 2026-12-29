@@ -105,6 +105,8 @@ Check `'job' in result` first for image, video and 3D generation. HTTP 202 retur
 
 ## Route availability and errors
 
+Use `provider: { only: ["groq"] }` to restrict routing. Omit `only` to leave it unrestricted. An explicitly empty list raises `TypeError` before dispatch. A separate `X-Wireseal-Provider-Only` header and a JSON allowlist must both permit a route. Set `allow_fallbacks` to `false` to try one route, including with `:never-stop`.
+
 `client.models.list({ include_offline: true, connected_only: false })` includes offline models and routes outside the connected provider set. Inspect `result.data.data` for model entries. A model can be live while one of its `routes` has `live_available: false`. Missing availability means unknown.
 
 `WiresealError.isInstance(err)` narrows caught HTTP and stream errors. Read `err.code` for the API error, `err.wireseal?.code` for the routing decision, and `err.retryAfterSeconds` for the response delay. `parseWiresealErrorContext(err)` also accepts decoded error bodies.

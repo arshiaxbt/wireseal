@@ -11,6 +11,7 @@ import {
 import { embed, generateText, streamText } from 'ai';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
+  buildWiresealRequestHeaders,
   createWiresealProvider,
   extractWiresealProviderMetadata,
   isSafeImageUrl,
@@ -25,6 +26,23 @@ import {
   type WiresealExhaustedProviderInfo,
   type WiresealModelRoute,
 } from '../index.js';
+
+import { mergeProviderRouting } from '../metadata.js';
+
+describe('explicit provider allowlists', () => {
+  it.each([[], [' '], ['groq,openrouter']].map(only => ({ only })))(
+    'rejects invalid overrides before building an unrestricted request (%#)', (providerRouting) => {
+      expect(() => buildWiresealRequestHeaders({ providerRouting })).toThrow(/only/);
+      expect(() => mergeProviderRouting({ only: ['vaaya'] }, providerRouting)).toThrow(/only/);
+    },
+  );
+
+  it('distinguishes an omitted provider allowlist from a nonempty one', () => {
+    expect(buildWiresealRequestHeaders({ providerRouting: { order: [] } })).toEqual({});
+    const options = { providerRouting: { only: [' groq ', 'openrouter'] } };
+    expect(buildWiresealRequestHeaders(options)['X-Wireseal-Provider-Only']).toBe('groq,openrouter');
+  });
+});
 
 const pngSignature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 

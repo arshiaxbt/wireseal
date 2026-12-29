@@ -640,7 +640,7 @@ export async function GET() {
             only: {
               type: 'array',
               items: { type: 'string', enum: providerIdEnum },
-              description: 'Restrict route selection exclusively to these upstream providers.',
+              description: 'Restrict routing to these providers intersected with X-Wireseal-Provider-Only. Empty lists permit no routes. Omit both for no allowlist.',
             },
             sort: {
               type: 'string',
@@ -650,7 +650,7 @@ export async function GET() {
             allow_fallbacks: {
               type: 'boolean',
               default: true,
-              description: 'When false, restrict dispatch strictly to the top matching route.',
+              description: 'False here or in X-Wireseal-Allow-Fallback restricts dispatch to one route, even with :never-stop.',
             },
           },
         },

@@ -65,6 +65,15 @@ export function mergeModifiers(
   return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+function cleanAllowlist(values?: readonly string[]): string[] | undefined {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || !values.length ||
+      Array.from(values).some(id => typeof id !== 'string' || !id.trim() || id.includes(','))) {
+    throw new TypeError('provider.only must contain one or more individual provider IDs.');
+  }
+  return values.map(id => id.trim());
+}
+
 function cleanList(values?: readonly string[]): string[] | undefined {
   if (!values || values.length === 0) return undefined;
   const cleaned = values.map((v) => v.trim()).filter(Boolean);
@@ -86,7 +95,7 @@ export function mergeProviderRouting(
     if (nextOrder) order = nextOrder;
     const nextIgnore = cleanList(src.ignore);
     if (nextIgnore) ignore = nextIgnore;
-    const nextOnly = cleanList(src.only);
+    const nextOnly = cleanAllowlist(src.only);
     if (nextOnly) only = nextOnly;
     if (src.sort) sort = src.sort;
     if (typeof src.allow_fallbacks === 'boolean') allowFallbacks = src.allow_fallbacks;
@@ -177,9 +186,8 @@ export function buildWiresealRequestHeaders(options: {
   if (providerRouting?.ignore && providerRouting.ignore.length > 0) {
     headers['X-Wireseal-Provider-Ignore'] = providerRouting.ignore.join(',');
   }
-  if (providerRouting?.only && providerRouting.only.length > 0) {
-    headers['X-Wireseal-Provider-Only'] = providerRouting.only.join(',');
-  }
+  const only = cleanAllowlist(providerRouting?.only);
+  if (only) headers['X-Wireseal-Provider-Only'] = only.join(',');
 
   if (providerRouting?.sort) {
     headers['X-Wireseal-Sort'] = providerRouting.sort;

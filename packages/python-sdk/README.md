@@ -89,6 +89,8 @@ Both clients return `WiresealBinaryResponse` for GLB and octet-stream output fro
 
 ## Routing, errors and timeouts
 
+Use `provider_routing={"only": ["groq"]}` to restrict routing. Omit `only` to leave it unrestricted. An explicitly empty list raises `ValueError` before dispatch. A separate `X-Wireseal-Provider-Only` header and a JSON allowlist must both permit a route. Set `allow_fallbacks` to `False` to try one route, including with `:never-stop`.
+
 `build_model_id("m:free:cache", cache=False, zdr=True, never_stop=True)` produces `m:free:zdr:never-stop`. Omitting a modifier preserves an existing suffix. Passing `False` explicitly removes it, including `:zdr`. Use `client.models(include_offline=True, connected_only=False)` for the full catalog and inspect `live_available` on each route.
 
 Both clients accept a positive finite `timeout` in seconds (default 60). It applies to transport operations, including requests through an injected HTTPX client. A streaming response can last longer than this timeout if data continues to arrive.

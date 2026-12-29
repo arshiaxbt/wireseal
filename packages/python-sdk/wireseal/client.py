@@ -593,10 +593,23 @@ def _clean_provider_routing(
     cleaned: dict[str, Any] = {}
     for list_key in ("order", "ignore", "only"):
         raw = routing.get(list_key)
-        if raw:
-            items = [str(x).strip() for x in raw if str(x).strip()]
-            if items:
-                cleaned[list_key] = items
+        if raw is None:
+            continue
+        if isinstance(raw, str):
+            raw = raw.split(",")
+        if not isinstance(raw, Iterable) or isinstance(raw, Mapping):
+            raise ValueError(f"provider.{list_key} must be a list of provider IDs")
+        items = []
+        for value in raw:
+            if not isinstance(value, str) or not value.strip() or "," in value:
+                if list_key == "only":
+                    raise ValueError("provider.only must contain individual provider IDs")
+                continue
+            items.append(value.strip())
+        if items:
+            cleaned[list_key] = items
+        elif list_key == "only":
+            raise ValueError("provider.only cannot be empty")
     sort_val = routing.get("sort")
     if isinstance(sort_val, str) and sort_val.strip():
         cleaned["sort"] = sort_val.strip()

@@ -444,6 +444,22 @@ class TestBuildModelId(unittest.TestCase):
         self.assertEqual(build_model_id("   "), "")
 
 
+class TestRoutingHeaders(unittest.TestCase):
+    def test_explicit_allowlist_does_not_disappear(self) -> None:
+        for only in ([], [" "], ["groq,openrouter"], [None], True):
+            with self.subTest(only=only), self.assertRaisesRegex(ValueError, "only"):
+                wireseal.build_wireseal_headers(provider_routing={"only": only})
+
+    def test_string_provider_ids_are_not_split_into_characters(self) -> None:
+        headers = wireseal.build_wireseal_headers(provider_routing={
+            "order": "groq, openrouter", "only": "groq", "ignore": "openrouter",
+        })
+        self.assertEqual(headers["X-Wireseal-Provider-Order"], "groq,openrouter")
+        self.assertEqual(headers["X-Wireseal-Provider-Only"], "groq")
+        self.assertEqual(headers["X-Wireseal-Provider-Ignore"], "openrouter")
+        self.assertNotIn("X-Wireseal-Provider-Only", wireseal.build_wireseal_headers())
+
+
 class TestParseWiresealHeaders(unittest.TestCase):
     def test_optional_compat_fallback_and_receipt_persistence(self) -> None:
         header = "X-Wireseal-Compat-Fallback"

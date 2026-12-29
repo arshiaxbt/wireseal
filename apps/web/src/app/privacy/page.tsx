@@ -157,7 +157,16 @@ export default function PrivacyPage() {
         <section className="space-y-1.5 py-5">
           <h2 className="text-sm font-semibold text-foreground">Account, Session &amp; Error Telemetry</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            Sign-in stores your email / OAuth subject identifier, SHA-256 virtual key hashes, and active Better Auth session security metadata — specifically session expiry timestamps, client <strong className="font-medium text-foreground">IP address</strong>, and <strong className="font-medium text-foreground">User-Agent</strong> string — to protect against session hijacking and abuse. Uncaught UI crashes send sanitized stack traces only — never keys, cookies, or prompts.
+            Sign-in stores your email / OAuth subject identifier, SHA-256 virtual key hashes, and active Better Auth session security metadata — specifically session expiry timestamps, client <strong className="font-medium text-foreground">IP address</strong>, and <strong className="font-medium text-foreground">User-Agent</strong> string — to protect against session hijacking and abuse.
+          </p>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Loops or Resend may process your email address and one-time link to deliver sign-in and verification messages.
+            When Loops contact sync is configured, account updates also send your verified email and first name, if available.
+            New Loops contacts are subscribed by default. Profile updates preserve existing opt-outs.
+          </p>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            When Sentry is configured, the browser can report the error class, page section, numeric error reference
+            and code positions in generated bundles. The report omits exception text and the full page address.
           </p>
         </section>
 

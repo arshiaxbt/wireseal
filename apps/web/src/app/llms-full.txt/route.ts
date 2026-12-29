@@ -66,6 +66,7 @@ export async function GET() {
     '',
     '## Core Portal & Documentation',
     `- [Agent authentication](${appUrl}/auth.md) — Portal sign-in, API keys and OAuth for MCP hosts.`,
+    `- [Privacy Policy](${appUrl}/privacy) covers prompt handling, receipt retention, Loops and Resend email processing and Sentry diagnostics.`,
     `- [Agentic Resource Discovery](${appUrl}/.well-known/ard.json), [API catalog](${appUrl}/.well-known/api-catalog) and [MCP card](${appUrl}/.well-known/mcp/server-card.json).`,
     `- [Wireseal Home](${appUrl}/): Public overview of the Wireseal Free AI Gateway, Never-Stop cross-provider failover, and 100% truly $0.00 recurring zero-card free AI routing.`,
     `- [Wireseal API & Developer Portal](${appUrl}/developers): Canonical API reference hub covering base URLs, Scoped Virtual Keys, rate-limit headers, RFC 8594 deprecation policy, and machine-readable specs.`,

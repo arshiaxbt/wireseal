@@ -694,6 +694,18 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(html).toContain('Account Deletion');
     });
 
+    it('describes account email and diagnostic data consistently on public mirrors', async () => {
+      const privacy = renderToStaticMarkup(React.createElement(PrivacyPage));
+      const markdown = renderRouteMarkdown('/privacy').markdown;
+      for (const body of [privacy, markdown, await (await getLlmsTxt()).text(), await (await getLlmsFullTxt()).text()]) {
+        expect([body.includes('Loops'), body.includes('Resend'), body.includes('Sentry')]).toEqual([true, true, true]);
+      }
+      for (const body of [privacy, markdown]) {
+        expect(body).toContain('subscribed by default');
+        expect(body).toContain('first name');
+      }
+    });
+
     it('excludes /keys and /chat in ClarityTracker', () => {
       const claritySrc = readFileSync(
         resolve(WEB_ROOT, 'src/components/clarity-tracker.tsx'),

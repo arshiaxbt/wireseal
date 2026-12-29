@@ -4,7 +4,7 @@ import { APIError } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins/magic-link';
 import { createNeonHttpDb, schema } from '@wireseal/db';
-import { bytesToBase64Url } from '@wireseal/shared';
+import { bytesToBase64Url, fetchBoundedText } from '@wireseal/shared';
 import { readAdminRuntimeControlsWithStatus } from './admin-controls';
 import {
   deliverTransactionalEmail,
@@ -32,31 +32,29 @@ async function syncVerifiedUserToLoops(
         email,
         userGroup: 'developers',
         source: 'wireseal_signup',
-        subscribed: true,
+        // Omit subscribed so profile updates respect an existing opt-out.
       };
       if (user.name?.trim()) {
         payload.firstName = user.name.trim().split(/\s+/)[0]?.slice(0, 80);
       }
-      await fetch(LOOPS_CONTACTS_UPDATE_ENDPOINT, {
-        method: 'POST',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(LOOPS_CONTACT_SYNC_TIMEOUT_MS),
+      await fetchBoundedText(fetch, LOOPS_CONTACTS_UPDATE_ENDPOINT, {
+        method: 'PUT',
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
-      });
+      }, { timeoutMs: LOOPS_CONTACT_SYNC_TIMEOUT_MS, maxBytes: 0 });
     } catch {
       // Never block or fail auth on optional CRM/audience sync.
     }
   })();
 
   const execCtx = await getCloudflareExecutionContext().catch(() => null);
-  if (execCtx && typeof execCtx.waitUntil === 'function') {
-    execCtx.waitUntil(task);
-  } else {
-    void task;
+  try {
+    execCtx?.waitUntil(task);
+  } catch {
+    // The request may already have ended. The task handles its own errors.
   }
 }
 

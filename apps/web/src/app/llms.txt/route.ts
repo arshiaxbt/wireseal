@@ -144,7 +144,7 @@ export async function GET() {
     '## Optional',
     `- [About Wireseal](${appUrl}/about): Mission, Zero-Operator-AI-Spend economics, cryptographic integrity, and hybrid open-core governance.`,
     `- [Security Architecture](${appUrl}/security): Ed25519 signing, C2SP Merkle compaction, :redact RAM shield, Anti-StealC firewall, and SSRF controls.`,
-    `- [Privacy Policy](${appUrl}/privacy): Zero prompt logging, AES-256-GCM credential vault, 7-day digest-only receipts, and fail-closed :zdr.`,
+    `- [Privacy Policy](${appUrl}/privacy): Zero prompt logging, AES-256-GCM credential vault, 7-day digest-only receipts, and fail-closed :zdr. Includes Loops and Resend email processing and Sentry diagnostics.`,
     `- [Terms of Service](${appUrl}/terms): User-owned credential terms and zero-markup platform boundaries.`,
     '',
     '## Key Facts',

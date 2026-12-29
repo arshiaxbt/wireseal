@@ -20,6 +20,7 @@ import {
   HEADER_WIRESEAL_ZDR_ENFORCED,
   HEADER_WIRESEAL_ZDR_ONLY,
   parseModelSlugModifiers,
+  readBoundedText,
 } from '@wireseal/shared';
 import { extractMidStreamError, parseCompletion } from '../lib/completion.js';
 import { readSseData } from '../lib/sse.js';
@@ -295,8 +296,9 @@ function createThinkStreamSplitter(
 
       while (buf.length > 0) {
         const target = inThink ? CLOSE_TAG : OPEN_TAG;
-        const lowerBuf = buf.toLowerCase();
-        const idx = lowerBuf.indexOf(target);
+        // Case conversion can expand Unicode text before the tag (e.g. İ).
+        // Search the original buffer so the match offset is safe to slice.
+        const idx = buf.search(inThink ? /<\/think>/i : /<think>/i);
 
         if (idx !== -1) {
           emit(buf.slice(0, idx));
@@ -308,7 +310,7 @@ function createThinkStreamSplitter(
         const maxPrefix = Math.min(buf.length, target.length - 1);
         let matchedPrefixLen = 0;
         for (let len = maxPrefix; len >= 1; len--) {
-          if (lowerBuf.endsWith(target.slice(0, len))) {
+          if (buf.slice(-len).toLowerCase() === target.slice(0, len)) {
             matchedPrefixLen = len;
             break;
           }
@@ -330,6 +332,15 @@ function createThinkStreamSplitter(
       }
     },
   };
+}
+
+async function readChatJson(response: Response, signal?: AbortSignal) {
+  // Match the gateway's JSON response and diagnostic size bounds.
+  const { rawResponseBody } = await readBoundedText(response, {
+    maxBytes: response.ok ? 16 * 1024 * 1024 : 256 * 1024,
+    signal,
+  });
+  return JSON.parse(rawResponseBody);
 }
 
 export async function runChat(options: ChatCommandOptions): Promise<ChatResult> {
@@ -379,6 +390,7 @@ export async function runChat(options: ChatCommandOptions): Promise<ChatResult> 
 
   let res: Response;
   try {
+    options.signal?.throwIfAborted();
     res = await fetchFn(`${apiBaseUrl}/v1/chat/completions`, {
       method: 'POST',
       redirect: 'manual',
@@ -422,10 +434,10 @@ export async function runChat(options: ChatCommandOptions): Promise<ChatResult> 
   };
   try {
     if (!res.ok) {
-      const json = await res.json().catch(() => null);
+      const json = await readChatJson(res, options.signal).catch(() => null);
       throw new Error(`HTTP ${res.status}${json?.error?.message ? ': ' + json.error.message : ''}`);
     }
-    const { content, usage } = parseCompletion(await res.json());
+    const { content, usage } = parseCompletion(await readChatJson(res, options.signal));
     return { ...meta, ok: true, content, usage, error: null };
   } catch (err) {
     return {
@@ -509,6 +521,7 @@ export async function streamChatTurn(
 
   let res: Response;
   try {
+    options.signal?.throwIfAborted();
     res = await fetchFn(`${apiBaseUrl}/v1/chat/completions`, {
       method: 'POST',
       redirect: 'manual',
@@ -549,10 +562,10 @@ export async function streamChatTurn(
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const errJson = (await res.json()) as { error?: { message?: string } };
+      const errJson = await readChatJson(res, options.signal) as { error?: { message?: string } };
       if (errJson?.error?.message) detail = `HTTP ${res.status}: ${errJson.error.message}`;
-    } catch {
-      // ignore
+    } catch (error) {
+      if (isAbortError(error, options.signal)) return makeFailure(null, true);
     }
     return makeFailure(`Chat completion failed (${detail}).`, false, {
       receiptId,
@@ -578,13 +591,13 @@ export async function streamChatTurn(
   let streamError: string | null = null;
 
   const emitReasoning = (delta: string): void => {
-    if (!delta) return;
+    if (!delta || options.signal?.aborted) return;
     reasoning += delta;
     options.onReasoningDelta?.(delta);
   };
 
   const emitContent = (delta: string): void => {
-    if (!delta) return;
+    if (!delta || options.signal?.aborted) return;
     content += delta;
     options.onContentDelta?.(delta);
   };
@@ -678,7 +691,7 @@ export async function streamChatTurn(
   let aborted = false;
   try {
     if (jsonResponse) {
-      const completion = parseCompletion(await res.json());
+      const completion = parseCompletion(await readChatJson(res, options.signal));
       emitReasoning(completion.reasoning);
       thinkSplitter.push(completion.content);
       usage = completion.usage;
@@ -705,7 +718,8 @@ export async function streamChatTurn(
     thinkSplitter.flush();
   }
 
-  if (!content && !reasoning && !streamError) streamError = 'Missing chat completion data.';
+  if (options.signal?.aborted) aborted = true;
+  if (!content.trim() && !reasoning.trim() && !streamError) streamError = 'Missing chat completion data.';
 
   const latencyMs = Math.max(0, Date.now() - startedAt);
   if (aborted) {

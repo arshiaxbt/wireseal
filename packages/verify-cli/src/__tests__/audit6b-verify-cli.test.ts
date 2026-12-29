@@ -704,6 +704,86 @@ describe('chat completions, arguments and comparison evidence (#11, #17, #21, #3
     expect(await runChat({ prompt: 'hello', apiKey, fetchFn: failed })).toMatchObject({ ok: false });
   });
 
+  it.each(['json', 'sse', 'split'])('keeps Unicode offsets when splitting inline reasoning (%s)', async mode => {
+    const pieces = ['İ<Th', 'InK>İr</thi', 'NK>答😀'];
+    const frames = mode === 'split' ? pieces : [pieces.join('')];
+    const fetchFn = async () => mode === 'json'
+      ? Response.json({ choices: [{ message: { content: pieces.join('') } }] })
+      : new Response(frames.map(content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n').join(''));
+    expect(await streamChatTurn({ messages, apiKey, fetchFn })).toMatchObject({
+      ok: true, reasoning: 'İr', content: 'İ答😀',
+    });
+  });
+
+  it.each(['json', 'sse', 'inline'])('stops within a combined %s event when reasoning cancels the turn', async mode => {
+    const controller = new AbortController();
+    const onContentDelta = vi.fn();
+    const event = mode === 'inline' ? { content: '<think>first</think>second' }
+      : { reasoning_content: 'first', content: 'second' };
+    const fetchFn = async () => mode === 'json'
+      ? Response.json({ choices: [{ message: event }] })
+      : new Response('data: ' + JSON.stringify({ choices: [{ delta: event }] }) + '\n\ndata: [DONE]\n\n');
+    const result = await streamChatTurn({
+      messages, apiKey, fetchFn, signal: controller.signal,
+      onReasoningDelta: () => controller.abort(), onContentDelta,
+    });
+    expect(result).toMatchObject({ ok: false, aborted: true, reasoning: 'first', content: '' });
+    expect(onContentDelta).not.toHaveBeenCalled();
+  });
+
+  it('ignores a pending tag suffix on cancellation and rejects whitespace-only output', async () => {
+    const result = await streamChatTurn({ messages, apiKey,
+      fetchFn: async () => new Response('data: {"choices":[{"delta":{"content":"  "}}]}\n\ndata: [DONE]\n\n'),
+    });
+    expect(result.ok).toBe(false);
+    const controller = new AbortController();
+    const turn = await streamChatTurn({ messages, apiKey, signal: controller.signal,
+      onContentDelta: () => controller.abort(),
+      fetchFn: async () => Response.json({ choices: [{ message: { content: 'first<thi' } }] }),
+    });
+    expect(turn).toMatchObject({ aborted: true, content: 'first' });
+  });
+
+  it('skips dispatch if already aborted', async () => {
+    const fetchFn = vi.fn(async () => Response.json(completion));
+    const turn = await streamChatTurn({ messages, apiKey, signal: AbortSignal.abort(), fetchFn });
+    const chat = await runChat({ prompt: 'hello', apiKey, signal: AbortSignal.abort(), fetchFn });
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(chat.ok).toBe(false);
+    expect(turn).toMatchObject({ aborted: true, ok: false });
+  });
+
+  it('cancels a stalled regular chat body and declines oversized chat JSON in both modes', async () => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const job = runChat({ prompt: 'hello', apiKey, signal: controller.signal, fetchFn: async () => new Response(body) });
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(await Promise.race([job, Promise.resolve(null)])).toMatchObject({ ok: false });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    const fetchFn = async () => Response.json(completion, { headers: { 'Content-Length': String(16 * 1024 * 1024 + 1) } });
+    expect((await runChat({ prompt: 'hello', apiKey, fetchFn })).ok).toBe(false);
+    expect((await streamChatTurn({ messages, apiKey, fetchFn })).ok).toBe(false);
+  });
+
+  it.each([200, 503])('interrupts a stalled HTTP %i JSON reply', async status => {
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    const job = streamChatTurn({ messages, apiKey, signal: controller.signal,
+      fetchFn: async () => new Response(body, { status, headers: { 'Content-Type': 'application/json' } }),
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    controller.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(await Promise.race([job, Promise.resolve(null)])).toMatchObject({ aborted: true, ok: false });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  });
+
   it('stops between buffered events when a delta cancels the turn', async () => {
     const controller = new AbortController();
     const body = ['first', 'second'].map(content =>

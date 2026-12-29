@@ -198,6 +198,58 @@ describe('captureSentryException', () => {
     vi.useRealTimers();
   });
 
+  it('can omit free-form exception details and retain only error class and stack positions', () => {
+    const dsn = parseSentryDsn('https://fixture@collector.invalid/project')!;
+    const error = new TypeError('private-test-input');
+    error.stack = 'TypeError: private-test-input\n    at privateFn (https://private.test/source.js?request=a:24:8)';
+    const capture = (err: unknown) => buildSentryEnvelope(dsn, err, {
+      service: 'wireseal-gateway', route: '/v1/receipts/:id', omitExceptionDetails: true,
+    });
+    const envelope = capture(error);
+    expect(envelope.body).not.toContain('private');
+    expect(envelope.body).toContain('TypeError');
+    expect(envelope.body).toContain('"lineno":24');
+    expect(envelope.body).toContain('/v1/receipts/:id');
+    expect(capture({ name: 'private-test-input', message: 'private-test-message' }).body).not.toContain('private');
+    expect(capture('private-test-input').body).not.toContain('private');
+    error.stack = 'TypeError: private-test-input\n    at render (https://private.test/_next/static/chunks/a2166db0a37c.js?request=a:26:12)';
+    const app = capture(error);
+    expect(app.body).toContain('/_next/static/chunks/a2166db0a37c.js');
+    expect(app.body).not.toContain('private');
+    expect(app.body).not.toContain('request=a');
+  });
+
+  it('settles at the deadline even for a transport that ignores abort and discards late bodies', async () => {
+    vi.useFakeTimers();
+    let finish!: (response: Response) => void;
+    let settled: boolean | undefined;
+    const pending = new Promise<Response>((resolve) => { finish = resolve; });
+    const result = captureSentryException('https://fixture@collector.invalid/project', new Error(), {}, () => pending)
+      .then((ok) => { settled = ok; });
+    await vi.advanceTimersByTimeAsync(SENTRY_CAPTURE_TIMEOUT_MS + 1);
+    expect.soft(settled).toBe(false);
+    const cancel = vi.fn();
+    finish(new Response(new ReadableStream({ cancel })));
+    await result;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([200, 307, 503])('releases the HTTP %i response without waiting for a stalled cancellation', async (status) => {
+    vi.useFakeTimers();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    let settled: boolean | undefined;
+    void captureSentryException('https://fixture@collector.invalid/project', new Error(), {},
+      async () => new Response(new ReadableStream({ cancel }), { status }))
+      .then((ok) => { settled = ok; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(status === 200);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('is a clean no-op returning false when DSN is empty or invalid', async () => {
     const fetchSpy = vi.fn<typeof fetch>();
     expect(await captureSentryException(undefined, new Error('boom'), {}, fetchSpy)).toBe(false);

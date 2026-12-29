@@ -23,6 +23,8 @@ export interface ParsedSentryDsn {
 export type SentryLevel = 'fatal' | 'error' | 'warning' | 'log' | 'info' | 'debug';
 
 export interface SentryCaptureContext {
+  /** Keep standard error types and source positions without sending request-derived text. */
+  readonly omitExceptionDetails?: boolean;
   readonly service?: string;
   readonly environment?: string;
   readonly release?: string;
@@ -333,11 +335,45 @@ function parseStackFrames(stack: string | undefined): SentryStackFrame[] {
   return frames.reverse();
 }
 
-function normalizeException(error: unknown): {
+const STANDARD_ERROR_TYPES = new Set([
+  'AbortError', 'AggregateError', 'EvalError', 'RangeError', 'ReferenceError',
+  'SyntaxError', 'TimeoutError', 'TypeError', 'URIError',
+]);
+
+/** Use a fixed vocabulary for operational logs, including arbitrary thrown values. */
+export function diagnosticErrorType(error: unknown): string {
+  try {
+    const name = error instanceof Error ? error.name : undefined;
+    if (name && STANDARD_ERROR_TYPES.has(name)) return name;
+  } catch {
+    // A nonstandard exception may have a throwing name getter.
+  }
+  return 'Error';
+}
+
+function bundleFilename(filename: string | undefined): string {
+  const path = filename?.split(/[?#]/, 1)[0] ?? '';
+  // Retain generated chunk names for source maps, never full URLs or machine paths.
+  const chunk = path.match(/\/_next\/static\/chunks\/(?:[0-9]+-)?[a-f0-9]{8,64}\.js$/i);
+  if (chunk) return chunk[0];
+  const worker = path.match(/(?:^|\/)((?:worker|index)\.m?js)$/);
+  return worker?.[1] ?? '<bundle>';
+}
+
+function normalizeException(error: unknown, omitDetails = false): {
   readonly type: string;
   readonly value: string;
   readonly frames: SentryStackFrame[];
 } {
+  if (omitDetails) {
+    // A stack can contain arbitrary URLs and input text in filenames and function names.
+    const positions = error instanceof Error && typeof error.stack === 'string'
+      ? parseStackFrames(error.stack.slice(0, 16_384))
+          .filter(({ lineno }) => lineno !== undefined)
+          .map(({ filename, lineno, colno, in_app }) => ({ filename: bundleFilename(filename), lineno, colno, in_app }))
+      : [];
+    return { type: diagnosticErrorType(error), value: '[REDACTED]', frames: positions };
+  }
   if (error instanceof Error) {
     return {
       type: error.name?.trim() || 'Error',
@@ -407,7 +443,7 @@ export function buildSentryEnvelope(
       : Date.now() / 1000;
   const sentAt = new Date(Math.round(timestampSec * 1000)).toISOString();
 
-  const normalized = normalizeException(error);
+  const normalized = normalizeException(error, context.omitExceptionDetails);
 
   const tags: Record<string, string> = {};
   if (context.service) tags.service = redactSentryString(context.service);
@@ -524,26 +560,31 @@ export async function captureSentryException(
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => {
-    controller.abort();
-  }, SENTRY_CAPTURE_TIMEOUT_MS);
+  let timeoutId: ReturnType<typeof setTimeout>;
+  const deadline = new Promise<false>((resolve) => {
+    timeoutId = setTimeout(() => {
+      resolve(false);
+      controller.abort();
+    }, SENTRY_CAPTURE_TIMEOUT_MS);
+  });
 
   try {
-    const response = await fetcher(envelope.url, {
+    const delivery = fetcher(envelope.url, {
       method: 'POST',
       headers: envelope.headers,
       body: envelope.body,
       redirect: 'manual',
       signal: controller.signal,
+    }).then((response) => {
+      // The response body is unused, including when a transport resolves after abort.
+      void response.body?.cancel().catch(() => {});
+      if (response.status >= 300 && response.status < 400) return false;
+      return response.ok;
     });
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
-      return false;
-    }
-    return Boolean(response && response.ok);
+    return await Promise.race([delivery, deadline]);
   } catch {
     return false;
   } finally {
-    clearTimeout(timeoutId);
+    clearTimeout(timeoutId!);
   }
 }

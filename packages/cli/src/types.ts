@@ -746,6 +746,7 @@ export interface AuditCommandOptions {
   readonly json?: boolean;
   readonly noColor?: boolean;
   readonly fetchFn?: FetchLike;
+  readonly receiptRetryDelaysMs?: readonly number[];
 }
 
 export interface AuditSummaryCounts {

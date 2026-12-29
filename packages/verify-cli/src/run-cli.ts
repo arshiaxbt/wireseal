@@ -6,6 +6,7 @@ import { resolveSavedApiKey } from './lib/config.js';
 import { DEFAULT_API_BASE_URL, type FetchLike } from './lib/http.js';
 import { createStyler, isColorDisabled } from './lib/format.js';
 import {
+  deriveWebBaseUrl,
   formatInitResult,
   isSupportedInitClient,
   runInit,
@@ -17,7 +18,12 @@ import {
   runManagedClient,
   SUPPORTED_RUN_CLIENTS,
 } from './commands/run.js';
-import { formatLoginResult, runLogin } from './commands/login.js';
+import {
+  DEFAULT_KEYS_DASHBOARD_URL,
+  formatLoginResult,
+  runLogin,
+  tryOpenBrowser,
+} from './commands/login.js';
 import { formatModelsResult, runModels } from './commands/models.js';
 import {
   formatUsageResult,
@@ -80,6 +86,7 @@ const HELP_TEXT = `wireseal / wireseal-verify v${CLI_VERSION} — Setup, Inferen
 
 Usage:
   wireseal login [--key wsl_live_...] [--api URL] [--no-open] [--json]
+  wireseal keys [--api URL] [--no-open] [--json]
   wireseal init [--key wsl_live_...] [--base-url URL] [--web-url URL] [--client <${SUPPORTED_INIT_CLIENTS.join('|')}>] [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--compact] [--cache] [--online] [--non-interactive] [--dry-run] [--json]
   wireseal run [--model MODEL] [--never-stop|--no-never-stop] [--zdr|--no-zdr] [--redact] [--api URL] [--api-key KEY] -- <${SUPPORTED_RUN_CLIENTS.join('|')}> [args...]
   wireseal models [--zdr] [--modality <m>] [--api URL] [--api-key KEY] [--json]
@@ -287,6 +294,24 @@ export async function runCli(
         });
         io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatLoginResult(result, noColor));
         return result.ok ? 0 : 1;
+      }
+
+      case 'keys': {
+        const keysUrl = apiBaseUrl
+          ? `${deriveWebBaseUrl(apiBaseUrl)}/keys`
+          : DEFAULT_KEYS_DASHBOARD_URL;
+        const noOpen = getBooleanFlag(parsed.flags, 'no-open');
+        const shouldOpen = !noOpen && (Boolean(io.openBrowserFn) || Boolean(io.stdinIsTTY));
+        const browserOpened = shouldOpen
+          ? await (io.openBrowserFn ? io.openBrowserFn(keysUrl) : tryOpenBrowser(keysUrl))
+          : false;
+        const payload = { ok: true, keysUrl, browserOpened };
+        io.stdout(
+          jsonMode
+            ? JSON.stringify(payload, null, 2)
+            : `Wireseal API Keys & BYOK Vault: ${keysUrl}${browserOpened ? ' (opened in browser)' : ''}`,
+        );
+        return 0;
       }
 
       case 'models': {
@@ -734,15 +759,39 @@ export async function runCli(
         const timeoutRaw = getStringFlag(parsed.flags, 'timeout-ms');
         let timeoutMs: number | undefined;
         if (timeoutRaw !== undefined) {
-          const parsedTimeout = Number.parseInt(timeoutRaw, 10);
+          const trimmedTimeout = timeoutRaw.trim();
+          const parsedTimeout = /^\d+$/.test(trimmedTimeout)
+            ? Number.parseInt(trimmedTimeout, 10)
+            : Number.NaN;
           if (!Number.isInteger(parsedTimeout) || parsedTimeout < 100 || parsedTimeout > 120_000) {
             io.stderr('Error: --timeout-ms must be an integer between 100 and 120000.');
             return 1;
           }
           timeoutMs = parsedTimeout;
         }
-        const auditApiKey =
-          explicitKey ?? env['WIRESEAL_API_KEY'] ?? env['OPENAI_API_KEY'];
+        const safeOrigin = (raw: string | undefined): string | null => {
+          if (!raw) return null;
+          try {
+            return new URL(raw).origin;
+          } catch {
+            return null;
+          }
+        };
+        const targetOrigin = safeOrigin(targetUrl);
+        let auditApiKey: string | undefined = explicitKey;
+        if (!auditApiKey && targetOrigin) {
+          const wiresealOrigin = safeOrigin(
+            env['WIRESEAL_API_URL'] ?? env['WIRESEAL_API_BASE'] ?? DEFAULT_API_BASE_URL,
+          );
+          const openAiOrigin = safeOrigin(env['OPENAI_BASE_URL']) ?? 'https://api.openai.com';
+          if (targetOrigin === wiresealOrigin && env['WIRESEAL_API_KEY']) {
+            auditApiKey = env['WIRESEAL_API_KEY'];
+          } else if (targetOrigin === openAiOrigin && env['OPENAI_API_KEY']) {
+            auditApiKey = env['OPENAI_API_KEY'];
+          } else if (targetOrigin === 'https://openrouter.ai' && env['OPENROUTER_API_KEY']) {
+            auditApiKey = env['OPENROUTER_API_KEY'];
+          }
+        }
         const result = await runAudit({
           url: targetUrl,
           model: getStringFlag(parsed.flags, 'model'),

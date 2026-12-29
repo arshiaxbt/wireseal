@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
-import dns from 'node:dns/promises';
+import dns from 'node:dns';
+import dnsPromises from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
+  getAliasById,
   HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_SIGNATURE,
   HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
+  isBlockedSsrfHostname,
+  parseModelSlugModifiers,
+  sha256Hex,
   verifyCheckpoint,
   verifyReceipt,
   WiresealReceiptSchema,
@@ -17,6 +25,8 @@ import type { WiresealPublicJwks } from '../lib/public-types.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const DEFAULT_AUDIT_TIMEOUT_MS = 10_000;
+const MAX_RESPONSE_BYTES = 1024 * 1024; // 1 MiB
+const DEFAULT_RECEIPT_RETRY_DELAYS_MS = [250, 500] as const;
 
 export type AuditCheckStatus = 'pass' | 'warn' | 'fail' | 'skipped';
 
@@ -37,6 +47,7 @@ export interface AuditCommandOptions {
   readonly json?: boolean;
   readonly noColor?: boolean;
   readonly fetchFn?: FetchLike;
+  readonly receiptRetryDelaysMs?: readonly number[];
 }
 
 export interface AuditSummaryCounts {
@@ -118,6 +129,9 @@ const WIRESEAL_ROUTER_ALIASES = new Set([
   'wireseal/reasoning',
   'wireseal/subagent',
   'wireseal/auto',
+  'wireseal/flagship',
+  'wireseal/coding',
+  'wireseal/vision',
 ]);
 
 function scrubSecret(text: string, secret: string | undefined): string {
@@ -126,77 +140,215 @@ function scrubSecret(text: string, secret: string | undefined): string {
 }
 
 function stripIpv6Brackets(hostname: string): string {
-  if (hostname.startsWith('[') && hostname.endsWith(']')) {
-    return hostname.slice(1, -1);
-  }
-  return hostname;
+  return hostname.startsWith('[') && hostname.endsWith(']')
+    ? hostname.slice(1, -1)
+    : hostname;
 }
 
-function isPrivateOrReservedIpv4(ip: string): boolean {
-  const parts = ip.split('.').map((part) => Number.parseInt(part, 10));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
-    return true;
+function sanitizeAuditUrlForDisplay(rawUrl: string, secret: string | undefined): string {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.username || parsed.password) {
+      parsed.username = '';
+      parsed.password = '';
+    }
+    return scrubSecret(parsed.toString(), secret);
+  } catch {
+    return scrubSecret(rawUrl.replace(/\/\/[^/@\s]+@/, '//[REDACTED]@'), secret);
   }
-  const [a, b] = parts as [number, number, number, number];
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // 10.0.0.0/8
-  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-  if (a === 127) return true; // 127.0.0.0/8 loopback
-  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & cloud metadata
-  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a >= 224) return true; // multicast & reserved
-  return false;
-}
-
-function parseMappedIpv4(lower: string): string | null {
-  const dottedMatch = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(lower);
-  if (dottedMatch?.[1] && isIP(dottedMatch[1]) === 4) {
-    return dottedMatch[1];
-  }
-  const hexMatch = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower);
-  if (hexMatch?.[1] && hexMatch[2]) {
-    const hi = Number.parseInt(hexMatch[1], 16);
-    const lo = Number.parseInt(hexMatch[2], 16);
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
-  }
-  return null;
-}
-
-function isPrivateOrReservedIpv6(ip: string): boolean {
-  const lower = ip.toLowerCase();
-  if (lower === '::' || lower === '::1') return true;
-  if (lower === '0:0:0:0:0:0:0:0' || lower === '0:0:0:0:0:0:0:1') return true;
-  const mappedV4 = parseMappedIpv4(lower);
-  if (mappedV4) return isPrivateOrReservedIpv4(mappedV4);
-  const firstHextet = lower.split(':')[0] ?? '';
-  if (/^(fc|fd)[0-9a-f]{2}$/.test(firstHextet)) return true; // fc00::/7 ULA
-  if (/^fe[89ab][0-9a-f]$/.test(firstHextet)) return true; // fe80::/10 link-local
-  if (firstHextet.startsWith('ff')) return true; // multicast
-  return false;
 }
 
 /**
- * Returns `true` when `hostname` targets loopback, private RFC1918/ULA,
- * link-local, cloud metadata, or local-only DNS names.
+ * Delegates SSRF hostname validation to the shared hostname policy so IPv4/IPv6,
+ * NAT64, SIIT, 6to4, non-canonical numeric literals, wildcard DNS rebinding
+ * domains (`.nip.io`/`.sslip.io`/`.xip.io`), and single-label hosts are all blocked.
  */
 export function isBlockedAuditHost(hostname: string): boolean {
-  const clean = stripIpv6Brackets(hostname.trim().toLowerCase()).replace(/\.$/, '');
-  if (!clean) return true;
-  if (
-    clean === 'localhost' ||
-    clean.endsWith('.localhost') ||
-    clean.endsWith('.local') ||
-    clean.endsWith('.internal') ||
-    clean === 'metadata' ||
-    clean === 'metadata.google.internal'
-  ) {
-    return true;
-  }
-  const ipKind = isIP(clean);
-  if (ipKind === 4) return isPrivateOrReservedIpv4(clean);
-  if (ipKind === 6) return isPrivateOrReservedIpv6(clean);
-  return false;
+  return isBlockedSsrfHostname(hostname);
+}
+
+export type AuditDnsLookupFn = (
+  hostname: string,
+  options: dns.LookupOptions,
+) => Promise<readonly dns.LookupAddress[]>;
+
+const defaultDnsLookup: AuditDnsLookupFn = async (hostname, options) => {
+  const result = await dnsPromises.lookup(hostname, { ...options, all: true });
+  return Array.isArray(result) ? result : [result];
+};
+
+/**
+ * Creates a zero-dependency `node:http`/`node:https` FetchLike wrapper that
+ * validates every resolved IP inside Node's socket-connect `lookup` hook
+ * (eliminating DNS-rebinding TOCTOU) and preserves TLS SNI (`servername`).
+ */
+export function createSsrfSafeFetch(
+  dnsLookupFn: AuditDnsLookupFn = defaultDnsLookup,
+): FetchLike {
+  return async (input, init = {}) => {
+    const parsed = new URL(typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported protocol "${parsed.protocol}"`);
+    }
+    const hostname = stripIpv6Brackets(parsed.hostname);
+    if (isBlockedAuditHost(hostname)) {
+      throw new Error(`Blocked SSRF target host "${hostname}"`);
+    }
+
+    const requestFn = parsed.protocol === 'https:' ? https.request : http.request;
+    const headers: Record<string, string> = {};
+    if (init.headers) {
+      new Headers(init.headers).forEach((value, key) => {
+        headers[key] = value;
+      });
+    }
+
+    const lookup: http.RequestOptions['lookup'] = (host, opts, callback) => {
+      const lookupHost = stripIpv6Brackets(host);
+      if (isIP(lookupHost) !== 0) {
+        if (isBlockedAuditHost(lookupHost)) {
+          callback(new Error(`Blocked SSRF target IP "${lookupHost}"`), '', 4);
+          return;
+        }
+        const addr: dns.LookupAddress = { address: lookupHost, family: isIP(lookupHost) };
+        if (opts && opts.all) {
+          callback(null, [addr]);
+        } else {
+          callback(null, addr.address, addr.family);
+        }
+        return;
+      }
+
+      void dnsLookupFn(lookupHost, { ...opts, all: true }).then(
+        (addresses) => {
+          if (!addresses || addresses.length === 0) {
+            callback(new Error(`DNS lookup returned no addresses for "${lookupHost}"`), '', 4);
+            return;
+          }
+          const blocked = addresses.find((entry) => isBlockedAuditHost(entry.address));
+          if (blocked) {
+            callback(
+              new Error(`Blocked SSRF target IP ${blocked.address} for "${lookupHost}"`),
+              '',
+              4,
+            );
+            return;
+          }
+          if (opts && opts.all) {
+            callback(null, [...addresses]);
+          } else {
+            const first = addresses[0]!;
+            callback(null, first.address, first.family);
+          }
+        },
+        (err) => {
+          callback(err instanceof Error ? err : new Error(String(err)), '', 4);
+        },
+      );
+    };
+
+    const bodyBuffer =
+      typeof init.body === 'string'
+        ? Buffer.from(init.body, 'utf8')
+        : init.body instanceof Uint8Array
+          ? Buffer.from(init.body)
+          : init.body instanceof ArrayBuffer
+            ? Buffer.from(init.body)
+            : null;
+    if (bodyBuffer && !headers['content-length']) {
+      headers['content-length'] = String(bodyBuffer.byteLength);
+    }
+
+    return await new Promise<Response>((resolve, reject) => {
+      let settled = false;
+      const fail = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        reject(err instanceof Error ? err : new Error(String(err)));
+      };
+
+      const req = requestFn(
+        {
+          protocol: parsed.protocol,
+          hostname,
+          port: parsed.port || (parsed.protocol === 'https:' ? 443 : 80),
+          path: `${parsed.pathname}${parsed.search}`,
+          method: init.method ?? 'GET',
+          headers,
+          lookup,
+          ...(parsed.protocol === 'https:' && isIP(hostname) === 0 ? { servername: hostname } : {}),
+        },
+        (res) => {
+          if (settled) {
+            res.destroy();
+            return;
+          }
+          settled = true;
+          const resHeaders = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v === undefined) continue;
+            if (Array.isArray(v)) {
+              for (const item of v) resHeaders.append(k, item);
+            } else {
+              resHeaders.set(k, v);
+            }
+          }
+          const status = res.statusCode ?? 500;
+          const noBodyStatus = status === 204 || status === 205 || status === 304 || (status >= 300 && status < 400);
+          const stream = noBodyStatus
+            ? null
+            : new ReadableStream<Uint8Array>({
+                start(controller) {
+                  res.on('data', (chunk: Buffer) => {
+                    controller.enqueue(new Uint8Array(chunk));
+                  });
+                  res.once('end', () => {
+                    try {
+                      controller.close();
+                    } catch {
+                      // already cancelled
+                    }
+                  });
+                  res.once('error', (err) => {
+                    try {
+                      controller.error(err);
+                    } catch {
+                      // already cancelled
+                    }
+                  });
+                },
+                cancel() {
+                  res.destroy();
+                },
+              });
+          if (noBodyStatus) {
+            res.resume();
+          }
+          resolve(new Response(stream, { status, headers: resHeaders }));
+        },
+      );
+
+      if (init.signal) {
+        if (init.signal.aborted) {
+          req.destroy(init.signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          fail(init.signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+          return;
+        }
+        const onAbort = (): void => {
+          req.destroy(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        };
+        init.signal.addEventListener('abort', onAbort, { once: true });
+        req.once('close', () => init.signal?.removeEventListener('abort', onAbort));
+      }
+
+      req.once('error', fail);
+      if (bodyBuffer) {
+        req.end(bodyBuffer);
+      } else {
+        req.end();
+      }
+    });
+  };
 }
 
 export function validateAuditBaseUrl(rawUrl: string, allowLocal: boolean): AuditUrlValidation {
@@ -215,7 +367,7 @@ export function validateAuditBaseUrl(rawUrl: string, allowLocal: boolean): Audit
       hostname: null,
       isHttps: false,
       isLocalOrPrivate: false,
-      reason: `Invalid URL: "${trimmed}" (expected http:// or https:// URL)`,
+      reason: 'Invalid URL (expected http:// or https:// URL)',
     };
   }
 
@@ -238,7 +390,7 @@ export function validateAuditBaseUrl(rawUrl: string, allowLocal: boolean): Audit
     return {
       ok: false,
       normalizedBaseUrl: null,
-      origin: null,
+      origin: parsed.origin,
       originBase: null,
       apiV1Base: null,
       endsWithV1: false,
@@ -293,13 +445,54 @@ function isRedirectStatus(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
-function collectRateLimitHeaders(
-  headers: Headers,
-  target: Record<string, string>,
-): void {
+async function cancelBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => {});
+}
+
+async function readBoundedText(response: Response, maxBytes = MAX_RESPONSE_BYTES): Promise<string | null> {
+  if (!response.body) {
+    const txt = await response.text();
+    return Buffer.byteLength(txt, 'utf8') > maxBytes ? null : txt;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readBoundedJson(response: Response): Promise<unknown> {
+  const text = await readBoundedText(response);
+  if (text === null) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function collectRateLimitHeaders(headers: Headers, target: Record<string, string>): void {
   headers.forEach((value, key) => {
     const lower = key.toLowerCase();
-    if (lower === 'retry-after' || lower.startsWith('x-ratelimit-')) {
+    if (
+      lower === 'retry-after' ||
+      lower.startsWith('x-ratelimit-') ||
+      lower.startsWith('ratelimit-')
+    ) {
       target[lower] = value.slice(0, 128);
     }
   });
@@ -325,16 +518,11 @@ function collectReceiptHeaders(
     inlineReceipt: headers.get('x-wireseal-receipt'),
     receiptId: headers.get(HEADER_WIRESEAL_RECEIPT_ID),
     signature:
-      headers.get('x-wireseal-receipt-signature') ??
-      headers.get(HEADER_WIRESEAL_SIGNATURE),
+      headers.get('x-wireseal-receipt-signature') ?? headers.get(HEADER_WIRESEAL_SIGNATURE),
     modelServed: headers.get(HEADER_WIRESEAL_MODEL_SERVED),
     upstreamProvider: headers.get(HEADER_WIRESEAL_UPSTREAM_PROVIDER),
     silentSwapHeader: headers.get(HEADER_WIRESEAL_SILENT_SWAP),
   };
-}
-
-function normalizeModelComparable(model: string): string {
-  return model.trim().toLowerCase().split(':')[0] ?? model.trim().toLowerCase();
 }
 
 export function detectModelSwap(
@@ -346,11 +534,19 @@ export function detectModelSwap(
     return true;
   }
   if (!returned) return null;
-  const reqNorm = normalizeModelComparable(requested);
-  if (WIRESEAL_ROUTER_ALIASES.has(reqNorm)) {
+  const parsedRequested = parseModelSlugModifiers(requested);
+  const reqBase = parsedRequested.baseModelId.trim().toLowerCase();
+  if (
+    WIRESEAL_ROUTER_ALIASES.has(reqBase) ||
+    reqBase.startsWith('combo/') ||
+    parsedRequested.modifiers.neverStop ||
+    parsedRequested.modifiers.fallback ||
+    Boolean(getAliasById(parsedRequested.baseModelId))
+  ) {
     return false;
   }
-  return reqNorm !== normalizeModelComparable(returned);
+  const retBase = parseModelSlugModifiers(returned).baseModelId.trim().toLowerCase();
+  return reqBase !== retBase;
 }
 
 function decodeInlineReceipt(raw: string): unknown {
@@ -384,12 +580,18 @@ async function fetchWithTimeoutAndNoRedirect(
   }
 }
 
+async function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function fetchJsonModels(
   fetchFn: FetchLike,
   apiV1Base: string,
   originBase: string,
   endsWithV1: boolean,
-  apiKey: string | undefined,
+  effectiveApiKey: string | undefined,
+  rawSecretToScrub: string | undefined,
   timeoutMs: number,
 ): Promise<{
   readonly check: AuditCheckItem;
@@ -397,8 +599,8 @@ async function fetchJsonModels(
   readonly headers: Headers | null;
 }> {
   const headers: Record<string, string> = { Accept: 'application/json' };
-  if (apiKey) {
-    headers['Authorization'] = `Bearer ${apiKey}`;
+  if (effectiveApiKey) {
+    headers['Authorization'] = `Bearer ${effectiveApiKey}`;
   }
   const candidates = endsWithV1
     ? [`${apiV1Base}/models`]
@@ -418,6 +620,7 @@ async function fetchJsonModels(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
+        await cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -431,11 +634,11 @@ async function fetchJsonModels(
         };
       }
       if (response.status === 404 && idx < candidates.length - 1) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         continue;
       }
       if (response.status === 401 || response.status === 403) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -449,7 +652,7 @@ async function fetchJsonModels(
         };
       }
       if (!response.ok) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -462,7 +665,7 @@ async function fetchJsonModels(
           headers: response.headers,
         };
       }
-      const raw: unknown = await response.json().catch(() => null);
+      const raw = await readBoundedJson(response);
       const parsed = z
         .object({
           data: z.array(z.object({ id: z.string().min(1) }).passthrough()),
@@ -474,7 +677,7 @@ async function fetchJsonModels(
             id: 'models-discovery',
             name: 'Models Discovery',
             status: 'warn',
-            detail: `HTTP ${response.status} at ${url}, but response did not match OpenAI { data: [{ id }] } shape`,
+            detail: `HTTP ${response.status} at ${url}, but response did not match OpenAI { data: [{ id }] } shape (or exceeded 1 MiB)`,
             latencyMs,
           },
           models: [],
@@ -494,7 +697,7 @@ async function fetchJsonModels(
         headers: response.headers,
       };
     } catch (err) {
-      lastError = scrubSecret(err instanceof Error ? err.message : String(err), apiKey);
+      lastError = scrubSecret(err instanceof Error ? err.message : String(err), rawSecretToScrub);
     }
   }
 
@@ -515,7 +718,7 @@ async function probeJwks(
   fetchFn: FetchLike,
   origin: string,
   timeoutMs: number,
-  apiKey: string | undefined,
+  rawSecretToScrub: string | undefined,
 ): Promise<{
   readonly check: AuditCheckItem;
   readonly jwks: WiresealPublicJwks | null;
@@ -538,6 +741,7 @@ async function probeJwks(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
+        await cancelBody(response);
         return {
           check: {
             id: 'jwks',
@@ -550,14 +754,12 @@ async function probeJwks(
         };
       }
       if (!response.ok) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         continue;
       }
-      const raw: unknown = await response.json().catch(() => null);
+      const raw = await readBoundedJson(response);
       const parsed = AnyJwksSchema.safeParse(raw);
-      if (!parsed.success) {
-        continue;
-      }
+      if (!parsed.success) continue;
       const edKeys = parsed.data.keys.flatMap((entry) => {
         const res = Ed25519JwkSchema.safeParse(entry);
         return res.success ? [res.data] : [];
@@ -574,11 +776,9 @@ async function probeJwks(
           jwks: { keys: edKeys },
         };
       }
-      if (parsed.data.keys.length > 0) {
-        foundNonEd25519 = true;
-      }
+      if (parsed.data.keys.length > 0) foundNonEd25519 = true;
     } catch (err) {
-      const msg = scrubSecret(err instanceof Error ? err.message : String(err), apiKey);
+      const msg = scrubSecret(err instanceof Error ? err.message : String(err), rawSecretToScrub);
       return {
         check: {
           id: 'jwks',
@@ -592,25 +792,14 @@ async function probeJwks(
     }
   }
 
-  if (foundNonEd25519) {
-    return {
-      check: {
-        id: 'jwks',
-        name: 'JWKS Signing Keys',
-        status: 'warn',
-        detail: 'JWKS found, but no Ed25519 keys published for Wireseal receipt verification',
-        latencyMs: lastLatency || null,
-      },
-      jwks: null,
-    };
-  }
-
   return {
     check: {
       id: 'jwks',
       name: 'JWKS Signing Keys',
       status: 'warn',
-      detail: 'No /.well-known/wireseal-jwks.json or /.well-known/jwks.json published',
+      detail: foundNonEd25519
+        ? 'JWKS found, but no Ed25519 keys published for Wireseal receipt verification'
+        : 'No /.well-known/wireseal-jwks.json or /.well-known/jwks.json published',
       latencyMs: lastLatency || null,
     },
     jwks: null,
@@ -623,13 +812,10 @@ async function probeCheckpoint(
   origin: string,
   jwks: WiresealPublicJwks | null,
   timeoutMs: number,
-  apiKey: string | undefined,
+  rawSecretToScrub: string | undefined,
 ): Promise<{ readonly check: AuditCheckItem; readonly treeSize: number | null }> {
   const candidates = Array.from(
-    new Set([
-      `${originBase}/v1/transparency/checkpoint`,
-      `${origin}/.well-known/wireseal-checkpoint`,
-    ]),
+    new Set([`${originBase}/v1/transparency/checkpoint`, `${origin}/.well-known/wireseal-checkpoint`]),
   );
 
   for (const url of candidates) {
@@ -641,6 +827,7 @@ async function probeCheckpoint(
         timeoutMs,
       );
       if (isRedirectStatus(response.status)) {
+        await cancelBody(response);
         return {
           check: {
             id: 'transparency-checkpoint',
@@ -653,23 +840,31 @@ async function probeCheckpoint(
         };
       }
       if (!response.ok) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         continue;
       }
       const contentType = response.headers.get('content-type') ?? '';
-      const rawText = await response.text();
+      const rawText = await readBoundedText(response);
+      if (rawText === null) {
+        return {
+          check: {
+            id: 'transparency-checkpoint',
+            name: 'C2SP Checkpoint',
+            status: 'warn',
+            detail: `Checkpoint endpoint at ${new URL(url).pathname} exceeded 1 MiB limit`,
+            latencyMs,
+          },
+          treeSize: null,
+        };
+      }
       let note: string | null = null;
       if (contentType.includes('application/json') || rawText.trimStart().startsWith('{')) {
-        const parsed = z.object({ note: z.string().min(1) }).safeParse(
-          (() => {
-            try {
-              return JSON.parse(rawText);
-            } catch {
-              return null;
-            }
-          })(),
-        );
-        if (parsed.success) note = parsed.data.note;
+        try {
+          const parsed = z.object({ note: z.string().min(1) }).safeParse(JSON.parse(rawText));
+          if (parsed.success) note = parsed.data.note;
+        } catch {
+          note = null;
+        }
       } else if (rawText.trim().length > 0) {
         note = rawText;
       }
@@ -726,7 +921,7 @@ async function probeCheckpoint(
         treeSize: Number.isSafeInteger(parsedSize) ? parsedSize : null,
       };
     } catch (err) {
-      const msg = scrubSecret(err instanceof Error ? err.message : String(err), apiKey);
+      const msg = scrubSecret(err instanceof Error ? err.message : String(err), rawSecretToScrub);
       return {
         check: {
           id: 'transparency-checkpoint',
@@ -755,18 +950,24 @@ async function probeCheckpoint(
 function suggestMigrateCommand(urlValidation: AuditUrlValidation): string {
   const host = (urlValidation.hostname ?? '').toLowerCase();
   const base = urlValidation.normalizedBaseUrl ?? '';
-  if (host === 'localhost' || host === '127.0.0.1' || base.includes(':4000') || host.includes('litellm')) {
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    base.includes(':4000') ||
+    host.includes('litellm')
+  ) {
     return 'npx @wireseal/cli migrate --from litellm';
   }
   return 'npx @wireseal/cli migrate --from openrouter';
 }
 
 export async function runAudit(options: AuditCommandOptions): Promise<AuditResult> {
-  const fetchFn = options.fetchFn ?? globalThis.fetch;
   const allowLocal = options.allowLocal === true;
   const timeoutMs = options.timeoutMs ?? DEFAULT_AUDIT_TIMEOUT_MS;
   const apiKey = options.apiKey?.trim() || undefined;
   const apiKeyProvided = Boolean(apiKey);
+  const fetchFn = options.fetchFn ?? (allowLocal ? globalThis.fetch : createSsrfSafeFetch());
+  const retryDelays = options.receiptRetryDelaysMs ?? DEFAULT_RECEIPT_RETRY_DELAYS_MS;
   const checks: AuditCheckItem[] = [];
   const rateLimitHeaders: Record<string, string> = {};
   const receiptHeaderNames = new Set<string>();
@@ -775,20 +976,27 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     throw new Error('--timeout-ms must be an integer between 100 and 120000.');
   }
 
+  const displayTargetUrl = sanitizeAuditUrlForDisplay(options.url, apiKey);
   const urlValidation = validateAuditBaseUrl(options.url, allowLocal);
   const nextStep = suggestMigrateCommand(urlValidation);
 
-  const finalize = (overrides: {
-    readonly modelsCount?: number | null;
-    readonly modelProbed?: string | null;
-    readonly modelReturned?: string | null;
-    readonly silentSwapDetected?: boolean | null;
-    readonly completionLatencyMs?: number | null;
-    readonly streamTtftMs?: number | null;
-    readonly streamTotalLatencyMs?: number | null;
-    readonly receipt?: AuditReceiptSummary;
-    readonly checkpointTreeSize?: number | null;
-  } = {}): AuditResult => {
+  // Never transmit Authorization headers over plaintext non-local HTTP.
+  const effectiveApiKey =
+    urlValidation.isHttps || (urlValidation.isLocalOrPrivate && allowLocal) ? apiKey : undefined;
+
+  const finalize = (
+    overrides: {
+      readonly modelsCount?: number | null;
+      readonly modelProbed?: string | null;
+      readonly modelReturned?: string | null;
+      readonly silentSwapDetected?: boolean | null;
+      readonly completionLatencyMs?: number | null;
+      readonly streamTtftMs?: number | null;
+      readonly streamTotalLatencyMs?: number | null;
+      readonly receipt?: AuditReceiptSummary;
+      readonly checkpointTreeSize?: number | null;
+    } = {},
+  ): AuditResult => {
     const summary = {
       pass: checks.filter((c) => c.status === 'pass').length,
       warn: checks.filter((c) => c.status === 'warn').length,
@@ -806,7 +1014,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     return {
       ok,
       grade,
-      targetUrl: options.url,
+      targetUrl: displayTargetUrl,
       normalizedBaseUrl: urlValidation.normalizedBaseUrl,
       isHttps: urlValidation.isHttps,
       allowLocal,
@@ -834,7 +1042,12 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     };
   };
 
-  if (!urlValidation.ok || !urlValidation.origin || !urlValidation.originBase || !urlValidation.apiV1Base) {
+  if (
+    !urlValidation.ok ||
+    !urlValidation.origin ||
+    !urlValidation.originBase ||
+    !urlValidation.apiV1Base
+  ) {
     checks.push({
       id: 'url-ssrf-guard',
       name: 'URL & SSRF Guard',
@@ -845,11 +1058,25 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     return finalize();
   }
 
-  // When running against the real network without `--allow-local`, also reject DNS
-  // records that resolve to loopback, private, link-local, or cloud-metadata IPs.
-  if (!options.fetchFn && !allowLocal && urlValidation.hostname && isIP(stripIpv6Brackets(urlValidation.hostname)) === 0) {
+  // Fail closed when real-network DNS resolution fails, returns empty, or resolves to private space.
+  if (
+    !options.fetchFn &&
+    !allowLocal &&
+    urlValidation.hostname &&
+    isIP(stripIpv6Brackets(urlValidation.hostname)) === 0
+  ) {
     try {
-      const addresses = await dns.lookup(urlValidation.hostname, { all: true });
+      const addresses = await defaultDnsLookup(urlValidation.hostname, { all: true });
+      if (addresses.length === 0) {
+        checks.push({
+          id: 'url-ssrf-guard',
+          name: 'URL & SSRF Guard',
+          status: 'fail',
+          detail: `DNS lookup returned no addresses for "${urlValidation.hostname}" (fail-closed SSRF guard).`,
+          latencyMs: null,
+        });
+        return finalize();
+      }
       const blockedAddr = addresses.find((entry) => isBlockedAuditHost(entry.address));
       if (blockedAddr) {
         checks.push({
@@ -861,8 +1088,15 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         });
         return finalize();
       }
-    } catch {
-      // Allow DNS failures to surface naturally through the endpoint probes.
+    } catch (err) {
+      checks.push({
+        id: 'url-ssrf-guard',
+        name: 'URL & SSRF Guard',
+        status: 'fail',
+        detail: `DNS resolution failed for "${urlValidation.hostname}" (fail-closed SSRF guard): ${scrubSecret(err instanceof Error ? err.message : String(err), apiKey)}`,
+        latencyMs: null,
+      });
+      return finalize();
     }
   }
 
@@ -900,6 +1134,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       urlValidation.apiV1Base,
       urlValidation.originBase,
       urlValidation.endsWithV1,
+      effectiveApiKey,
       apiKey,
       timeoutMs,
     ),
@@ -907,23 +1142,33 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
   ]);
 
   checks.push(modelsOutcome.check);
-  let inlineReceiptRaw: string | null = null;
-  let observedReceiptId: string | null = null;
-  let observedReceiptSig: string | null = null;
-  let observedModelServed: string | null = null;
-  let observedUpstreamProvider: string | null = null;
-  let observedSilentSwapHeader: string | null = null;
+  const receiptState: {
+    inlineReceiptRaw: string | null;
+    observedReceiptId: string | null;
+    observedReceiptSig: string | null;
+    observedModelServed: string | null;
+    observedUpstreamProvider: string | null;
+    observedSilentSwapHeader: string | null;
+  } = {
+    inlineReceiptRaw: null,
+    observedReceiptId: null,
+    observedReceiptSig: null,
+    observedModelServed: null,
+    observedUpstreamProvider: null,
+    observedSilentSwapHeader: null,
+  };
 
-  const absorbHeaders = (headers: Headers | null): void => {
-    if (!headers) return;
+  const absorbHeaders = (headers: Headers | null) => {
+    if (!headers) return null;
     collectRateLimitHeaders(headers, rateLimitHeaders);
     const r = collectReceiptHeaders(headers, receiptHeaderNames);
-    inlineReceiptRaw ??= r.inlineReceipt;
-    observedReceiptId ??= r.receiptId;
-    observedReceiptSig ??= r.signature;
-    observedModelServed ??= r.modelServed;
-    observedUpstreamProvider ??= r.upstreamProvider;
-    observedSilentSwapHeader ??= r.silentSwapHeader;
+    receiptState.inlineReceiptRaw ??= r.inlineReceipt;
+    receiptState.observedReceiptId ??= r.receiptId;
+    receiptState.observedReceiptSig ??= r.signature;
+    receiptState.observedModelServed ??= r.modelServed;
+    receiptState.observedUpstreamProvider ??= r.upstreamProvider;
+    receiptState.observedSilentSwapHeader ??= r.silentSwapHeader;
+    return r;
   };
 
   absorbHeaders(modelsOutcome.headers);
@@ -942,38 +1187,53 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
   // 3. Authenticated completion & SSE streaming probes
   const selectedModel =
     options.model?.trim() ||
-    (modelsOutcome.models.includes('wireseal/fast')
-      ? 'wireseal/fast'
-      : modelsOutcome.models[0]) ||
+    (modelsOutcome.models.includes('wireseal/fast') ? 'wireseal/fast' : modelsOutcome.models[0]) ||
     'wireseal/fast';
 
+  const isWiresealCompatible = Boolean(jwksOutcome.jwks && jwksOutcome.jwks.keys.length > 0);
   let modelReturned: string | null = null;
   let silentSwapDetected: boolean | null = null;
   let completionLatencyMs: number | null = null;
   let streamTtftMs: number | null = null;
   let streamTotalLatencyMs: number | null = null;
+  let completionRequestBody: string | null = null;
+  let completionReceiptId: string | null = null;
 
-  if (!apiKey) {
+  if (!effectiveApiKey) {
+    const skipReason = apiKey
+      ? 'skipped (refusing to transmit API key over plaintext non-local HTTP)'
+      : 'skipped (no API key; pass --api-key or set a matching provider env var)';
     checks.push({
       id: 'completion-probe',
       name: 'Model Honesty Probe',
       status: 'skipped',
-      detail: 'skipped (no API key; pass --api-key or set WIRESEAL_API_KEY / OPENAI_API_KEY)',
+      detail: skipReason,
       latencyMs: null,
     });
     checks.push({
       id: 'streaming-probe',
       name: 'SSE Streaming Probe',
       status: 'skipped',
-      detail: 'skipped (no API key)',
+      detail: apiKey ? skipReason : 'skipped (no API key)',
       latencyMs: null,
     });
   } else {
     const completionsUrl = `${urlValidation.apiV1Base}/chat/completions`;
-    const reqHeaders = {
+    const baseReqHeaders: Record<string, string> = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${effectiveApiKey}`,
     };
+    const completionHeaders: Record<string, string> = isWiresealCompatible
+      ? { ...baseReqHeaders, [HEADER_WIRESEAL_PERSIST_RECEIPT]: 'true' }
+      : baseReqHeaders;
+
+    completionRequestBody = JSON.stringify({
+      model: selectedModel,
+      messages: [{ role: 'user', content: 'Reply with OK.' }],
+      max_tokens: 16,
+      temperature: 0,
+      stream: false,
+    });
 
     // 3a. Deterministic non-streaming completion probe
     try {
@@ -982,20 +1242,26 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         completionsUrl,
         {
           method: 'POST',
-          headers: reqHeaders,
-          body: JSON.stringify({
-            model: selectedModel,
-            messages: [{ role: 'user', content: 'Reply with OK.' }],
-            max_tokens: 16,
-            temperature: 0,
-            stream: false,
-          }),
+          headers: completionHeaders,
+          body: completionRequestBody,
         },
         timeoutMs,
       );
       completionLatencyMs = latencyMs;
-      absorbHeaders(response.headers);
+      const compReceipts = absorbHeaders(response.headers);
+      if (compReceipts?.receiptId) {
+        completionReceiptId = compReceipts.receiptId;
+        receiptState.observedReceiptId = compReceipts.receiptId;
+      }
+      if (compReceipts?.signature) {
+        receiptState.observedReceiptSig = compReceipts.signature;
+      }
+      if (compReceipts?.inlineReceipt) {
+        receiptState.inlineReceiptRaw = compReceipts.inlineReceipt;
+      }
+
       if (isRedirectStatus(response.status)) {
+        await cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1005,7 +1271,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         });
       } else if (response.status === 429) {
         const retryAfter = response.headers.get('retry-after');
-        await response.text().catch(() => {});
+        await cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1014,7 +1280,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs,
         });
       } else if (!response.ok) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1023,19 +1289,19 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs,
         });
       } else {
-        const rawJson: unknown = await response.json().catch(() => null);
+        const rawJson = await readBoundedJson(response);
         const bodyParsed = z
           .object({ model: z.string().min(1).optional() })
           .passthrough()
           .safeParse(rawJson);
         modelReturned =
           (bodyParsed.success ? bodyParsed.data.model : undefined) ??
-          observedModelServed ??
+          receiptState.observedModelServed ??
           null;
         silentSwapDetected = detectModelSwap(
           selectedModel,
           modelReturned,
-          response.headers.get(HEADER_WIRESEAL_SILENT_SWAP) ?? observedSilentSwapHeader,
+          response.headers.get(HEADER_WIRESEAL_SILENT_SWAP) ?? receiptState.observedSilentSwapHeader,
         );
         if (silentSwapDetected === true) {
           checks.push({
@@ -1065,14 +1331,14 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       });
     }
 
-    // 3b. SSE streaming probe measuring TTFT and total latency
+    // 3b. SSE streaming probe measuring TTFT and total latency (bounded read, early cancel)
     const streamController = new AbortController();
     const streamTimer = setTimeout(() => streamController.abort(), timeoutMs);
     const streamStartedAt = performance.now();
     try {
       const response = await fetchFn(completionsUrl, {
         method: 'POST',
-        headers: { ...reqHeaders, Accept: 'text/event-stream' },
+        headers: { ...baseReqHeaders, Accept: 'text/event-stream' },
         body: JSON.stringify({
           model: selectedModel,
           messages: [{ role: 'user', content: 'Reply with OK.' }],
@@ -1085,6 +1351,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       });
       absorbHeaders(response.headers);
       if (isRedirectStatus(response.status)) {
+        await cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1094,7 +1361,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs: streamTotalLatencyMs,
         });
       } else if (response.status === 429) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1104,7 +1371,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs: streamTotalLatencyMs,
         });
       } else if (!response.ok) {
-        await response.text().catch(() => {});
+        await cancelBody(response);
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
         checks.push({
           id: 'streaming-probe',
@@ -1116,60 +1383,68 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       } else {
         const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
         const isSse = contentType.includes('text/event-stream');
-        let streamText = '';
         let sseModel: string | null = null;
+        let bytesRead = 0;
+        let sawDone = false;
         if (response.body) {
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
           let carry = '';
-          for (;;) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            if (!value || value.byteLength === 0) continue;
-            const decoded = decoder.decode(value, { stream: true });
-            carry += decoded;
-            streamText += decoded;
-            const lines = carry.split('\n');
-            carry = lines.pop() ?? '';
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const payload = trimmed.slice(5).trim();
-              if (!payload || payload === '[DONE]') continue;
-              if (streamTtftMs === null) {
-                streamTtftMs = Math.round(performance.now() - streamStartedAt);
-              }
-              try {
-                const parsed = JSON.parse(payload) as { model?: unknown };
-                if (typeof parsed.model === 'string' && parsed.model.length > 0) {
-                  sseModel ??= parsed.model;
+          try {
+            for (;;) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (!value || value.byteLength === 0) continue;
+              bytesRead += value.byteLength;
+              carry += decoder.decode(value, { stream: true });
+              const lines = carry.split('\n');
+              carry = lines.pop() ?? '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data:')) continue;
+                const payload = trimmed.slice(5).trim();
+                if (!payload) continue;
+                if (payload === '[DONE]') {
+                  sawDone = true;
+                  break;
                 }
-              } catch {
-                // ignore malformed SSE chunk
+                if (streamTtftMs === null) {
+                  streamTtftMs = Math.round(performance.now() - streamStartedAt);
+                }
+                try {
+                  const parsed = JSON.parse(payload) as { model?: unknown };
+                  if (typeof parsed.model === 'string' && parsed.model.length > 0) {
+                    sseModel ??= parsed.model;
+                  }
+                } catch {
+                  // ignore malformed SSE chunk
+                }
+              }
+              if (sawDone || bytesRead >= MAX_RESPONSE_BYTES || (streamTtftMs !== null && sseModel !== null)) {
+                await reader.cancel().catch(() => {});
+                break;
               }
             }
-          }
-          if (carry.trim().startsWith('data:') && streamTtftMs === null) {
-            streamTtftMs = Math.round(performance.now() - streamStartedAt);
+            if (carry.trim().startsWith('data:') && streamTtftMs === null) {
+              streamTtftMs = Math.round(performance.now() - streamStartedAt);
+            }
+          } finally {
+            reader.releaseLock();
           }
         } else {
-          streamText = await response.text();
-          if (streamText.includes('data:')) {
+          const fallbackText = await readBoundedText(response);
+          if (fallbackText && fallbackText.includes('data:')) {
             streamTtftMs = Math.round(performance.now() - streamStartedAt);
           }
         }
         streamTotalLatencyMs = Math.round(performance.now() - streamStartedAt);
-        if (!modelReturned && sseModel) {
-          modelReturned = sseModel;
-        }
+        if (!modelReturned && sseModel) modelReturned = sseModel;
         const streamSwap = detectModelSwap(
           selectedModel,
           sseModel,
           response.headers.get(HEADER_WIRESEAL_SILENT_SWAP),
         );
-        if (streamSwap === true) {
-          silentSwapDetected = true;
-        }
+        if (streamSwap === true) silentSwapDetected = true;
         if (!isSse) {
           checks.push({
             id: 'streaming-probe',
@@ -1210,10 +1485,10 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     }
   }
 
-  // 4. Cryptographic receipt verification
+  // 4. Cryptographic receipt verification (strict binding to headers & request SHA-256)
   let signatureValid: boolean | null = null;
   if (receiptHeaderNames.size === 0) {
-    if (!apiKey) {
+    if (!effectiveApiKey) {
       checks.push({
         id: 'receipt-headers',
         name: 'Receipt Authenticity',
@@ -1240,80 +1515,147 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     });
   } else {
     let candidateReceipt: z.infer<typeof WiresealReceiptSchema> | null = null;
-    if (inlineReceiptRaw) {
+    let inlineParseFailed = false;
+    if (receiptState.inlineReceiptRaw !== null) {
       try {
-        const decoded = decodeInlineReceipt(inlineReceiptRaw);
+        const decoded = decodeInlineReceipt(receiptState.inlineReceiptRaw);
         const parsed = WiresealReceiptSchema.safeParse(decoded);
-        if (parsed.success) candidateReceipt = parsed.data;
+        if (parsed.success) {
+          candidateReceipt = parsed.data;
+        } else {
+          inlineParseFailed = true;
+        }
       } catch {
-        // fallback to receipt ID lookup below
+        inlineParseFailed = true;
       }
     }
-    if (!candidateReceipt && observedReceiptId) {
-      try {
-        const { response } = await fetchWithTimeoutAndNoRedirect(
-          fetchFn,
-          `${urlValidation.originBase}/v1/receipts/${encodeURIComponent(observedReceiptId)}`,
-          { method: 'GET', headers: { Accept: 'application/json' } },
-          timeoutMs,
-        );
-        if (response.ok) {
-          const rawJson: unknown = await response.json().catch(() => null);
-          const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
-          if (wrapped.success) {
-            candidateReceipt = wrapped.data.receipt;
-          } else {
-            const bare = WiresealReceiptSchema.safeParse(rawJson);
-            if (bare.success) candidateReceipt = bare.data;
+
+    if (inlineParseFailed) {
+      signatureValid = false;
+      checks.push({
+        id: 'receipt-headers',
+        name: 'Receipt Authenticity',
+        status: 'fail',
+        detail: 'Malformed X-Wireseal-Receipt header failed decode/schema verification',
+        latencyMs: null,
+      });
+    } else {
+      if (!candidateReceipt && receiptState.observedReceiptId) {
+        const receiptUrl = `${urlValidation.originBase}/v1/receipts/${encodeURIComponent(receiptState.observedReceiptId)}`;
+        for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+          if (attempt > 0) await sleepMs(retryDelays[attempt - 1] ?? 0);
+          try {
+            const { response } = await fetchWithTimeoutAndNoRedirect(
+              fetchFn,
+              receiptUrl,
+              { method: 'GET', headers: { Accept: 'application/json' } },
+              timeoutMs,
+            );
+            if (isRedirectStatus(response.status)) {
+              await cancelBody(response);
+              break;
+            }
+            if (response.status === 404 && attempt < retryDelays.length) {
+              await cancelBody(response);
+              continue;
+            }
+            if (response.ok) {
+              const rawJson = await readBoundedJson(response);
+              const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
+              if (wrapped.success) {
+                candidateReceipt = wrapped.data.receipt;
+              } else {
+                const bare = WiresealReceiptSchema.safeParse(rawJson);
+                if (bare.success) candidateReceipt = bare.data;
+              }
+            } else {
+              await cancelBody(response);
+            }
+            break;
+          } catch {
+            break;
           }
         }
-      } catch {
-        // keep signatureValid null when lookup endpoint is unreachable
       }
-    }
-    if (candidateReceipt) {
-      const resolvedKeys = await resolvePublicKeys(jwksOutcome.jwks, candidateReceipt.keyId);
-      const matching = resolvedKeys.filter((k) => k.kid === candidateReceipt.keyId);
-      signatureValid = false;
-      for (const keyEntry of matching) {
-        if (await verifyReceipt(candidateReceipt, keyEntry.key)) {
-          signatureValid = true;
-          break;
+
+      if (candidateReceipt) {
+        let bindingError: string | null = null;
+        if (
+          receiptState.observedReceiptId &&
+          candidateReceipt.receiptId !== receiptState.observedReceiptId
+        ) {
+          bindingError = `Receipt ID mismatch: header "${receiptState.observedReceiptId}" vs payload "${candidateReceipt.receiptId}"`;
+        } else if (
+          receiptState.observedReceiptSig &&
+          candidateReceipt.signature !== receiptState.observedReceiptSig
+        ) {
+          bindingError = 'Receipt signature mismatch between header and receipt payload';
+        } else if (
+          completionReceiptId &&
+          completionRequestBody !== null &&
+          candidateReceipt.receiptId === completionReceiptId
+        ) {
+          const expectedReqHash = await sha256Hex(completionRequestBody);
+          if (candidateReceipt.requestSha256 !== expectedReqHash) {
+            bindingError = 'Receipt requestSha256 does not match the audited completion request body';
+          }
         }
-      }
-      if (signatureValid) {
+
+        if (bindingError) {
+          signatureValid = false;
+          checks.push({
+            id: 'receipt-headers',
+            name: 'Receipt Authenticity',
+            status: 'fail',
+            detail: bindingError,
+            latencyMs: null,
+          });
+        } else {
+          const verifiedCandidate = candidateReceipt;
+          const resolvedKeys = await resolvePublicKeys(jwksOutcome.jwks, verifiedCandidate.keyId);
+          const matching = resolvedKeys.filter((k) => k.kid === verifiedCandidate.keyId);
+          signatureValid = false;
+          for (const keyEntry of matching) {
+            if (await verifyReceipt(verifiedCandidate, keyEntry.key)) {
+              signatureValid = true;
+              break;
+            }
+          }
+          if (signatureValid) {
+            checks.push({
+              id: 'receipt-headers',
+              name: 'Receipt Authenticity',
+              status: 'pass',
+              detail: `Ed25519 receipt ${verifiedCandidate.receiptId} verified offline (kid ${verifiedCandidate.keyId})`,
+              latencyMs: null,
+            });
+          } else {
+            checks.push({
+              id: 'receipt-headers',
+              name: 'Receipt Authenticity',
+              status: 'fail',
+              detail: `Ed25519 receipt signature verification failed for ${verifiedCandidate.receiptId}`,
+              latencyMs: null,
+            });
+          }
+        }
+      } else if (receiptState.observedReceiptSig) {
         checks.push({
           id: 'receipt-headers',
           name: 'Receipt Authenticity',
-          status: 'pass',
-          detail: `Ed25519 receipt ${candidateReceipt.receiptId} verified offline (kid ${candidateReceipt.keyId})`,
+          status: 'warn',
+          detail: `Receipt headers present (${Array.from(receiptHeaderNames).join(', ')}), but receipt body could not be retrieved to verify signature`,
           latencyMs: null,
         });
       } else {
         checks.push({
           id: 'receipt-headers',
           name: 'Receipt Authenticity',
-          status: 'fail',
-          detail: `Ed25519 receipt signature verification failed for ${candidateReceipt.receiptId}`,
+          status: 'warn',
+          detail: `Receipt header (${Array.from(receiptHeaderNames).join(', ')}) emitted without verifiable payload/signature`,
           latencyMs: null,
         });
       }
-    } else if (observedReceiptSig) {
-      checks.push({
-        id: 'receipt-headers',
-        name: 'Receipt Authenticity',
-        status: 'warn',
-        detail: `Receipt headers present (${Array.from(receiptHeaderNames).join(', ')}), but receipt body could not be retrieved to verify signature`,
-        latencyMs: null,
-      });
-    } else {
-      checks.push({
-        id: 'receipt-headers',
-        name: 'Receipt Authenticity',
-        status: 'warn',
-        detail: `Receipt header (${Array.from(receiptHeaderNames).join(', ')}) emitted without verifiable payload/signature`,
-        latencyMs: null,
-      });
     }
   }
 
@@ -1330,7 +1672,7 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         .join(', '),
       latencyMs: null,
     });
-  } else if (!modelsOutcome.headers && !apiKey) {
+  } else if (!modelsOutcome.headers && !effectiveApiKey) {
     checks.push({
       id: 'rate-limit-headers',
       name: 'Rate-Limit Headers',
@@ -1343,14 +1685,14 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       id: 'rate-limit-headers',
       name: 'Rate-Limit Headers',
       status: 'warn',
-      detail: 'No standard retry-after or x-ratelimit-* headers exposed',
+      detail: 'No standard retry-after, ratelimit-*, or x-ratelimit-* headers exposed',
       latencyMs: null,
     });
   }
 
   return finalize({
     modelsCount: modelsOutcome.check.status === 'pass' ? modelsOutcome.models.length : null,
-    modelProbed: apiKey ? selectedModel : null,
+    modelProbed: effectiveApiKey ? selectedModel : null,
     modelReturned,
     silentSwapDetected,
     completionLatencyMs,
@@ -1359,10 +1701,10 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     receipt: {
       observed: receiptHeaderNames.size > 0,
       headersFound: Array.from(receiptHeaderNames),
-      receiptId: observedReceiptId,
+      receiptId: receiptState.observedReceiptId,
       signatureValid,
-      modelServed: observedModelServed,
-      upstreamProvider: observedUpstreamProvider,
+      modelServed: receiptState.observedModelServed,
+      upstreamProvider: receiptState.observedUpstreamProvider,
     },
     checkpointTreeSize: checkpointOutcome.treeSize,
   });

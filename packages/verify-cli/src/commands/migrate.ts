@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -89,42 +90,66 @@ export interface MigrateResult {
   readonly nextSteps: readonly string[];
 }
 
-const SECRET_KEY_NAME_RE =
-  /(api[_-]?key|auth[_-]?token|access[_-]?token|secret|password|master[_-]?key|bearer|authorization)/i;
+const STRICT_VAR_REF_RE =
+  /^(?:\$\{[A-Za-z_][A-Za-z0-9_:-]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\{env:[A-Za-z_][A-Za-z0-9_]*\}|os\.environ\/[A-Za-z_][A-Za-z0-9_]*)$/;
 
 const KNOWN_SECRET_VALUE_RE =
   /\b(sk-or-v1-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|wsl_(?:live|test)_[A-Za-z0-9_-]{6,}|gsk_[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{10,}|hf_[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{10,}|xai-[A-Za-z0-9_-]{8,})\b/g;
 
+const SENSITIVE_KEY_ALT =
+  '(?:[A-Za-z0-9_-]*(?:api[_-]?key|master[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret|password|secret|token|authorization))';
+
+const GLOBAL_KV_REDACT_RE = new RegExp(
+  `(["']?${SENSITIVE_KEY_ALT}["']?\\s*[:=]\\s*)(?:"([^"]*)"|'([^']*)'|(\\$\\{[^}\\s]+\\}|\\{env:[^}\\s]+\\}|\\[REDACTED\\]|[^\\s,}\\];#]+))`,
+  'gi',
+);
+
+const QUERY_PARAM_REDACT_RE =
+  /([?&](?:api[_-]?key|master[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret|password|secret|token|key)=)([^&#\s"']+)/gi;
+
+function isStrictVarRef(raw: string): boolean {
+  const trimmed = raw.trim();
+  return STRICT_VAR_REF_RE.test(trimmed);
+}
+
 /**
- * Redacts raw secret tokens and sensitive env/YAML/JSON values so `migrate`
- * stdout and `--json` reports never echo credentials.
+ * Redacts raw secret tokens and sensitive env/YAML/JSON/flow-map/query/userinfo
+ * values globally so `migrate` stdout and `--json` reports never echo credentials.
+ * Only strict variable references (`$VAR`, `${VAR}`, `{env:VAR}`, `os.environ/VAR`) stay visible.
  */
 export function redactSecretsInText(input: string): string {
   let out = input.replace(KNOWN_SECRET_VALUE_RE, '[REDACTED]');
 
-  const envMatch = /^(\s*(?:-\s+)?(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)(.*)$/.exec(out);
-  if (envMatch && envMatch[1] && envMatch[2] && SECRET_KEY_NAME_RE.test(envMatch[2])) {
-    const val = (envMatch[3] ?? '').trim();
-    if (val.length > 0 && !val.startsWith('${') && !val.startsWith('$') && !val.startsWith('{env:')) {
-      return `${envMatch[1]}[REDACTED]`;
-    }
-  }
+  // URL userinfo (https://user:pass@host)
+  out = out.replace(/(https?:\/\/)[^/@\s"']+@/gi, '$1[REDACTED]@');
 
-  const yamlMatch = /^(\s*(?:-\s+)?["']?([A-Za-z_][A-Za-z0-9_-]*)["']?\s*:\s*)(.*)$/.exec(out);
-  if (yamlMatch && yamlMatch[1] && yamlMatch[2] && SECRET_KEY_NAME_RE.test(yamlMatch[2])) {
-    const val = (yamlMatch[3] ?? '').trim();
-    if (
-      val.length > 0 &&
-      !val.startsWith('os.environ/') &&
-      !val.startsWith('${') &&
-      !val.startsWith('$') &&
-      !val.startsWith('{env:')
-    ) {
-      return `${yamlMatch[1]}[REDACTED]`;
-    }
-  }
-
+  // Bearer tokens
   out = out.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]');
+
+  // URL query parameters with sensitive names
+  out = out.replace(QUERY_PARAM_REDACT_RE, (full, prefix: string, value: string) => {
+    if (value === '[REDACTED]' || isStrictVarRef(value)) return full;
+    return `${prefix}[REDACTED]`;
+  });
+
+  // Unanchored global key-value redaction across env lines, YAML, single-line JSON, and flow maps
+  out = out.replace(
+    GLOBAL_KV_REDACT_RE,
+    (
+      full,
+      prefix: string,
+      dqVal: string | undefined,
+      sqVal: string | undefined,
+      bareVal: string | undefined,
+    ) => {
+      const value = dqVal ?? sqVal ?? bareVal ?? '';
+      if (!value || value === '[REDACTED]' || isStrictVarRef(value)) return full;
+      if (dqVal !== undefined) return `${prefix}"[REDACTED]"`;
+      if (sqVal !== undefined) return `${prefix}'[REDACTED]'`;
+      return `${prefix}[REDACTED]`;
+    },
+  );
+
   return out;
 }
 
@@ -191,15 +216,60 @@ async function collectCandidateFiles(rootDir: string): Promise<{
   return { files, skippedSymlinks };
 }
 
-const OPENROUTER_URL_RE = /https?:\/\/openrouter\.ai\/api\/v1\/?/gi;
-const LITELLM_URL_RE =
-  /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?:\/v1)?\/?/gi;
-const OPENROUTER_FREE_MODEL_RE =
-  /\b(?:openrouter\/)?[a-z0-9._-]+\/[a-z0-9._-]+:free\b/gi;
-const LITELLM_OPENROUTER_MODEL_RE =
-  /\bopenrouter\/[a-z0-9._-]+\/[a-z0-9._-]+(?::free)?\b/gi;
+// Trailing `/` is only consumed before delimiters/end so `/chat/completions`, `/models`, etc. stay intact.
+const OPENROUTER_URL_RE =
+  /https?:\/\/openrouter\.ai\/api\/v1(?:\/(?=$|[\s"',#}\]]))?(?=$|\/|[\s"',#}\]])/gi;
 
-function rewriteLine(
+// Never rewrite LiteLLM healthchecks (`:4000/health*`).
+const LITELLM_URL_RE =
+  /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?:\/v1)?(?!\/health\b)(?:\/(?=$|[\s"',#}\]]))?(?=$|\/|[\s"',#}\]])/gi;
+
+const OPENROUTER_FREE_MODEL_RE =
+  /(^|[\s"'=:,[])((?:openrouter\/)?[a-z0-9._-]+\/[a-z0-9._-]+:free|openrouter\/free)(?=$|[\s"',}\]])/gi;
+
+const LITELLM_OPENROUTER_MODEL_RE =
+  /(^|[\s"'=:,[])(openrouter\/(?:[a-z0-9._-]+\/[a-z0-9._-]+(?::free)?|free))(?=$|[\s"',}\]])/gi;
+
+const LITELLM_PROXY_MODEL_VALUE_RE =
+  /^(?:openrouter\/(?:[a-z0-9._-]+\/[a-z0-9._-]+(?::free)?|free)|litellm\/[a-z0-9._/-]+|[a-z0-9._-]+\/[a-z0-9._-]+:free)$/i;
+
+function replaceBaseUrls(raw: string, source: MigrateSource): string {
+  let updated = raw.replace(OPENROUTER_URL_RE, WIRESEAL_MIGRATE_BASE_URL);
+  if (source === 'litellm') {
+    updated = updated.replace(LITELLM_URL_RE, WIRESEAL_MIGRATE_BASE_URL);
+  }
+  return updated;
+}
+
+function isLiteLlmOrOpenRouterBaseUrl(value: string): boolean {
+  return (
+    /https?:\/\/openrouter\.ai\/api\/v1/i.test(value) ||
+    /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?:\/v1)?(?!\/health\b)/i.test(value)
+  );
+}
+
+function replaceFreeModels(
+  raw: string,
+  source: MigrateSource,
+  targetModel: string,
+  litellmTargetModel: string,
+  isYaml: boolean,
+): string {
+  if (source === 'openrouter') {
+    return raw.replace(OPENROUTER_FREE_MODEL_RE, (_m, lead: string) => `${lead}${targetModel}`);
+  }
+  let updated = raw.replace(
+    LITELLM_OPENROUTER_MODEL_RE,
+    (_m, lead: string) => `${lead}${isYaml ? litellmTargetModel : targetModel}`,
+  );
+  updated = updated.replace(
+    OPENROUTER_FREE_MODEL_RE,
+    (_m, lead: string) => `${lead}${isYaml ? litellmTargetModel : targetModel}`,
+  );
+  return updated;
+}
+
+function rewriteNonLitellmLine(
   rawLine: string,
   lineNumber: number,
   fileName: string,
@@ -211,18 +281,13 @@ function rewriteLine(
   const lowerFile = fileName.toLowerCase();
   const isYaml = lowerFile.endsWith('.yaml') || lowerFile.endsWith('.yml');
   const trimmed = rawLine.trim();
+  if (trimmed.startsWith('#') || trimmed.startsWith('//')) return rawLine;
 
-  // Preserve comment lines verbatim.
-  if (trimmed.startsWith('#') || trimmed.startsWith('//')) {
-    return rawLine;
-  }
-
-  // Track BYOK secret preservation without ever altering or echoing the raw value.
   if (
-    (source === 'openrouter' && /^\s*(?:export\s+)?OPENROUTER_API_KEY\s*=/.test(rawLine)) ||
+    (source === 'openrouter' && /^\s*(?:-\s+)?(?:export\s+)?OPENROUTER_API_KEY\s*=/.test(rawLine)) ||
     (source === 'litellm' &&
-      (/^\s*(?:export\s+)?LITELLM_(?:API_KEY|MASTER_KEY)\s*=/.test(rawLine) ||
-        /^\s*(?:export\s+)?OPENROUTER_API_KEY\s*=/.test(rawLine)))
+      (/^\s*(?:-\s+)?(?:export\s+)?LITELLM_(?:API_KEY|MASTER_KEY)\s*=/.test(rawLine) ||
+        /^\s*(?:-\s+)?(?:export\s+)?OPENROUTER_API_KEY\s*=/.test(rawLine)))
   ) {
     changes.push({
       line: lineNumber,
@@ -233,33 +298,7 @@ function rewriteLine(
     return rawLine;
   }
 
-  if (
-    isYaml &&
-    /^\s*["']?(?:api_key|master_key)["']?\s*:/i.test(rawLine) &&
-    (source === 'litellm' || source === 'openrouter')
-  ) {
-    // Only record secret preservation for YAML files that already look like LiteLLM/OpenRouter configs
-    return rawLine;
-  }
-
-  let updated = rawLine;
-
-  // Rewrite provider base URLs
-  const hadOpenRouterUrl = OPENROUTER_URL_RE.test(updated);
-  OPENROUTER_URL_RE.lastIndex = 0;
-  if (hadOpenRouterUrl) {
-    updated = updated.replace(OPENROUTER_URL_RE, WIRESEAL_MIGRATE_BASE_URL);
-  }
-
-  let hadLiteLlmUrl = false;
-  if (source === 'litellm') {
-    hadLiteLlmUrl = LITELLM_URL_RE.test(updated);
-    LITELLM_URL_RE.lastIndex = 0;
-    if (hadLiteLlmUrl) {
-      updated = updated.replace(LITELLM_URL_RE, WIRESEAL_MIGRATE_BASE_URL);
-    }
-  }
-
+  let updated = replaceBaseUrls(rawLine, source);
   if (updated !== rawLine) {
     changes.push({
       line: lineNumber,
@@ -270,47 +309,7 @@ function rewriteLine(
   }
 
   const afterUrlLine = updated;
-
-  // Rewrite model slugs
-  if (source === 'openrouter') {
-    if (OPENROUTER_FREE_MODEL_RE.test(updated)) {
-      OPENROUTER_FREE_MODEL_RE.lastIndex = 0;
-      updated = updated.replace(OPENROUTER_FREE_MODEL_RE, targetModel);
-    }
-  } else {
-    // LiteLLM mode: rewrite `openrouter/...` or `:free` slugs cleanly, and
-    // prefix with `openai/` inside YAML `model:` lines so LiteLLM routes via Wireseal's OpenAI API.
-    if (LITELLM_OPENROUTER_MODEL_RE.test(updated)) {
-      LITELLM_OPENROUTER_MODEL_RE.lastIndex = 0;
-      updated = updated.replace(
-        LITELLM_OPENROUTER_MODEL_RE,
-        isYaml ? litellmTargetModel : targetModel,
-      );
-    } else if (OPENROUTER_FREE_MODEL_RE.test(updated)) {
-      OPENROUTER_FREE_MODEL_RE.lastIndex = 0;
-      updated = updated.replace(
-        OPENROUTER_FREE_MODEL_RE,
-        isYaml ? litellmTargetModel : targetModel,
-      );
-    } else if (
-      isYaml &&
-      /^\s*model\s*:\s*["']?(?:litellm\/|openai\/)?(?!wireseal\/)[A-Za-z0-9._/-]+["']?\s*$/.test(
-        updated,
-      ) &&
-      (lowerFile.includes('litellm') || lowerFile === 'config.yaml')
-    ) {
-      // Only rewrite YAML `model:` inside LiteLLM config files when it targets a proxy/provider model
-      const match = /^(\s*model\s*:\s*)(["']?)([^"'\s]+)\2(\s*)$/.exec(updated);
-      if (match?.[1] && match[3]) {
-        const quote = match[2] ?? '';
-        const val = match[3];
-        if (!val.startsWith('wireseal/') && !val.startsWith('openai/wireseal/')) {
-          updated = `${match[1]}${quote}${litellmTargetModel}${quote}${match[4] ?? ''}`;
-        }
-      }
-    }
-  }
-
+  updated = replaceFreeModels(updated, source, targetModel, litellmTargetModel, isYaml);
   if (updated !== afterUrlLine) {
     changes.push({
       line: lineNumber,
@@ -321,6 +320,294 @@ function rewriteLine(
   }
 
   return updated;
+}
+
+function leadingIndent(line: string): number {
+  let i = 0;
+  while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+  return i;
+}
+
+/**
+ * Indentation-aware migration for `litellm_config.yaml` / `config.yaml`:
+ * - Only rewrites `litellm_params.model` when the block targets OpenRouter, `:free`,
+ *   `litellm/*`, or an OpenRouter/`:4000` `api_base` (leaves `ollama/*`, `anthropic/*`, etc. alone).
+ * - Inserts `api_base: https://api.wireseal.dev/v1` inside `litellm_params:` when rewriting
+ *   a `model:` line to `openai/wireseal/...` in a block that lacks `api_base:`.
+ */
+function migrateLitellmYamlLines(
+  lines: readonly string[],
+  fileName: string,
+  targetModel: string,
+  litellmTargetModel: string,
+  changes: MigrateChangeEntry[],
+): string[] {
+  const output: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i]!;
+    const trimmed = line.trim();
+    if (/^litellm_params\s*:\s*$/.test(trimmed)) {
+      const blockIndent = leadingIndent(line);
+      output.push(line);
+      i++;
+
+      const blockStart = i;
+      while (i < lines.length) {
+        const cur = lines[i]!;
+        const curTrim = cur.trim();
+        if (curTrim === '' || curTrim.startsWith('#')) {
+          i++;
+          continue;
+        }
+        if (leadingIndent(cur) <= blockIndent) break;
+        i++;
+      }
+      const blockLines = lines.slice(blockStart, i);
+
+      let hasApiBase = false;
+      let blockTargetsProxyBase = false;
+      let blockTargetsProxyModel = false;
+      let fieldIndentStr = ' '.repeat(blockIndent + 2);
+
+      for (const bLine of blockLines) {
+        const bTrim = bLine.trim();
+        if (!bTrim || bTrim.startsWith('#')) continue;
+        fieldIndentStr = bLine.slice(0, leadingIndent(bLine));
+        const apiBaseMatch = /^api_base\s*:\s*(.+)$/.exec(bTrim);
+        if (apiBaseMatch?.[1]) {
+          hasApiBase = true;
+          if (isLiteLlmOrOpenRouterBaseUrl(apiBaseMatch[1])) {
+            blockTargetsProxyBase = true;
+          }
+        }
+        const modelMatch = /^model\s*:\s*(["']?)([^"'\s#]+)\1/.exec(bTrim);
+        if (modelMatch?.[2] && LITELLM_PROXY_MODEL_VALUE_RE.test(modelMatch[2])) {
+          blockTargetsProxyModel = true;
+        }
+      }
+
+      const blockIsRelevant = blockTargetsProxyBase || blockTargetsProxyModel;
+      let rewroteModelToWireseal = false;
+      let modelInsertIndex = -1;
+
+      for (let offset = 0; offset < blockLines.length; offset++) {
+        const bLine = blockLines[offset]!;
+        const lineNum = blockStart + offset + 1;
+        const bTrim = bLine.trim();
+        if (!blockIsRelevant || !bTrim || bTrim.startsWith('#')) {
+          output.push(bLine);
+          continue;
+        }
+
+        if (/^api_key\s*:/i.test(bTrim)) {
+          changes.push({
+            line: lineNum,
+            kind: 'secret-preserved',
+            before: redactSecretsInText(bLine),
+            after: `${redactSecretsInText(bLine)} (preserved untouched; 0% BYOK markup)`,
+          });
+          output.push(bLine);
+          continue;
+        }
+
+        let updated = bLine;
+        const apiBaseLineMatch = /^(\s*api_base\s*:\s*)(.+)$/.exec(updated);
+        if (apiBaseLineMatch?.[1] && apiBaseLineMatch[2]) {
+          const rewritten = replaceBaseUrls(updated, 'litellm');
+          if (rewritten !== updated) {
+            changes.push({
+              line: lineNum,
+              kind: 'base-url',
+              before: redactSecretsInText(updated),
+              after: redactSecretsInText(rewritten),
+            });
+            updated = rewritten;
+          }
+        }
+
+        const modelLineMatch = /^(\s*model\s*:\s*)(["']?)([^"'\s#]+)\2(.*)$/.exec(updated);
+        if (modelLineMatch?.[1] && modelLineMatch[3]) {
+          const quote = modelLineMatch[2] ?? '';
+          const val = modelLineMatch[3];
+          const shouldRewriteModel =
+            !val.startsWith('wireseal/') &&
+            !val.startsWith('openai/wireseal/') &&
+            (LITELLM_PROXY_MODEL_VALUE_RE.test(val) || blockTargetsProxyBase);
+          if (shouldRewriteModel) {
+            const rewritten = `${modelLineMatch[1]}${quote}${litellmTargetModel}${quote}${modelLineMatch[4] ?? ''}`;
+            changes.push({
+              line: lineNum,
+              kind: 'model',
+              before: redactSecretsInText(updated),
+              after: redactSecretsInText(rewritten),
+            });
+            updated = rewritten;
+            rewroteModelToWireseal = true;
+            modelInsertIndex = output.length + 1;
+          }
+        }
+
+        output.push(updated);
+      }
+
+      if (rewroteModelToWireseal && !hasApiBase && modelInsertIndex >= 0) {
+        const apiBaseLine = `${fieldIndentStr}api_base: ${WIRESEAL_MIGRATE_BASE_URL}`;
+        output.splice(modelInsertIndex, 0, apiBaseLine);
+        changes.push({
+          line: blockStart + 1,
+          kind: 'base-url',
+          before: '(missing api_base)',
+          after: apiBaseLine,
+        });
+      }
+      continue;
+    }
+
+    output.push(
+      rewriteNonLitellmLine(
+        line,
+        i + 1,
+        fileName,
+        'litellm',
+        targetModel,
+        litellmTargetModel,
+        changes,
+      ),
+    );
+    i++;
+  }
+
+  return output;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isFreeModelString(val: string, source: MigrateSource): boolean {
+  if (/^openrouter\/free$/i.test(val)) return true;
+  if (/^(?:openrouter\/)?[a-z0-9._-]+\/[a-z0-9._-]+:free$/i.test(val)) return true;
+  if (source === 'litellm' && /^openrouter\/[a-z0-9._-]+\/[a-z0-9._-]+$/i.test(val)) return true;
+  return false;
+}
+
+/**
+ * Structurally migrates valid JSON configs so multiple `*:free` keys inside a
+ * `models` object deduplicate cleanly instead of emitting duplicate object keys,
+ * and OpenCode `<providerId>/...` prefixes stay valid.
+ */
+function migrateJsonContent(
+  raw: string,
+  source: MigrateSource,
+  targetModel: string,
+  changes: MigrateChangeEntry[],
+): string | null {
+  let root: unknown;
+  try {
+    root = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isPlainObject(root) && !Array.isArray(root)) return null;
+
+  const indentMatch = /^\{\r?\n([ \t]+)/.exec(raw);
+  const indent = indentMatch?.[1] ?? '  ';
+  const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+  const hadTrailingNewline = raw.endsWith('\n');
+
+  const providerIds = new Set<string>();
+  if (isPlainObject(root) && isPlainObject(root['provider'])) {
+    for (const pid of Object.keys(root['provider'])) {
+      providerIds.add(pid);
+    }
+  }
+
+  const transformNode = (node: unknown, keyPath: string[]): unknown => {
+    if (typeof node === 'string') {
+      const parentKey = keyPath[keyPath.length - 1] ?? '';
+      const urlUpdated = replaceBaseUrls(node, source);
+      if (urlUpdated !== node) {
+        changes.push({
+          line: 1,
+          kind: 'base-url',
+          before: redactSecretsInText(`"${parentKey}": "${node}"`),
+          after: redactSecretsInText(`"${parentKey}": "${urlUpdated}"`),
+        });
+        return urlUpdated;
+      }
+
+      // Preserve OpenCode `<providerId>/` prefix when rewriting `model` at root or matching provider
+      if (keyPath.length === 1 && parentKey === 'model') {
+        const slashIdx = node.indexOf('/');
+        if (slashIdx > 0) {
+          const maybeProvider = node.slice(0, slashIdx);
+          const rest = node.slice(slashIdx + 1);
+          if (providerIds.has(maybeProvider) && isFreeModelString(rest, source)) {
+            const rewritten = `${maybeProvider}/${targetModel}`;
+            changes.push({
+              line: 1,
+              kind: 'model',
+              before: `"${parentKey}": "${node}"`,
+              after: `"${parentKey}": "${rewritten}"`,
+            });
+            return rewritten;
+          }
+        }
+      }
+
+      if (isFreeModelString(node, source)) {
+        changes.push({
+          line: 1,
+          kind: 'model',
+          before: `"${parentKey}": "${node}"`,
+          after: `"${parentKey}": "${targetModel}"`,
+        });
+        return targetModel;
+      }
+      return node;
+    }
+
+    if (Array.isArray(node)) {
+      return node.map((item, idx) => transformNode(item, [...keyPath, String(idx)]));
+    }
+
+    if (isPlainObject(node)) {
+      const isModelsMap = keyPath[keyPath.length - 1] === 'models';
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(node)) {
+        const transformedVal = transformNode(v, [...keyPath, k]);
+        if (isModelsMap && isFreeModelString(k, source)) {
+          if (!Object.prototype.hasOwnProperty.call(next, targetModel)) {
+            next[targetModel] = transformedVal;
+            changes.push({
+              line: 1,
+              kind: 'model',
+              before: `"${k}"`,
+              after: `"${targetModel}"`,
+            });
+          } else {
+            changes.push({
+              line: 1,
+              kind: 'model',
+              before: `"${k}" (duplicate free-slug key)`,
+              after: `deduplicated into "${targetModel}"`,
+            });
+          }
+          continue;
+        }
+        next[k] = transformedVal;
+      }
+      return next;
+    }
+
+    return node;
+  };
+
+  const transformed = transformNode(root, []);
+  const serialized = JSON.stringify(transformed, null, indent).replace(/\n/g, eol);
+  return hadTrailingNewline ? `${serialized}${eol}` : serialized;
 }
 
 function fileLooksRelevantForSource(
@@ -335,6 +622,7 @@ function fileLooksRelevantForSource(
       /\bOPENROUTER_API_KEY\b/.test(content) ||
       /\bOPENROUTER_BASE_URL\b/.test(content) ||
       /\bOPENROUTER_API_BASE\b/.test(content) ||
+      /\bopenrouter\/free\b/i.test(content) ||
       /[a-z0-9._-]+\/[a-z0-9._-]+:free\b/i.test(content)
     );
   }
@@ -345,6 +633,59 @@ function fileLooksRelevantForSource(
     (lowerFile === 'config.yaml' && /\b(?:model_list|litellm_params)\s*:/.test(content)) ||
     (lowerFile.includes('compose') && /litellm/i.test(content))
   );
+}
+
+async function readRegularFileNoFollow(filePath: string): Promise<{
+  readonly content: string;
+  readonly size: number;
+} | null> {
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, openFlags);
+    const stat = await handle.stat();
+    if (!stat.isFile()) return null;
+    if (stat.size > MAX_FILE_BYTES) return { content: '', size: stat.size };
+    const content = await handle.readFile('utf8');
+    return { content, size: stat.size };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') return null;
+    throw err;
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+async function writeRegularFileNoFollow(
+  filePath: string,
+  content: string,
+  force0600: boolean,
+): Promise<boolean> {
+  const openFlags = fsConstants.O_WRONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(filePath, openFlags);
+    const stat = await handle.stat();
+    if (!stat.isFile()) return false;
+    if (force0600) {
+      await handle.chmod(0o600);
+    }
+    await handle.truncate(0);
+    await handle.writeFile(content, 'utf8');
+    return true;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') return false;
+    throw err;
+  } finally {
+    if (handle) await handle.close().catch(() => {});
+  }
+}
+
+function quoteShellArg(value: string): string {
+  if (/^[A-Za-z0-9._/-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 export async function runMigrate(options: MigrateCommandOptions): Promise<MigrateResult> {
@@ -413,67 +754,79 @@ export async function runMigrate(options: MigrateCommandOptions): Promise<Migrat
   for (const filePath of candidates) {
     scannedFiles++;
     const fileName = path.basename(filePath);
+    const lowerFile = fileName.toLowerCase();
     const relativePath = path.relative(rootDir, filePath);
 
-    let stat;
+    let readResult: { readonly content: string; readonly size: number } | null;
     try {
-      stat = await fs.lstat(filePath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        fileResults.push({
-          filePath,
-          relativePath,
-          action: 'skipped-symlink',
-          written: false,
-          changes: [],
-        });
-        continue;
-      }
-      if (stat.size > MAX_FILE_BYTES) {
-        fileResults.push({
-          filePath,
-          relativePath,
-          action: 'skipped-large',
-          written: false,
-          changes: [],
-        });
-        continue;
-      }
+      readResult = await readRegularFileNoFollow(filePath);
     } catch (err) {
-      errors.push(`Failed to inspect ${relativePath}: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(
+        `Failed to read ${relativePath}: ${err instanceof Error ? err.message : String(err)}`,
+      );
       continue;
     }
 
-    let raw: string;
-    try {
-      raw = await fs.readFile(filePath, 'utf8');
-    } catch (err) {
-      errors.push(`Failed to read ${relativePath}: ${err instanceof Error ? err.message : String(err)}`);
+    if (readResult === null) {
+      fileResults.push({
+        filePath,
+        relativePath,
+        action: 'skipped-symlink',
+        written: false,
+        changes: [],
+      });
+      continue;
+    }
+    if (readResult.size > MAX_FILE_BYTES) {
+      fileResults.push({
+        filePath,
+        relativePath,
+        action: 'skipped-large',
+        written: false,
+        changes: [],
+      });
       continue;
     }
 
+    const raw = readResult.content;
     if (!fileLooksRelevantForSource(fileName, raw, options.from)) {
       continue;
     }
 
     matchedFiles++;
-    const eol = raw.includes('\r\n') ? '\r\n' : '\n';
-    const lines = raw.split(/\r?\n/);
     const changes: MigrateChangeEntry[] = [];
-    const updatedLines = lines.map((line, index) =>
-      rewriteLine(
-        line,
-        index + 1,
-        fileName,
-        options.from,
-        targetModel,
-        litellmTargetModel,
-        changes,
-      ),
-    );
-    const updatedContent = updatedLines.join(eol);
-    const contentChanged = updatedContent !== raw;
+    let updatedContent: string;
 
-    if (!contentChanged) {
+    const jsonMigrated = lowerFile.endsWith('.json')
+      ? migrateJsonContent(raw, options.from, targetModel, changes)
+      : null;
+
+    if (jsonMigrated !== null) {
+      updatedContent = jsonMigrated;
+    } else {
+      const eol = raw.includes('\r\n') ? '\r\n' : '\n';
+      const lines = raw.split(/\r?\n/);
+      const isLitellmYaml =
+        options.from === 'litellm' &&
+        (lowerFile.endsWith('.yaml') || lowerFile.endsWith('.yml')) &&
+        (lowerFile.includes('litellm') || lowerFile === 'config.yaml');
+      const updatedLines = isLitellmYaml
+        ? migrateLitellmYamlLines(lines, fileName, targetModel, litellmTargetModel, changes)
+        : lines.map((line, index) =>
+            rewriteNonLitellmLine(
+              line,
+              index + 1,
+              fileName,
+              options.from,
+              targetModel,
+              litellmTargetModel,
+              changes,
+            ),
+          );
+      updatedContent = updatedLines.join(eol);
+    }
+
+    if (updatedContent === raw) {
       fileResults.push({
         filePath,
         relativePath,
@@ -488,8 +841,9 @@ export async function runMigrate(options: MigrateCommandOptions): Promise<Migrat
     let written = false;
     if (apply) {
       try {
-        const preWriteStat = await fs.lstat(filePath);
-        if (preWriteStat.isSymbolicLink() || !preWriteStat.isFile()) {
+        backupPath = await createConfigBackup(homeDir, filePath, raw);
+        const wrote = await writeRegularFileNoFollow(filePath, updatedContent, isDotEnvFile(fileName));
+        if (!wrote) {
           fileResults.push({
             filePath,
             relativePath,
@@ -499,16 +853,12 @@ export async function runMigrate(options: MigrateCommandOptions): Promise<Migrat
           });
           continue;
         }
-        backupPath = await createConfigBackup(homeDir, filePath, raw);
-        const mode = isDotEnvFile(fileName) ? 0o600 : preWriteStat.mode & 0o777;
-        await fs.writeFile(filePath, updatedContent, { encoding: 'utf8', mode });
-        if (isDotEnvFile(fileName)) {
-          await fs.chmod(filePath, 0o600);
-        }
         written = true;
         modifiedFiles++;
       } catch (err) {
-        errors.push(`Failed to migrate ${relativePath}: ${err instanceof Error ? err.message : String(err)}`);
+        errors.push(
+          `Failed to migrate ${relativePath}: ${err instanceof Error ? err.message : String(err)}`,
+        );
         continue;
       }
     } else {
@@ -599,13 +949,11 @@ export function formatMigrateResult(result: MigrateResult, noColor?: boolean): s
 
   lines.push(formatDivider(s));
   if (result.dryRun && result.modifiedFiles > 0) {
-    lines.push(
-      formatKvLine(
-        s,
-        'Apply Changes',
-        `npx @wireseal/cli migrate --from ${result.from} --path ${result.rootDir} --apply`,
-      ),
-    );
+    const flags = [`--from ${result.from}`, `--path ${quoteShellArg(result.rootDir)}`];
+    if (result.zdr) flags.push('--zdr');
+    if (result.redact) flags.push('--redact');
+    flags.push('--apply');
+    lines.push(formatKvLine(s, 'Apply Changes', `npx @wireseal/cli migrate ${flags.join(' ')}`));
   }
   lines.push(formatKvLine(s, 'Next Steps', result.nextSteps.join('  ·  ')));
   lines.push(

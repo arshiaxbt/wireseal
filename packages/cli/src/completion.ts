@@ -21,6 +21,7 @@ const authenticated = [...endpoint, '--api-key', '--key'];
 const common = [...authenticated, '--json'];
 const flags: Record<string, string[]> = {
   login: [...common, '--no-open'],
+  keys: [...endpoint, '--no-open', '--json'],
   init: [
     ...common, '--web-url', '--client', '--model', '--never-stop', '--no-never-stop',
     '--redact', '--online', '--compact', '--cache', '--fast', '--fallback',

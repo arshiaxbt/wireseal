@@ -18,6 +18,8 @@ function field(line: string) {
   return { prefix: match[1]!, key: match[2]!, value, comment: raw.slice(value.length) };
 }
 
+export { field as parseYamlField };
+
 interface Updates {
   [key: string]: string | undefined | Updates;
 }

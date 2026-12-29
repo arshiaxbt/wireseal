@@ -23,6 +23,95 @@ afterEach(async () => {
 });
 
 describe('wireseal migrate', () => {
+  it.each(['config.yaml', 'config.yml', 'litellm.yaml'])(
+    'edits only direct LiteLLM parameters and preserves comments and nested templates in %s', async name => {
+      const cwd = await makeTempDir('wireseal-nested-');
+      const file = path.join(cwd, name);
+      const lines = [
+        'model_list:',
+        '  - model_name: paid',
+        '    litellm_params:',
+        '      model: anthropic/claude',
+        '      metadata:',
+        '        api_base: http://litellm:4000',
+        '        model: openrouter/free',
+        '  - model_name: alias',
+        '    litellm_params: # keep',
+        '      model: "openrouter/free" # openrouter/free',
+        '      metadata:',
+        '        model: other/nested',
+        '        api_base: https://openrouter.ai/api/v1',
+        '  - model_name: other',
+        '    litellm_params:',
+        '      model: openrouter/free',
+        '      headers:',
+        '        nested: true',
+        '  - model_name: local',
+        '    litellm_params:',
+        '      model: ollama/local',
+        '      api_base: http://localhost:4000/v1/health/readiness',
+        '',
+      ];
+      await fs.writeFile(file, lines.join('\r\n'));
+      const migrate = () => runMigrate({ from: 'litellm', cwd, homeDir: cwd, apply: true });
+      expect((await migrate()).modifiedFiles).toBe(1);
+      const base = '      api_base: https://api.wireseal.dev/v1';
+      lines.splice(15, 1, '      model: openai/wireseal/never-stop', base);
+      lines.splice(9, 1, '      model: "openai/wireseal/never-stop" # openrouter/free', base);
+      expect(await fs.readFile(file, 'utf8')).toBe(lines.join('\r\n'));
+      expect((await migrate()).modifiedFiles).toBe(0);
+    },
+  );
+
+  it('resolves a relative migration path under the supplied cwd and rejects empty paths', async () => {
+    const cwd = await makeTempDir('wireseal-relative-');
+    await fs.mkdir(path.join(cwd, 'client'));
+    const opts = { from: 'litellm' as const, homeDir: cwd, cwd };
+    const res = await runMigrate({ ...opts, path: 'client' });
+    expect(res.rootDir).toBe(path.join(cwd, 'client'));
+    await expect(runMigrate({ ...opts, path: '  ' })).rejects.toThrow(/path/i);
+  });
+
+  it('leaves explicit third-party bases and block-scalar model expressions intact', async () => {
+    const cwd = await makeTempDir('wireseal-base-');
+    const file = path.join(cwd, 'config.yaml');
+    const raw = [
+      'model_list:', '  - model_name: local', '    litellm_params:',
+      '      api_base: https://custom.example.test/v1', '      model: openrouter/free',
+      '  - model_name: folded', '    litellm_params:', '      api_base: http://litellm:4000',
+      '      model: >-', '        openrouter/free', '',
+    ].join('\n');
+    await fs.writeFile(file, raw);
+    const result = await runMigrate({ from: 'litellm', cwd, homeDir: cwd, apply: true });
+    expect(result.modifiedFiles).toBe(0);
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
+  it('preserves every unrelated key and avoids reformatting JSON with no changes', async () => {
+    const cwd = await makeTempDir('wireseal-format-');
+    const unchanged = path.join(cwd, 'settings.json');
+    const raw = '{"note":"openrouter/free is an example","enabled":true}';
+    await fs.writeFile(unchanged, raw);
+    const changed = path.join(cwd, 'models.json');
+    await fs.writeFile(changed, '{"model":"openrouter/free","__proto__":{"setting":"keep"}}');
+    const result = await runMigrate({ from: 'openrouter', cwd, homeDir: cwd, apply: true });
+    expect(result.modifiedFiles).toBe(1);
+    expect(await fs.readFile(unchanged, 'utf8')).toBe(raw);
+    expect(JSON.parse(await fs.readFile(changed, 'utf8'))).toEqual({
+      model: 'wireseal/never-stop', ['__proto__']: { setting: 'keep' },
+    });
+  });
+
+  it('leaves malformed JSON untouched instead of falling back to line replacement', async () => {
+    const cwd = await makeTempDir('wireseal-broken-');
+    const file = path.join(cwd, 'opencode.json');
+    const raw = '{"model":"openrouter/free"';
+    await fs.writeFile(file, raw);
+    const result = await runMigrate({ from: 'openrouter', cwd, homeDir: cwd, apply: true });
+    expect(result).toMatchObject({ ok: false, modifiedFiles: 0 });
+    expect(await fs.readFile(file, 'utf8')).toBe(raw);
+  });
+
   it('redacts secrets globally across env, YAML, flow maps, single-line JSON, query params, and URL userinfo while keeping strict var refs (H4)', () => {
     expect(redactSecretsInText(`OPENROUTER_API_KEY=${FAKE_OR_KEY}`)).toBe(
       'OPENROUTER_API_KEY=[REDACTED]',

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createConfigBackup } from '../lib/backup.js';
+import { parseYamlField } from '../lib/init-yaml.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
 export const SUPPORTED_MIGRATE_SOURCES = ['openrouter', 'litellm'] as const;
@@ -222,7 +223,7 @@ const OPENROUTER_URL_RE =
 
 // Never rewrite LiteLLM healthchecks (`:4000/health*`).
 const LITELLM_URL_RE =
-  /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?:\/v1)?(?!\/health\b)(?:\/(?=$|[\s"',#}\]]))?(?=$|\/|[\s"',#}\]])/gi;
+  /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?!(?:\/v1)?\/health)(?:\/v1)?(?:\/(?=$|[\s"',#}\]]))?(?=$|\/|[\s"',#}\]])/gi;
 
 const OPENROUTER_FREE_MODEL_RE =
   /(^|[\s"'=:,[])((?:openrouter\/)?[a-z0-9._-]+\/[a-z0-9._-]+:free|openrouter\/free)(?=$|[\s"',}\]])/gi;
@@ -239,13 +240,6 @@ function replaceBaseUrls(raw: string, source: MigrateSource): string {
     updated = updated.replace(LITELLM_URL_RE, WIRESEAL_MIGRATE_BASE_URL);
   }
   return updated;
-}
-
-function isLiteLlmOrOpenRouterBaseUrl(value: string): boolean {
-  return (
-    /https?:\/\/openrouter\.ai\/api\/v1/i.test(value) ||
-    /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000(?:\/v1)?(?!\/health\b)/i.test(value)
-  );
 }
 
 function replaceFreeModels(
@@ -347,121 +341,78 @@ function migrateLitellmYamlLines(
 
   while (i < lines.length) {
     const line = lines[i]!;
-    const trimmed = line.trim();
-    if (/^litellm_params\s*:\s*$/.test(trimmed)) {
-      const blockIndent = leadingIndent(line);
+    const header = line.replace(/^(\s*)-(?=\s)/, '$1 ');
+    const entry = parseYamlField(header);
+    if (entry?.key === 'litellm_params') {
+      const blockIndent = leadingIndent(header);
       output.push(line);
       i++;
-
       const blockStart = i;
       while (i < lines.length) {
         const cur = lines[i]!;
-        const curTrim = cur.trim();
-        if (curTrim === '' || curTrim.startsWith('#')) {
-          i++;
-          continue;
-        }
-        if (leadingIndent(cur) <= blockIndent) break;
+        if (cur.trim() && !cur.trimStart().startsWith('#') && leadingIndent(cur) <= blockIndent) break;
         i++;
       }
-      const blockLines = lines.slice(blockStart, i);
-
-      let hasApiBase = false;
-      let blockTargetsProxyBase = false;
-      let blockTargetsProxyModel = false;
-      let fieldIndentStr = ' '.repeat(blockIndent + 2);
-
-      for (const bLine of blockLines) {
-        const bTrim = bLine.trim();
-        if (!bTrim || bTrim.startsWith('#')) continue;
-        fieldIndentStr = bLine.slice(0, leadingIndent(bLine));
-        const apiBaseMatch = /^api_base\s*:\s*(.+)$/.exec(bTrim);
-        if (apiBaseMatch?.[1]) {
-          hasApiBase = true;
-          if (isLiteLlmOrOpenRouterBaseUrl(apiBaseMatch[1])) {
-            blockTargetsProxyBase = true;
-          }
-        }
-        const modelMatch = /^model\s*:\s*(["']?)([^"'\s#]+)\1/.exec(bTrim);
-        if (modelMatch?.[2] && LITELLM_PROXY_MODEL_VALUE_RE.test(modelMatch[2])) {
-          blockTargetsProxyModel = true;
-        }
+      const block = lines.slice(blockStart, i);
+      const first = block.find(child => child.trim() && !child.trimStart().startsWith('#'));
+      // Flow maps, anchors and nested data are not safe to edit as block scalars.
+      if (entry.value || !first) {
+        for (const child of block) output.push(child);
+        continue;
       }
+      const width = leadingIndent(first);
+      const fields = block.map(child => leadingIndent(child) === width ? parseYamlField(child) : null);
+      const base = fields.find(f => f?.key === 'api_base');
+      const model = fields.find(f => f?.key === 'model');
+      const simpleModel = model?.value.match(/^(["']?)([\w][\w.:/-]*)\1\s*$/);
+      const slug = simpleModel?.[2];
+      const proxyBase = !!base && replaceBaseUrls(base.value, 'litellm') !== base.value;
+      const proxyModel = !!slug && LITELLM_PROXY_MODEL_VALUE_RE.test(slug);
+      const currentBase = base?.value.trim().replace(/^["']|["']$/g, '').replace(/\/$/, '');
+      if ((model && !slug) || (base && !proxyBase && currentBase !== WIRESEAL_MIGRATE_BASE_URL)) {
+        for (const child of block) output.push(child);
+        continue;
+      }
+      const changeModel = !!slug && !/^(?:openai\/)?wireseal\//.test(slug) && (proxyBase || proxyModel);
 
-      const blockIsRelevant = blockTargetsProxyBase || blockTargetsProxyModel;
-      let rewroteModelToWireseal = false;
-      let modelInsertIndex = -1;
-
-      for (let offset = 0; offset < blockLines.length; offset++) {
-        const bLine = blockLines[offset]!;
+      for (let offset = 0; offset < block.length; offset++) {
+        const original = block[offset]!;
+        const field = fields[offset];
         const lineNum = blockStart + offset + 1;
-        const bTrim = bLine.trim();
-        if (!blockIsRelevant || !bTrim || bTrim.startsWith('#')) {
-          output.push(bLine);
+        if (!field || (!proxyBase && !proxyModel)) {
+          output.push(original);
           continue;
         }
-
-        if (/^api_key\s*:/i.test(bTrim)) {
-          changes.push({
-            line: lineNum,
-            kind: 'secret-preserved',
-            before: redactSecretsInText(bLine),
-            after: `${redactSecretsInText(bLine)} (preserved untouched; 0% BYOK markup)`,
-          });
-          output.push(bLine);
+        if (field.key === 'api_key') {
+          const preview = redactSecretsInText(original);
+          changes.push({ line: lineNum, kind: 'secret-preserved', before: preview, after: preview + ' (preserved)' });
+        }
+        const updateModel = field === model && changeModel;
+        const updateBase = field === base && proxyBase;
+        if (!updateModel && !updateBase) {
+          output.push(original);
           continue;
         }
-
-        let updated = bLine;
-        const apiBaseLineMatch = /^(\s*api_base\s*:\s*)(.+)$/.exec(updated);
-        if (apiBaseLineMatch?.[1] && apiBaseLineMatch[2]) {
-          const rewritten = replaceBaseUrls(updated, 'litellm');
-          if (rewritten !== updated) {
-            changes.push({
-              line: lineNum,
-              kind: 'base-url',
-              before: redactSecretsInText(updated),
-              after: redactSecretsInText(rewritten),
-            });
-            updated = rewritten;
-          }
-        }
-
-        const modelLineMatch = /^(\s*model\s*:\s*)(["']?)([^"'\s#]+)\2(.*)$/.exec(updated);
-        if (modelLineMatch?.[1] && modelLineMatch[3]) {
-          const quote = modelLineMatch[2] ?? '';
-          const val = modelLineMatch[3];
-          const shouldRewriteModel =
-            !val.startsWith('wireseal/') &&
-            !val.startsWith('openai/wireseal/') &&
-            (LITELLM_PROXY_MODEL_VALUE_RE.test(val) || blockTargetsProxyBase);
-          if (shouldRewriteModel) {
-            const rewritten = `${modelLineMatch[1]}${quote}${litellmTargetModel}${quote}${modelLineMatch[4] ?? ''}`;
-            changes.push({
-              line: lineNum,
-              kind: 'model',
-              before: redactSecretsInText(updated),
-              after: redactSecretsInText(rewritten),
-            });
-            updated = rewritten;
-            rewroteModelToWireseal = true;
-            modelInsertIndex = output.length + 1;
-          }
-        }
-
+        const value = updateModel
+          ? field.value.replace(slug!, litellmTargetModel)
+          : replaceBaseUrls(field.value, 'litellm');
+        const updated = field.prefix + value + field.comment;
         output.push(updated);
-      }
-
-      if (rewroteModelToWireseal && !hasApiBase && modelInsertIndex >= 0) {
-        const apiBaseLine = `${fieldIndentStr}api_base: ${WIRESEAL_MIGRATE_BASE_URL}`;
-        output.splice(modelInsertIndex, 0, apiBaseLine);
         changes.push({
-          line: blockStart + 1,
-          kind: 'base-url',
-          before: '(missing api_base)',
-          after: apiBaseLine,
+          line: lineNum, kind: updateModel ? 'model' : 'base-url',
+          before: redactSecretsInText(original), after: redactSecretsInText(updated),
         });
+        if (updateModel && !base) {
+          const added = original.slice(0, width) + 'api_base: ' + WIRESEAL_MIGRATE_BASE_URL;
+          output.push(added);
+          changes.push({ line: lineNum, kind: 'base-url', before: '(missing api_base)', after: added });
+        }
       }
+      continue;
+    }
+    if (entry?.key === 'model_name') {
+      output.push(line);
+      i++;
       continue;
     }
 
@@ -575,7 +526,7 @@ function migrateJsonContent(
 
     if (isPlainObject(node)) {
       const isModelsMap = keyPath[keyPath.length - 1] === 'models';
-      const next: Record<string, unknown> = {};
+      const next: Record<string, unknown> = Object.create(null);
       for (const [k, v] of Object.entries(node)) {
         const transformedVal = transformNode(v, [...keyPath, k]);
         if (isModelsMap && isFreeModelString(k, source)) {
@@ -606,6 +557,7 @@ function migrateJsonContent(
   };
 
   const transformed = transformNode(root, []);
+  if (changes.length === 0) return raw;
   const serialized = JSON.stringify(transformed, null, indent).replace(/\n/g, eol);
   return hadTrailingNewline ? `${serialized}${eol}` : serialized;
 }
@@ -630,7 +582,7 @@ function fileLooksRelevantForSource(
     lowerFile.includes('litellm') ||
     /\bLITELLM_/i.test(content) ||
     /http:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|litellm):4000/i.test(content) ||
-    (lowerFile === 'config.yaml' && /\b(?:model_list|litellm_params)\s*:/.test(content)) ||
+    (/^config\.ya?ml$/.test(lowerFile) && /\b(?:model_list|litellm_params)\s*:/.test(content)) ||
     (lowerFile.includes('compose') && /litellm/i.test(content))
   );
 }
@@ -703,7 +655,8 @@ export async function runMigrate(options: MigrateCommandOptions): Promise<Migrat
   const zdr = options.zdr === true;
   const redact = options.redact === true;
   const env = options.env ?? process.env;
-  const rootDir = path.resolve(options.path ?? options.cwd ?? process.cwd());
+  if (options.path !== undefined && !options.path.trim()) throw new Error('Missing migration --path.');
+  const rootDir = path.resolve(options.cwd ?? process.cwd(), options.path ?? '.');
   const homeDir = path.resolve(options.homeDir ?? env.HOME ?? env.USERPROFILE ?? os.homedir());
   const targetModel = buildTargetModelSlug({ zdr, redact });
   const litellmTargetModel = buildTargetModelSlug({ zdr, redact, litellmOpenAiPrefix: true });
@@ -803,13 +756,16 @@ export async function runMigrate(options: MigrateCommandOptions): Promise<Migrat
 
     if (jsonMigrated !== null) {
       updatedContent = jsonMigrated;
+    } else if (lowerFile.endsWith('.json')) {
+      errors.push(`Skipped ${relativePath}: expected a valid JSON object or array.`);
+      continue;
     } else {
       const eol = raw.includes('\r\n') ? '\r\n' : '\n';
       const lines = raw.split(/\r?\n/);
       const isLitellmYaml =
         options.from === 'litellm' &&
         (lowerFile.endsWith('.yaml') || lowerFile.endsWith('.yml')) &&
-        (lowerFile.includes('litellm') || lowerFile === 'config.yaml');
+        (lowerFile.includes('litellm') || /^config\.ya?ml$/.test(lowerFile));
       const updatedLines = isLitellmYaml
         ? migrateLitellmYamlLines(lines, fileName, targetModel, litellmTargetModel, changes)
         : lines.map((line, index) =>

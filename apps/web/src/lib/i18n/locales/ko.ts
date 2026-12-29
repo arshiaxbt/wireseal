@@ -110,6 +110,8 @@ export const ko: Messages = {
     sortTop: '추천순',
     sortSpeed: '속도순',
     sortContext: '컨텍스트순',
+    sortedAscending: '오름차순 정렬',
+    sortedDescending: '내림차순 정렬',
     colModel: '모델',
     colPools: '풀',
     showMoreBrand: '+{count}개 더보기',

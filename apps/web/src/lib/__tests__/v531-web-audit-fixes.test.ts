@@ -655,7 +655,8 @@ describe('v5.3.1 Web Portal Security, Analytics, OG, i18n, SEO & OpenAPI Fixes',
       );
       expect(beamSrc).toContain('min-w-max');
       expect(beamSrc).toContain('sr-only @lg/catalog:not-sr-only');
-      expect(beamSrc).toContain('(sorted ascending)');
+      expect(beamSrc).toContain('t.home.sortedAscending');
+      expect(beamSrc).toContain('t.home.sortedDescending');
 
       const disclosureSrc = readFileSync(
         path.join(WEB_ROOT, 'src/components/minimal-disclosure.tsx'),
@@ -668,7 +669,7 @@ describe('v5.3.1 Web Portal Security, Analytics, OG, i18n, SEO & OpenAPI Fixes',
         path.join(WEB_ROOT, 'src/components/kyoto-lab.tsx'),
         'utf8',
       );
-      expect(kyotoLabSrc).toContain('aria-label={`Inspect UTF-8 ${char} (${label})`}');
+      expect(kyotoLabSrc).toContain('aria-label={`Inspect UTF-8 ${char} ${label}`}');
     });
   });
 });

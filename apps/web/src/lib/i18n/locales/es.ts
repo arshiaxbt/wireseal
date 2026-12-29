@@ -111,6 +111,8 @@ export const es: Messages = {
     sortTop: 'Top',
     sortSpeed: 'Velocidad',
     sortContext: 'Contexto',
+    sortedAscending: 'orden ascendente',
+    sortedDescending: 'orden descendente',
     colModel: 'Modelo',
     colPools: 'Pools',
     showMoreBrand: '+{count} más',

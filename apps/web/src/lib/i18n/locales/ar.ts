@@ -110,6 +110,8 @@ export const ar: Messages = {
     sortTop: 'الأفضل',
     sortSpeed: 'السرعة',
     sortContext: 'السياق',
+    sortedAscending: 'مرتّب تصاعديًا',
+    sortedDescending: 'مرتّب تنازليًا',
     colModel: 'النموذج',
     colPools: 'المجموعات',
     showMoreBrand: '+{count} إضافي',

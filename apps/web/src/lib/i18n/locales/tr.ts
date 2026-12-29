@@ -110,6 +110,8 @@ export const tr: Messages = {
     sortTop: 'Öne Çıkan',
     sortSpeed: 'Hız',
     sortContext: 'Bağlam',
+    sortedAscending: 'artan sırada',
+    sortedDescending: 'azalan sırada',
     colModel: 'Model',
     colPools: 'Havuzlar',
     showMoreBrand: '+{count} daha',

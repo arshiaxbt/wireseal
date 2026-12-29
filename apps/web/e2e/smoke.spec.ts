@@ -8,6 +8,8 @@ const SMOKE_ROUTES = [
   '/keys',
   '/connect',
   '/verify',
+  '/kyoto',
+  '/developers/reference',
   '/observatory',
   '/free-tts-api',
   '/free/deepseek-api',
@@ -18,7 +20,7 @@ async function runOptionalAxeScan(page: Page, route: string): Promise<void> {
     const axeMod = await import('@axe-core/playwright');
     const AxeBuilder = axeMod.default;
     const results = await new AxeBuilder({ page })
-      .withTags(['wcag2a', 'wcag2aa'])
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();
     const blocking = results.violations.filter(
       (v) => v.impact === 'critical' || v.impact === 'serious',
@@ -89,6 +91,23 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
       await runOptionalAxeScan(page, route);
 
       expect(pageErrors, `Uncaught pageerror(s) on ${route}`).toEqual([]);
+    });
+  }
+
+  for (const route of ['/models', '/connect', '/kyoto']) {
+    test(`keeps short labels and touch targets accessible on narrow ${route}`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 850 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto(route, { waitUntil: 'load' });
+      await expect(page.locator('main').first()).toBeVisible();
+      await runOptionalAxeScan(page, route);
+      if (route === '/models') {
+        const context = page.locator('[data-sort-col="context"]');
+        await context.click();
+        await expect(context).toHaveAttribute('aria-label', 'Context · Ctx (sorted descending)');
+        await context.click();
+        await expect(context).toHaveAttribute('aria-label', 'Context · Ctx (sorted ascending)');
+      }
     });
   }
 

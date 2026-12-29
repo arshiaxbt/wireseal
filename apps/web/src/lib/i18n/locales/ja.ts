@@ -110,6 +110,8 @@ export const ja: Messages = {
     sortTop: '人気順',
     sortSpeed: '速度順',
     sortContext: 'コンテキスト順',
+    sortedAscending: '昇順',
+    sortedDescending: '降順',
     colModel: 'モデル',
     colPools: 'プール',
     showMoreBrand: '+{count}件を表示',

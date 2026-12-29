@@ -144,7 +144,8 @@ export function ScalarApiReference({ specUrl = '/openapi.json' }: ScalarApiRefer
         <div className="flex flex-wrap items-center gap-2.5">
           <a
             href={specUrl}
-            aria-label="Download OpenAPI 3.1 JSON specification"
+            download="openapi.json"
+            title="Download OpenAPI 3.1 JSON specification"
             className="inline-flex h-9 items-center rounded-full border border-border-strong px-4 font-mono text-xs text-foreground transition-colors hover:bg-surface-hover"
           >
             Download openapi.json

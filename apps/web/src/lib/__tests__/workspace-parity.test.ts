@@ -10,6 +10,7 @@ import { VerifyLedger } from '@/components/verify-ledger';
 import { AppProviders } from '@/components/app-providers';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { BeamSplitModels } from '@/components/beam-split-models';
+import { StatusRegistry } from '@/components/status-registry';
 import { ObservatoryView } from '@/components/observatory-view';
 import { WorkspaceHeaderStrip } from '@/components/workspace-header-strip';
 import { getServerMessages } from '@/lib/i18n/server';
@@ -29,21 +30,22 @@ vi.mock('next/navigation', async (importOriginal) => ({
 }));
 
 function render(child: React.ReactNode) {
-  return renderToStaticMarkup(React.createElement(AppProviders, { children: child }));
+  return renderToStaticMarkup(React.createElement(AppProviders, null, child));
 }
 
 describe('Server workspace parity', () => {
   it('uses the same logical widths and direction for sort controls and model metrics', () => {
     const html = render(
-      React.createElement(ServerDirectoryProvider, {
-        children: React.createElement(BeamSplitModels),
-      }),
+      React.createElement(ServerDirectoryProvider, null, React.createElement(BeamSplitModels)),
     );
     const controls = html.slice(
       html.indexOf('data-sort-col="name"'),
       html.indexOf('data-model-row='),
     );
     expect(controls).not.toContain('dir="ltr"');
+    expect(controls).toContain('aria-label="Context · Ctx"');
+    // Listing the models must not require hydration to reveal the first groups.
+    expect(html.match(/<section\b[^>]*style="[^"]*opacity:\s*0[;"]/g)).toBeNull();
     const row = html.split('data-model-row=')[1]?.split('</button>')[0] ?? '';
     expect(row).toMatch(/<button[^>]*><div class="[^"]*min-w-0 flex-1/);
     for (const [key, width, breakpoint] of [
@@ -93,11 +95,11 @@ describe('Server workspace parity', () => {
 
   it('keeps the silk background, heading and action in one accessible header', () => {
     const html = render(
-      React.createElement(WorkspaceHeaderStrip, {
-        seed: 1.2,
-        title: 'Catalog',
-        children: React.createElement('button', null, 'Get key'),
-      }),
+      React.createElement(
+        WorkspaceHeaderStrip,
+        { seed: 1.2, title: 'Catalog' },
+        React.createElement('button', null, 'Get key'),
+      ),
     );
     expect(html.match(/<canvas\b/g)).toHaveLength(1);
     expect(html).toMatch(/class="[^"]*items-center[^"]*gap-3[^"]*"><h1/);
@@ -106,8 +108,18 @@ describe('Server workspace parity', () => {
     );
   });
 
+  it('renders the status summary at full contrast before hydration', () => {
+    const html = render(
+      React.createElement(ServerDirectoryProvider, null, React.createElement(StatusRegistry)),
+    );
+    const section = html.split('data-incident-state=')[0]!.split('<section').pop();
+    expect(section).toContain(getServerMessages('en').extras.status.onlineModels);
+    expect(section).not.toMatch(/<div\b[^>]*style="[^"]*opacity:\s*0[;"]/);
+  });
+
   it('puts Refresh inside the Observatory strip and the subtitle below it', () => {
     const html = render(React.createElement(ObservatoryView, { initialData: null }));
+    expect(html).not.toMatch(/<tbody\b[^>]*style="[^"]*opacity:\s*0[;"]/);
     const [header, body] = html.split('</header>');
     const t = getServerMessages('en');
     expect(header).toContain('data-workspace-strip');

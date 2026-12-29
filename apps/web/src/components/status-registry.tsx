@@ -35,7 +35,7 @@ import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion, getWaveDelay } from '@/lib/motion';
+import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
@@ -321,20 +321,9 @@ export function StatusRegistry() {
         </span>
       </p>
 
-      {/* Borderless 3-KPI Live Telemetry Strip (Direct on Canvas — Zero Gray Box) */}
+      {/* Keep status figures readable even before hydration. */}
       <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: {
-              duration: reduceMotion ? 0.01 : 0.2,
-              delay: getWaveDelay(0, reduceMotion),
-              ease: EASE_OUT,
-            },
-          }}
-        >
+        <div>
           <div className="text-xs text-muted-foreground">{t.extras.status.onlineModels}</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span dir="ltr" className="text-verified">
@@ -353,20 +342,9 @@ export function StatusRegistry() {
               </span>
             )}
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: {
-              duration: reduceMotion ? 0.01 : 0.2,
-              delay: getWaveDelay(1, reduceMotion),
-              ease: EASE_OUT,
-            },
-          }}
-        >
+        <div>
           <div className="text-xs text-muted-foreground">{t.extras.status.activeProviders}</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
             <span
@@ -383,20 +361,9 @@ export function StatusRegistry() {
               </span>
             )}
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={reduceMotion ? false : { opacity: 0, transform: 'translateY(6px)' }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: {
-              duration: reduceMotion ? 0.01 : 0.2,
-              delay: getWaveDelay(2, reduceMotion),
-              ease: EASE_OUT,
-            },
-          }}
-        >
+        <div>
           <div className="text-xs text-muted-foreground">{t.workspace.incidents}</div>
           <div
             role="status"
@@ -440,7 +407,7 @@ export function StatusRegistry() {
               </>
             )}
           </div>
-        </motion.div>
+        </div>
       </section>
 
       {/* Borderless Flush Filter Tabs + Inline Search */}

@@ -280,6 +280,7 @@ export function ObservatoryView({
   const reduced = useReducedMotion();
   const [sortBy, setSortBy] = React.useState<SortKey>('ttft');
   const [reverse, setReverse] = React.useState(false);
+  const defaultTable = filter === 'all' && sortBy === 'ttft' && !reverse;
   function sort(key: SortKey) {
     setReverse(key === sortBy && !reverse);
     setSortBy(key);
@@ -737,7 +738,7 @@ export function ObservatoryView({
           </thead>
           <motion.tbody
             key={`${filter}-${sortBy}-${reverse}`}
-            {...fadeMotion(reduced)}
+            {...(defaultTable || reduced ? {} : fadeMotion(false))}
             className="divide-y divide-border/70"
           >
             {/* Reserve space for the retry action while the snapshot is pending. */}

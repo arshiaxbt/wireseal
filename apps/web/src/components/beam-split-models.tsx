@@ -1538,6 +1538,13 @@ export function BeamSplitModels() {
   const baseUrl = `${apiBaseUrl}/v1`;
   const displayKey = lastMintedKey ?? 'wsl_live_YOUR_API_KEY';
 
+  const sortLabel = (col: SortKey, label: string, short = label) => {
+    // Voice commands must match either responsive label across viewport changes.
+    const name = short === label ? label : `${label} · ${short}`;
+    if (sortKey !== col) return name;
+    return `${name} (${sortDir === 'asc' ? t.home.sortedAscending : t.home.sortedDescending})`;
+  };
+
   const renderSortIcon = (col: SortKey) => {
     if (sortKey !== col) {
       return (
@@ -2651,7 +2658,7 @@ export function BeamSplitModels() {
               type="button"
               onClick={() => openKeyModal()}
               className={workspaceAction}
-              aria-label={t.common.getFreeKey}
+              title={t.common.getFreeKey}
             >
               <StripActionLabel short={t.common.getKey}>{t.common.getFreeKey}</StripActionLabel>
             </button>
@@ -3485,10 +3492,10 @@ export function BeamSplitModels() {
                         type="button"
                         data-sort-col="name"
                         aria-pressed={sortKey === 'name'}
-                        aria-label={`${t.home.colModel}${sortKey === 'name' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
+                        aria-label={sortLabel('name', t.home.colModel)}
                         onClick={() => handleSortClick('name')}
                         className={cn(
-                          'group inline-flex cursor-pointer items-center gap-1 transition-colors instrument-press',
+                          'group inline-flex min-h-6 cursor-pointer items-center gap-1 transition-colors instrument-press',
                           sortKey === 'name' ? 'text-foreground' : 'hover:text-foreground',
                         )}
                       >
@@ -3501,10 +3508,10 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="pools"
                           aria-pressed={sortKey === 'pools'}
-                          aria-label={`${t.home.colPools}${sortKey === 'pools' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
+                          aria-label={sortLabel('pools', t.home.colPools)}
                           onClick={() => handleSortClick('pools')}
                           className={cn(
-                            'group hidden w-20 cursor-pointer items-center justify-end gap-1 text-end transition-colors lg:inline-flex instrument-press',
+                            'group hidden min-h-6 w-20 cursor-pointer items-center justify-end gap-1 text-end transition-colors lg:inline-flex instrument-press',
                             sortKey === 'pools' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
@@ -3516,17 +3523,21 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="context"
                           aria-pressed={sortKey === 'context'}
-                          aria-label={`${t.home.sortContext}${sortKey === 'context' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
+                          aria-label={sortLabel(
+                            'context',
+                            t.home.sortContext,
+                            t.extras.modelsIndex.contextShort,
+                          )}
                           onClick={() => handleSortClick('context')}
                           className={cn(
-                            'group inline-flex w-12 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-16 sm:gap-1 instrument-press',
+                            'group inline-flex min-h-6 w-12 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-16 sm:gap-1 instrument-press',
                             sortKey === 'context' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
                           <span className="sm:hidden" aria-hidden="true">
                             {t.extras.modelsIndex.contextShort}
                           </span>
-                          <span className="sr-only sm:not-sr-only">{t.home.sortContext}</span>
+                          <span className="hidden sm:inline">{t.home.sortContext}</span>
                           {renderSortIcon('context')}
                         </button>
 
@@ -3534,17 +3545,21 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-col="speed"
                           aria-pressed={sortKey === 'speed'}
-                          aria-label={`${t.home.sortSpeed}${sortKey === 'speed' ? (sortDir === 'asc' ? ' (sorted ascending)' : ' (sorted descending)') : ''}`}
+                          aria-label={sortLabel(
+                            'speed',
+                            t.home.sortSpeed,
+                            t.extras.modelsIndex.speedShort,
+                          )}
                           onClick={() => handleSortClick('speed')}
                           className={cn(
-                            'group inline-flex w-14 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-20 sm:gap-1 instrument-press',
+                            'group inline-flex min-h-6 w-14 cursor-pointer items-center justify-end gap-0.5 text-end transition-colors sm:w-20 sm:gap-1 instrument-press',
                             sortKey === 'speed' ? 'text-foreground' : 'hover:text-foreground',
                           )}
                         >
                           <span className="sm:hidden" aria-hidden="true">
                             {t.extras.modelsIndex.speedShort}
                           </span>
-                          <span className="sr-only sm:not-sr-only">{t.home.sortSpeed}</span>
+                          <span className="hidden sm:inline">{t.home.sortSpeed}</span>
                           {renderSortIcon('speed')}
                         </button>
                       </div>
@@ -3650,7 +3665,7 @@ export function BeamSplitModels() {
                   </div>
                 ) : (
                   <div className="space-y-6">
-                    <AnimatePresence>
+                    <AnimatePresence initial={false}>
                       {brandGroups.map((group, groupIdx) => {
                         const collapsed = Boolean(collapsedBrands[group.brandKey]);
                         const waveDelay = getWaveDelay(groupIdx, reduceMotion);

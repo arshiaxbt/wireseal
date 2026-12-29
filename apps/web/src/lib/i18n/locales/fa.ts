@@ -110,6 +110,8 @@ export const fa: Messages = {
     sortTop: 'برتر',
     sortSpeed: 'سرعت',
     sortContext: 'زمینه',
+    sortedAscending: 'مرتب‌شده به ترتیب صعودی',
+    sortedDescending: 'مرتب‌شده به ترتیب نزولی',
     colModel: 'مدل',
     colPools: 'مسیرها',
     showMoreBrand: '+{count} مدل بیشتر',

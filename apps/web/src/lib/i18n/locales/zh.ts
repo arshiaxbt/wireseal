@@ -110,6 +110,8 @@ export const zh: Messages = {
     sortTop: '综合',
     sortSpeed: '速度',
     sortContext: '上下文',
+    sortedAscending: '升序排列',
+    sortedDescending: '降序排列',
     colModel: '模型',
     colPools: '免费池',
     showMoreBrand: '展开其余 {count} 个',

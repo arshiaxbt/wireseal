@@ -279,7 +279,7 @@ export function AppShellFrame({
           aria-label={sidebarExpanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
           title={sidebarExpanded ? t.nav.collapseSidebar : t.nav.expandSidebar}
           onClick={toggleSidebarExpanded}
-          className="absolute -end-[11px] top-1/2 z-40 flex h-[42px] w-[22px] -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-rail text-muted-foreground shadow-md transition-colors hover:border-verified hover:text-verified instrument-press"
+          className="absolute -end-3.5 top-1/2 z-40 flex h-[42px] w-7 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-rail text-muted-foreground shadow-md transition-colors hover:border-verified hover:text-verified instrument-press"
         >
           <ChevronRight
             aria-hidden="true"

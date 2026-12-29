@@ -168,6 +168,8 @@ export interface Messages {
     readonly sortTop: string;
     readonly sortSpeed: string;
     readonly sortContext: string;
+    readonly sortedAscending: string;
+    readonly sortedDescending: string;
     readonly colModel: string;
     readonly colPools: string;
     readonly showMoreBrand: string;

@@ -110,6 +110,8 @@ export const en: Messages = {
     sortTop: 'Top',
     sortSpeed: 'Speed',
     sortContext: 'Context',
+    sortedAscending: 'sorted ascending',
+    sortedDescending: 'sorted descending',
     colModel: 'Model',
     colPools: 'Pools',
     showMoreBrand: '+{count} more',

@@ -110,6 +110,8 @@ export const ru: Messages = {
     sortTop: 'Топ',
     sortSpeed: 'Скорость',
     sortContext: 'Контекст',
+    sortedAscending: 'по возрастанию',
+    sortedDescending: 'по убыванию',
     colModel: 'Модель',
     colPools: 'Пулы',
     showMoreBrand: '+{count} ещё',

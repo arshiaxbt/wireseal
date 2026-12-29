@@ -90,7 +90,7 @@ export function KyotoLab() {
               value={CHUNK_SIZES.indexOf(size)}
               aria-label="SSE chunk size"
               aria-valuetext={sizeLabel(size)}
-              className="block h-5 w-full cursor-pointer accent-verified"
+              className="block h-7 w-full cursor-pointer accent-verified"
               onChange={(event) => setSize(CHUNK_SIZES[event.target.valueAsNumber]!)}
             />
             <div className="flex justify-between font-mono text-[10px] sm:text-[11px]">
@@ -98,8 +98,9 @@ export function KyotoLab() {
                 <button
                   type="button"
                   key={value}
+                  aria-pressed={value === size}
                   onClick={() => setSize(value)}
-                  className={`cursor-pointer py-1 hover:underline ${value === size ? 'text-foreground' : 'text-muted-foreground'}`}
+                  className={`min-h-7 min-w-6 cursor-pointer py-1 hover:underline ${value === size ? 'text-foreground' : 'text-muted-foreground'}`}
                 >
                   {sizeLabel(value)}
                 </button>
@@ -322,7 +323,7 @@ function Replay({
                   className={`${control} px-2.5`}
                   key={char}
                   title={label}
-                  aria-label={`Inspect UTF-8 ${char} (${label})`}
+                  aria-label={`Inspect UTF-8 ${char} ${label}`}
                   onClick={() => seek(states.findIndex((s) => s.offset >= offset))}
                 >
                   {char}

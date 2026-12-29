@@ -2561,7 +2561,6 @@ export function ConnectGuide() {
     <button
       type="button"
       aria-haspopup="listbox"
-      aria-label={`${copy.modelLabel}: ${effectiveModelId}`}
       onClick={() => setPickerOpen((prev) => !prev)}
       aria-expanded={pickerOpen}
       className="instrument-press flex h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-xs text-foreground backdrop-blur-md transition-colors hover:bg-surface-solid"
@@ -3192,7 +3191,7 @@ export function ConnectGuide() {
           <button
             type="button"
             onClick={openSelectedKeyModal}
-            aria-label={t.home.getApiKey}
+            title={t.home.getApiKey}
             className={workspaceAction}
           >
             <KeyRound className="hidden size-3.5 shrink-0 sm:block" />
@@ -3827,10 +3826,10 @@ function BaseUrlPill({ label, value }: { readonly label: string; readonly value:
       <button
         type="button"
         onClick={() => void copy(value)}
-        aria-label={`${t.common.copy} ${label}: ${value}`}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
+        className="flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 text-start"
       >
-        <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">{label}</span>
+        <span className="sr-only">{t.common.copy} </span>
+        <span className="sr-only shrink-0 text-xs text-muted-foreground sm:not-sr-only">{label}</span>
         <bdi
           dir="ltr"
           className={cn(

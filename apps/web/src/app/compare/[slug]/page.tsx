@@ -284,7 +284,7 @@ export default async function CompareDetailPage({ params }: CompareDetailPagePro
                   {' · '}
                 </>
               )}
-              <a href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">
+              <a href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE" target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-foreground">
                 Wireseal License
               </a>
               {' · '}

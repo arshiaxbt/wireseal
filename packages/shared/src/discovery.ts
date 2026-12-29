@@ -50,6 +50,8 @@ export const GUIDE_SLUGS = [
   'free-mastra-api',
   'free-openai-claude-agent-sdk-api',
   'deploy-on-railway',
+  'claude-code-gateway',
+  'litellm-to-wireseal',
 ] as const;
 
 export const CATALOG = {

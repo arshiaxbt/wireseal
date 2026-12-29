@@ -535,7 +535,7 @@ curl -i https://api.wireseal.dev/v1/audio/transcriptions \\
           <a
             href="https://github.com/arshiaxbt/wireseal"
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
             className="font-medium text-foreground hover:text-verified"
           >
             GitHub ↗

@@ -8,6 +8,7 @@ import { useRouter } from 'next/navigation';
 import { Monitor, Moon, Star, Sun } from 'lucide-react';
 import type { LandingFlagship } from '@/lib/landing-flagships';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import { WiresealLogo } from './wireseal-logo';
@@ -2036,7 +2037,10 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
           <a
             href={githubRepoUrl}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="noopener"
+            onClick={() => {
+              void trackFunnelEvent('wireseal_github_outbound', { source: 'landing' });
+            }}
             className="lusion-star-pill"
             aria-label={t.chat.starCta}
             title={t.chat.starCta}
@@ -2342,7 +2346,10 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
                     <a
                       href={githubRepoUrl}
                       target="_blank"
-                      rel="noopener noreferrer"
+                      rel="noopener"
+                      onClick={() => {
+                        void trackFunnelEvent('wireseal_github_outbound', { source: 'landing' });
+                      }}
                       className="inline-flex min-h-6 items-center hover:text-foreground"
                     >
                       GitHub

@@ -340,7 +340,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
               <a
                 href={WIRESEAL_GITHUB_URL}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener"
                 className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground"
               >
                 <span>Star on GitHub</span>

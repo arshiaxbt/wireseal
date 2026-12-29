@@ -227,7 +227,7 @@ export default function CompareIndexPage() {
               {' · '}
               <a href="https://portkey.ai/docs" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">Portkey Docs</a>
               {' · '}
-              <a href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">Wireseal License</a>
+              <a href="https://github.com/arshiaxbt/wireseal/blob/main/LICENSE" target="_blank" rel="noopener" className="underline underline-offset-4 hover:text-foreground">Wireseal License</a>
               {' · '}
               <a href="https://datatracker.ietf.org/doc/html/rfc6962" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-foreground">RFC 6962</a>
               {' · '}

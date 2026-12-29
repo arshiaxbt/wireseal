@@ -172,6 +172,8 @@ const CreateKeySchema = z.object({
   cacheEnabled: z.boolean().optional(),
   /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
   apiKey: z.string().trim().min(10).max(200).optional(),
+  /** Fast (<15s) non-reasoning first-verified-request check initiated explicitly by the user. */
+  firstRequest: z.boolean().optional(),
   /** Optional Cloudflare Turnstile human-verification token for key creation. */
   turnstileToken: z.string().max(4096).optional(),
 });
@@ -248,6 +250,8 @@ function selectCompatiblePingModel(
 }
 
 const PING_GATEWAY_TIMEOUT_MS = 50_000;
+const PING_FIRST_REQUEST_TIMEOUT_MS = 14_500;
+const FIRST_REQUEST_MAX_TOKENS = 64;
 const PING_RECEIPT_TIMEOUT_MS = 750;
 
 function pingCancelled() {
@@ -269,12 +273,15 @@ async function executeGatewayPingCall(options: {
   readonly model: string;
   readonly zdrOnly: boolean;
   readonly maxTokens?: number;
+  readonly prompt?: string;
+  readonly timeoutBudgetMs?: number;
   readonly gatewayService?: GatewayServiceBinding | null;
   readonly startedAt: number;
   readonly signal: AbortSignal;
 }) {
   const { startedAt, gatewayService, signal } = options;
-  const timeoutMs = PING_GATEWAY_TIMEOUT_MS - Math.max(0, Date.now() - startedAt);
+  const budgetMs = options.timeoutBudgetMs ?? PING_GATEWAY_TIMEOUT_MS;
+  const timeoutMs = budgetMs - Math.max(0, Date.now() - startedAt);
   if (timeoutMs <= 0) throw new DOMException('Gateway test timed out.', 'TimeoutError');
   const reqHeaders: Record<string, string> = {
     Authorization: `Bearer ${options.bearerKey}`,
@@ -293,7 +300,7 @@ async function executeGatewayPingCall(options: {
     headers: reqHeaders,
     body: JSON.stringify({
       model: options.model,
-      messages: [{ role: 'user', content: 'Reply with OK.' }],
+      messages: [{ role: 'user', content: options.prompt ?? 'Reply with OK.' }],
       max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
       stream: false,
     }),
@@ -743,13 +750,30 @@ async function handlePost(request: Request) {
 
       // First try canonical `wireseal/auto` with safe token headroom (512)
       const selectedKey = bearerKey;
+      const isFirstRequest = parsed.data.firstRequest === true;
+      const timeoutBudgetMs = isFirstRequest ? PING_FIRST_REQUEST_TIMEOUT_MS : PING_GATEWAY_TIMEOUT_MS;
+      const pingPrompt = isFirstRequest ? 'Reply with exactly: Connected.' : 'Reply with OK.';
       const startedAt = Date.now();
-      const runAttempt = (model: string, maxTokens = DEFAULT_PING_MAX_TOKENS) =>
+      const runAttempt = (
+        model: string,
+        maxTokens = isFirstRequest ? FIRST_REQUEST_MAX_TOKENS : DEFAULT_PING_MAX_TOKENS,
+      ) =>
         executeGatewayPingCall({
-          apiBase, bearerKey: selectedKey, model, zdrOnly, maxTokens, gatewayService,
-          startedAt, signal: request.signal,
+          apiBase,
+          bearerKey: selectedKey,
+          model,
+          zdrOnly,
+          maxTokens,
+          prompt: pingPrompt,
+          timeoutBudgetMs,
+          gatewayService,
+          startedAt,
+          signal: request.signal,
         });
-      let attempt = await runAttempt('wireseal/auto');
+      const initialModel = isFirstRequest
+        ? selectCompatiblePingModel(activeProviderIds, zdrOnly, pingMetadata)?.id ?? 'wireseal/fast'
+        : 'wireseal/auto';
+      let attempt = await runAttempt(initialModel);
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
       // Google-only, or Vaaya-only), or upstream rejected the output token limit, transparently retry
@@ -832,7 +856,7 @@ async function handlePost(request: Request) {
       // Optional proof enrichment must not hold up an otherwise successful first call.
       if (receiptId && !request.signal.aborted) {
         const lookup = new AbortController();
-        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, PING_GATEWAY_TIMEOUT_MS - attempt.latencyMs);
+        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - attempt.latencyMs);
         if (remaining > 0) {
           try {
             persistedReceipt = await resolveWithTimeout(
@@ -865,7 +889,7 @@ async function handlePost(request: Request) {
         return NextResponse.json(
           {
             connected: false,
-            error: `Gateway test ping timed out after ${Math.round(PING_GATEWAY_TIMEOUT_MS / 1000)}s. Please retry or try a faster model or provider.`,
+            error: `Gateway test ping timed out after ${Math.round((parsed.data.firstRequest ? PING_FIRST_REQUEST_TIMEOUT_MS : PING_GATEWAY_TIMEOUT_MS) / 1000)}s. Please retry or try a faster model or provider.`,
           },
           { status: 504, headers: { 'Cache-Control': 'no-store' } },
         );

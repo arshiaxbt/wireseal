@@ -120,6 +120,7 @@ import { cn, formatRelativeTime, isRetiredCredential } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 import { computeSmartPoolAdvice, type SmartPoolAdvice } from '@/lib/smart-pool-advisor';
 import { isKeyCreationReply, matchesMintedRow } from '@/lib/key-mint-reply';
+import { verifyReceiptProofInBrowser } from '@/lib/verify-client';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
 type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
@@ -242,7 +243,12 @@ interface GatewayPingState {
   readonly zdrEnforced?: boolean;
   readonly receiptId?: string | null;
   readonly receipt?: WiresealReceipt;
+  readonly receiptVerified?: boolean;
   readonly error?: string;
+}
+
+function formatPingLatency(ms: number): string {
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 
 export interface KeysConsoleProps {
@@ -1634,14 +1640,18 @@ export function KeysConsole({
     : currentKey ? ui.testBtn
     : currentKeyPolicy || loadingKeys ? ui.usageEmptyRunPingBtn : ui.testAccountRouting;
 
-  async function handleTestPing() {
+  async function handleTestPing(options?: { readonly firstRequest?: boolean }) {
     if (pingDisabled || pingRef.current || !effectiveQuotaUserId ||
         activeAccount.current !== effectiveQuotaUserId || pendingMint.current) return;
     if (retryListing) return loadConsoleData();
+    const isFirstRequest = options?.firstRequest === true;
     const controller = new AbortController();
     pingRef.current = controller;
     setPinging(true);
     setPingState({ connected: false });
+    if (isFirstRequest) {
+      void trackFunnelEvent('wireseal_first_test_started', { zdrEnforced: strictTest });
+    }
     try {
       const { response: res, rawResponseBody } = await fetchBoundedText(fetch, '/api/keys', {
         method: 'POST',
@@ -1649,10 +1659,11 @@ export function KeysConsole({
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           action: 'ping',
+          ...(isFirstRequest ? { firstRequest: true } : {}),
           ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
           ...(strictTest ? { zdrOnly: true } : {}),
         }),
-      }, { timeoutMs: 60_000, maxBytes: 512 * 1024, readErrorBody: true });
+      }, { timeoutMs: isFirstRequest ? 15_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
       if (controller.signal.aborted) return;
       const data = rawResponseBody ? JSON.parse(rawResponseBody) as GatewayPingState : null;
       if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
@@ -1665,6 +1676,22 @@ export function KeysConsole({
         });
         return;
       }
+      const verifiedReceipt = data.receiptId && data.receipt?.receiptId === data.receiptId &&
+        typeof data.receipt.modelServed === 'string' ? data.receipt : undefined;
+      let receiptVerified = false;
+      if (verifiedReceipt) {
+        try {
+          const proof = await verifyReceiptProofInBrowser(
+            verifiedReceipt,
+            directory.jwks,
+            apiBaseUrl,
+          );
+          if (controller.signal.aborted) return;
+          receiptVerified = proof.signature.signatureValid === true;
+        } catch {
+          receiptVerified = false;
+        }
+      }
       setPingState({
         connected: true,
         latencyMs: data.latencyMs,
@@ -1673,9 +1700,16 @@ export function KeysConsole({
         toolCallSafety: data.toolCallSafety,
         zdrEnforced: data.zdrEnforced,
         receiptId: data.receiptId,
-        receipt: data.receiptId && data.receipt?.receiptId === data.receiptId &&
-          typeof data.receipt.modelServed === 'string' ? data.receipt : undefined,
+        receipt: verifiedReceipt,
+        receiptVerified,
       });
+      if (isFirstRequest) {
+        void trackFunnelEvent('wireseal_first_gateway_completed', {
+          zdrEnforced: Boolean(data.zdrEnforced),
+          receiptVerified,
+          ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
+        });
+      }
       void loadConsoleData();
       void invalidateAccountQuotas();
       setUsageRefreshSignal((n) => n + 1);
@@ -3101,47 +3135,126 @@ export function KeysConsole({
                                 copiedLabel={t.common.copied}
                                 className="shrink-0 rounded-full px-3"
                               />
-                              <button
-                                type="button"
-                                disabled={pingDisabled}
-                                onClick={() => void handleTestPing()}
-                                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-verified-border bg-background/80 px-3 text-[11px] font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                              >
-                                {pinging ? (
-                                  <Loader2
-                                    className="size-3 animate-spin text-verified"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  <Zap className="size-3 text-verified" aria-hidden="true" />
-                                )}
-                                <span>{pinging ? ui.testingBtn : ui.testBtn}</span>
-                              </button>
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            {testResult}
-
-                            <div className="flex flex-wrap items-center gap-4">
-                              <a
-                                href={WIRESEAL_GITHUB_URL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
-                              >
-                                <Github className="size-3 shrink-0" aria-hidden="true" />
-                                <span>{t.chat.starCta}</span>
-                              </a>
-                              <Link
-                                href={connectGuideHref}
-                                prefetch={false}
-                                className="inline-flex items-center gap-1 font-medium text-foreground hover:underline underline-offset-4"
-                              >
-                                <span>{ui.openConnectGuide}</span>
-                                <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
-                              </Link>
-                            </div>
+                          {/* First Verified Request (<15s) — User-initiated & tool-neutral */}
+                          <div
+                            data-first-verified-request="true"
+                            className="flex flex-col gap-2.5 border-t border-verified-border/45 pt-3 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            {pingState.connected ? (
+                              <>
+                                <div
+                                  role="status"
+                                  aria-atomic="true"
+                                  className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
+                                >
+                                  <span className="inline-flex items-center gap-1.5 font-semibold text-verified">
+                                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Connected. ✓</span>
+                                  </span>
+                                  {pingState.latencyMs !== undefined && (
+                                    <span
+                                      dir="ltr"
+                                      className="font-mono text-[11px] text-secondary-foreground tabular-nums"
+                                    >
+                                      {formatPingLatency(pingState.latencyMs)}
+                                    </span>
+                                  )}
+                                  {pingState.upstreamProvider && (
+                                    <span
+                                      dir="ltr"
+                                      className="font-mono text-[11px] text-muted-foreground"
+                                    >
+                                      {formatProviderShort(pingState.upstreamProvider)}
+                                    </span>
+                                  )}
+                                  {pingState.receiptVerified && (
+                                    <span className="inline-flex items-center gap-1 font-medium text-verified text-[11px]">
+                                      <span>✓ Receipt signature verified</span>
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                                  <Link
+                                    href={connectGuideHref}
+                                    prefetch={false}
+                                    className="font-medium text-foreground hover:underline underline-offset-4"
+                                  >
+                                    Connect your app
+                                  </Link>
+                                  <Link
+                                    href={localizePath(
+                                      pingState.receiptId
+                                        ? `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
+                                        : '/verify',
+                                      locale,
+                                    )}
+                                    prefetch={false}
+                                    className="font-medium text-verified hover:underline underline-offset-4"
+                                  >
+                                    View proof
+                                  </Link>
+                                  <a
+                                    href={WIRESEAL_GITHUB_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => {
+                                      void trackFunnelEvent('wireseal_github_outbound', {
+                                        source: 'keys_console',
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
+                                  >
+                                    <Github className="size-3 shrink-0" aria-hidden="true" />
+                                    <span>Useful? Star Wireseal on GitHub.</span>
+                                  </a>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div
+                                  role="status"
+                                  aria-atomic="true"
+                                  className="min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
+                                >
+                                  {pinging ? (
+                                    <span>Running a fast check with your key (&lt;15s)...</span>
+                                  ) : pingState.error ? (
+                                    <span className="text-failed">{pingState.error}</span>
+                                  ) : (
+                                    <span>
+                                      Send one fast check with your new key to verify routing and
+                                      its signed receipt.
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex shrink-0 flex-wrap items-center gap-3">
+                                  <button
+                                    type="button"
+                                    disabled={pingDisabled}
+                                    onClick={() => void handleTestPing({ firstRequest: true })}
+                                    className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 instrument-press"
+                                  >
+                                    {pinging ? (
+                                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                    ) : (
+                                      <Zap className="size-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>{pinging ? ui.testingBtn : 'Run my first request'}</span>
+                                  </button>
+                                  <Link
+                                    href={connectGuideHref}
+                                    prefetch={false}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
+                                  >
+                                    <span>Connect your app</span>
+                                    <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
+                                  </Link>
+                                </div>
+                              </>
+                            )}
                           </div>
                         </section>
                       </motion.div>

@@ -121,6 +121,8 @@ const ENGINEERING_GUIDE_PATHS = [
   '/guides/free-opencode-api',
   '/guides/verify-ai-model-authenticity-ed25519',
   '/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem',
+  '/guides/claude-code-gateway',
+  '/guides/litellm-to-wireseal',
 ] as const;
 
 const EXPECTED_GUIDE_PATHS = [

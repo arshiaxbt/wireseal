@@ -72,7 +72,7 @@ export function AboutPageContent({ locale = 'en' }: { readonly locale?: Locale }
               dir="ltr"
               href="https://github.com/arshiaxbt/wireseal"
               target="_blank"
-              rel="noopener noreferrer"
+              rel="noopener"
               className="text-foreground underline underline-offset-4"
             >
               github.com/arshiaxbt/wireseal

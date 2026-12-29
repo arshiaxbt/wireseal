@@ -97,6 +97,14 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     command: 'npx wireseal-verify receipt "$RECEIPT_ID"',
     note: 'Set RECEIPT_ID from the response header. The CLI fetches the published record and public keys, then checks the signature and any available inclusion proof locally.',
   },
+  'claude-code-gateway': {
+    command: 'npx wireseal-verify doctor --client claude-code --live',
+    note: 'Checks Messages protocol readiness, discovery endpoints (3s timeout, no redirects), and optional live Ed25519 receipt verification.',
+  },
+  'litellm-to-wireseal': {
+    command: 'npx @wireseal/cli migrate --from litellm --dry-run',
+    note: 'Previews config rewrites to api.wireseal.dev/v1 without touching disk or printing secret values. Add --apply to write changes with automatic backups.',
+  },
 };
 
 export interface GuideEntry extends Omit<GuidePageData, 'slug'> {
@@ -161,7 +169,7 @@ const EXTENDED_GUIDE_PAGES: readonly GuideEntry[] = [
       'wireseal/auto-code multi-key pooling',
     ],
     tldr:
-      'Point the OpenAI Compatible profile at Wireseal and choose wireseal/auto-code. The gateway can retry a rate-limited request on another eligible credential or model before streaming starts. A gateway quota rejection requires backing off even when upstream quota remains.',
+      'Point the OpenAI Compatible profile at Wireseal and choose wireseal/auto-code. The gateway can retry a rate-limited request on another eligible credential or model before streaming starts. A gateway quota rejection requires backing off even when upstream quota remains. Archival note: Roo Code shut down in May 2026, so new setups should start with Cline while existing profiles remain supported here.',
     matrixEndpoint: `${SEO_API_URL}/v1`,
     matrixSlug: 'wireseal/auto-code',
     matrixAdvantage: 'Pool provider credentials and diagnose 429s by error code',
@@ -4394,6 +4402,251 @@ curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" \\
         question: 'Can I configure persistent receipts on a self-hosted instance?',
         answer:
           'Yes. The standalone image defaults to RECEIPT_STORE_DRIVER=memory for zero-dependency startup; full Cloudflare Workers + D1 + Neon Postgres deployment instructions are documented in docs/SELF_HOSTING.md in the Wireseal GitHub repository.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'claude-code-gateway',
+    group: 'setup',
+    shortTitle: 'Claude Code Gateway',
+    categoryBadge: 'Anthropic Messages',
+    title: 'Claude Code Gateway: ANTHROPIC_BASE_URL Setup',
+    metaDescription:
+      'Configure ANTHROPIC_BASE_URL, unset ANTHROPIC_API_KEY, satisfy 3s no-redirect discovery checks, and verify Claude Code with wireseal doctor.',
+    headline: 'Configure Claude Code with a verified Anthropic Messages gateway',
+    targetKeywords: [
+      'anthropic_base_url anthropic_api_key',
+      'Claude Code custom gateway',
+      'wireseal doctor claude-code',
+      'Anthropic Messages gateway discovery',
+    ],
+    tldr: `Set ANTHROPIC_BASE_URL to ${SEO_API_URL} and ANTHROPIC_AUTH_TOKEN to your Wireseal key, and unset ANTHROPIC_API_KEY so Claude Code does not send conflicting auth headers. Verify /v1/messages routing, strict no-redirect discovery (3-second timeout), and Ed25519 receipts with wireseal doctor --client claude-code.`,
+    matrixEndpoint: `${SEO_API_URL}/v1/messages`,
+    matrixSlug: 'wireseal/auto-code:redact:zdr',
+    matrixAdvantage: 'Messages protocol checks, no-redirect discovery, and ZDR enforcement',
+    quickSpecs: [
+      {
+        label: 'ANTHROPIC_BASE_URL',
+        value: SEO_API_URL,
+        detail: 'Claude Code appends /v1/messages automatically',
+        mono: true,
+      },
+      {
+        label: 'ANTHROPIC_AUTH_TOKEN',
+        value: '$WIRESEAL_API_KEY',
+        detail: 'Unset ANTHROPIC_API_KEY to prevent header conflicts',
+        mono: true,
+      },
+      {
+        label: 'Discovery policy',
+        value: '3s · no redirects',
+        detail: 'Follow no 3xx redirects when probing gateway metadata',
+        mono: true,
+      },
+      {
+        label: 'Diagnostic CLI',
+        value: 'doctor --client claude-code',
+        detail: 'Offline check by default; add --live for receipt proof',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Export ANTHROPIC_BASE_URL and unset ANTHROPIC_API_KEY',
+        description:
+          'When both ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set, Claude Code can send competing credentials or fall back to direct Anthropic auth. Clear ANTHROPIC_API_KEY in the shell that runs Claude Code and pass your scoped Wireseal key via ANTHROPIC_AUTH_TOKEN.',
+        codeTitle: 'Shell environment',
+        code: `unset ANTHROPIC_API_KEY
+export ANTHROPIC_BASE_URL="${SEO_API_URL}"
+export ANTHROPIC_AUTH_TOKEN="$WIRESEAL_API_KEY"
+export ANTHROPIC_MODEL="wireseal/auto-code:redact:zdr"`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Check discovery timeouts and no-redirect rules',
+        description:
+          'Wireseal discovery clients enforce a 3-second timeout and reject HTTP 3xx redirects on /.well-known/* metadata probes and auth endpoints. Point ANTHROPIC_BASE_URL directly at the canonical HTTPS origin with no trailing /v1 or /v1/messages suffix.',
+        codeTitle: 'Probe /v1/messages directly',
+        code: `curl -iS --max-time 3 ${SEO_API_URL}/v1/messages \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "anthropic-version: 2023-06-01" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/auto-code:redact:zdr",
+    "max_tokens": 32,
+    "messages": [{"role":"user","content":"Reply with OK."}]
+  }'`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Run wireseal doctor --client claude-code',
+        description:
+          'Run the client diagnostic before starting a long coding session. Offline mode verifies Messages protocol framing, discovery reachability, and tool-schema rules; adding --live sends a small request and checks the returned Ed25519 receipt signature and ZDR header.',
+        codeTitle: 'Client diagnostic',
+        code: `npx wireseal-verify doctor --client claude-code
+npx wireseal-verify doctor --client claude-code --live`,
+      },
+    ],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail closed on private codebases',
+        detail:
+          'Using :zdr returns HTTP 422 rather than routing a private repository to a non-ZDR provider. Connect at least one ZDR route in /keys first.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Strip local secrets before egress',
+        detail:
+          'Combining :redact with :zdr masks API keys, database URLs, and tokens in RAM before calling upstream providers.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why must I unset ANTHROPIC_API_KEY when setting ANTHROPIC_BASE_URL?',
+        answer:
+          'Keeping ANTHROPIC_API_KEY set alongside ANTHROPIC_AUTH_TOKEN can cause auth header ambiguity or route requests against the wrong credential. Unsetting ANTHROPIC_API_KEY ensures every request uses your scoped Wireseal token.',
+      },
+      {
+        question: 'Should ANTHROPIC_BASE_URL include /v1 or /v1/messages?',
+        answer:
+          'No. Set ANTHROPIC_BASE_URL to https://api.wireseal.dev only. Claude Code appends /v1/messages automatically, so adding /v1 results in a 404 path mismatch.',
+      },
+      {
+        question: 'What does wireseal doctor --client claude-code check?',
+        answer:
+          'It validates the Anthropic Messages protocol profile, checks discovery endpoints without following redirects, reports MCP transport options (/mcp or local stdio bridge), and with --live checks receipt verification and ZDR preservation.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'litellm-to-wireseal',
+    group: 'setup',
+    shortTitle: 'LiteLLM to Wireseal',
+    categoryBadge: 'Migration',
+    title: 'Migrate from LiteLLM to Wireseal',
+    metaDescription:
+      'Switch LiteLLM YAML, JSON, and env configs to Wireseal with npx @wireseal/cli migrate --from litellm, dry-run diffs, backups, and secret redaction.',
+    headline: 'Reversible migration from LiteLLM configs to Wireseal',
+    targetKeywords: [
+      'migrate from LiteLLM',
+      'litellm to wireseal',
+      'wireseal migrate --from litellm',
+      'LiteLLM alternative zero card',
+    ],
+    tldr: `Preview changes across YAML, JSON, and .env files with npx @wireseal/cli migrate --from litellm --dry-run. When you pass --apply, the CLI backs up every modified file, keeps raw secret values redacted from output, and switches endpoints to ${SEO_API_URL}/v1 with optional :zdr and :redact modifiers.`,
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'openai/wireseal/never-stop:redact:zdr',
+    matrixAdvantage: 'Dry-run diff, automatic backups, and redacted migration reports',
+    quickSpecs: [
+      {
+        label: 'Preview command',
+        value: 'migrate --from litellm --dry-run',
+        detail: 'Read-only scan across YAML, JSON, and .env files',
+        mono: true,
+      },
+      {
+        label: 'Apply command',
+        value: 'migrate --from litellm --apply',
+        detail: 'Writes updates with automatic per-file backups',
+        mono: true,
+      },
+      {
+        label: 'Target Base URL',
+        value: `${SEO_API_URL}/v1`,
+        detail: 'Drop-in OpenAI-compatible gateway endpoint',
+        mono: true,
+      },
+      {
+        label: 'Secret handling',
+        value: 'Values redacted',
+        detail: 'Only env var refs ($VAR, os.environ/VAR) print in diffs',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Preview the LiteLLM diff with --dry-run',
+        description:
+          'Run the migrator in read-only mode first. It scans up to 6 directories deep, skips symlinks and large files, ignores node_modules and .git, and masks raw tokens so stdout and --json output never print your keys.',
+        codeTitle: 'Dry-run preview',
+        code: `npx @wireseal/cli migrate --from litellm --dry-run --zdr --redact`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Compare the reversible config diff',
+        description:
+          'For LiteLLM YAML configs, the migrator rewrites upstream base URLs to https://api.wireseal.dev/v1 and maps the target model to openai/wireseal/never-stop (adding :redact and :zdr when passed). Existing BYOK keys stay untouched on disk.',
+        codeTitle: 'Example litellm_config.yaml diff',
+        code: `# Before
+- api_base: http://localhost:4000/v1
+- model: openai/gpt-4o-mini
+  api_key: os.environ/LITELLM_MASTER_KEY
+
+# After
++ api_base: ${SEO_API_URL}/v1
++ model: openai/wireseal/never-stop:redact:zdr
+  api_key: os.environ/WIRESEAL_API_KEY`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Apply with automatic backups and verify',
+        description:
+          'Once the diff looks right, rerun with --apply. The CLI stores a backup copy of every original file and prints its exact path so you can revert cleanly at any time. Confirm live routing with a single curl check.',
+        codeTitle: 'Apply and verify',
+        code: `npx @wireseal/cli migrate --from litellm --apply --zdr --redact
+
+curl -iS ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/never-stop:redact:zdr",
+    "messages": [{"role":"user","content":"Reply with OK."}],
+    "max_tokens": 32
+  }'`,
+      },
+    ],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: '--dry-run',
+        title: 'Never combine --dry-run and --apply',
+        detail:
+          'The CLI rejects combining both flags so previews cannot write files accidentally. Review the dry-run summary and backup path first.',
+      },
+      {
+        modifier: ':zdr',
+        title: 'Keep privacy guarantees strict',
+        detail:
+          'Passing --zdr appends :zdr to the migrated model slug so private traffic fails closed with HTTP 422 instead of spilling to non-ZDR pools.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Can I roll back after running --apply?',
+        answer:
+          'Yes. Before modifying any file, migrate creates a backup copy and prints its exact path in the summary so you can restore the original LiteLLM configuration immediately.',
+      },
+      {
+        question: 'Does migrate print or upload my existing API keys?',
+        answer:
+          'No. The migrator runs locally on your machine, leaves existing BYOK keys untouched on disk, and redacts raw key values from both terminal output and --json reports.',
+      },
+      {
+        question: 'How does Wireseal differ from self-hosting LiteLLM?',
+        answer:
+          'LiteLLM requires you to operate your own proxy server and bring paid or free keys. Wireseal offers a hosted zero-card gateway with 0% BYOK markup, built-in Ed25519 receipts, fail-closed :zdr routing, and an AGPL-3.0 self-hostable Docker image if you still want your own node.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

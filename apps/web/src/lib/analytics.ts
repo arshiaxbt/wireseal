@@ -10,7 +10,24 @@ export const WIRESEAL_FUNNEL_EVENTS = [
   'wireseal_key_minted',
   'wireseal_connect_copied',
   'wireseal_receipt_verified',
+  'wireseal_first_test_started',
+  'wireseal_first_gateway_completed',
+  'wireseal_github_outbound',
 ] as const;
+
+export const GITHUB_OUTBOUND_SOURCES = [
+  'landing',
+  'developers',
+  'guide',
+  'free_hub',
+  'verified_receipt',
+  'keys_console',
+  'cli',
+  'kyoto',
+] as const;
+
+export type GithubOutboundSource = (typeof GITHUB_OUTBOUND_SOURCES)[number];
+const GITHUB_OUTBOUND_SOURCE_SET: ReadonlySet<string> = new Set(GITHUB_OUTBOUND_SOURCES);
 
 export type WiresealFunnelEvent = (typeof WIRESEAL_FUNNEL_EVENTS)[number];
 
@@ -318,7 +335,15 @@ export async function trackFunnelEvent(
     }
   }
 
-  const sanitizedProps = sanitizeEventProperties(props);
+  const sanitizedProps =
+    eventName === 'wireseal_github_outbound'
+      ? typeof props?.source === 'string' && GITHUB_OUTBOUND_SOURCE_SET.has(props.source)
+        ? { source: props.source }
+        : {}
+      : sanitizeEventProperties(props);
+  if (eventName === 'wireseal_github_outbound' && !sanitizedProps.source) {
+    return false;
+  }
   const payload = {
     api_key: config.apiKey,
     event: eventName,

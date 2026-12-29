@@ -1037,9 +1037,14 @@ export function VerifyLedger({
                         href={WIRESEAL_GITHUB_URL}
                         target="_blank"
                         rel="noopener noreferrer"
+                        onClick={() => {
+                          void trackFunnelEvent('wireseal_github_outbound', {
+                            source: 'verified_receipt',
+                          });
+                        }}
                         className="ms-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>{t.chat.starCta}</span>
+                        <span>Useful? Star Wireseal on GitHub.</span>
                         <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
                       </a>
                     </div>
@@ -1049,149 +1054,6 @@ export function VerifyLedger({
             )}
         </div>
       </section>
-
-      {/* Active Incidents (Only rendered when >0 incidents exist) */}
-      <AnimatePresence initial={false}>
-        {incidents.length > 0 && (
-          <motion.section
-            {...fadeMotion(reduceMotion)}
-            className="space-y-3 border-b border-border pb-7"
-          >
-            <div className="space-y-1">
-              <h2 className="text-sm font-semibold text-failed">{t.extras.verify.recentAlerts}</h2>
-              <p className="text-xs text-muted-foreground">{t.extras.verify.alertsSub}</p>
-            </div>
-            <div className="divide-y divide-border">
-              {groupedIncidents.map((group) => {
-                const inc = group.latest;
-                const hasMultiple = group.items.length > 1;
-                const isExpanded = expandedAlertGroups.has(group.key);
-                return (
-                  <div key={group.key} className="py-3 text-xs">
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span
-                            className={cn(
-                              'font-mono text-[11px] font-semibold',
-                              inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
-                                ? 'text-failed'
-                                : 'text-degraded',
-                            )}
-                          >
-                            {incidentBadgeLabel(inc.type)}
-                          </span>
-                          {hasMultiple && (
-                            <span
-                              dir="ltr"
-                              className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums"
-                            >
-                              ×{group.items.length}
-                            </span>
-                          )}
-                          <bdi dir="ltr" className="wrap-anywhere font-mono text-foreground">
-                            {inc.modelId}
-                          </bdi>
-                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-                            <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi>
-                            <span aria-hidden="true">·</span>
-                            <span className="whitespace-nowrap" suppressHydrationWarning>
-                              {formatRelativeTime(inc.createdAt, locale)}
-                            </span>
-                          </span>
-                        </div>
-                        <p className="wrap-anywhere text-xs text-muted-foreground rtl:text-right">
-                          {inc.detail}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-3">
-                        {hasMultiple && (
-                          <button
-                            type="button"
-                            aria-expanded={isExpanded}
-                            onClick={() =>
-                              setExpandedAlertGroups((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(group.key)) next.delete(group.key);
-                                else next.add(group.key);
-                                return next;
-                              })
-                            }
-                            className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
-                          >
-                            <span>
-                              {isExpanded
-                                ? t.observatory.showLess
-                                : formatMessage(t.workspace.events, { count: group.items.length })}
-                            </span>
-                            <ChevronDown
-                              aria-hidden="true"
-                              className={cn(
-                                'size-3 transition-transform duration-[180ms]',
-                                isExpanded && 'rotate-180',
-                              )}
-                            />
-                          </button>
-                        )}
-                        {inc.receiptId && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              void runReceiptLookup(inc.receiptId!);
-                            }}
-                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4 instrument-press"
-                          >
-                            <ShieldCheck className="size-3.5" />
-                            <bdi dir="ltr">{truncateMiddle(inc.receiptId, 10, 4)}</bdi>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <AnimatePresence initial={false}>
-                      {hasMultiple && isExpanded && (
-                        <motion.div
-                          key={`${group.key}-timeline`}
-                          {...accordionMotion(reduceMotion)}
-                          className="overflow-hidden"
-                        >
-                          <ul className="mt-2.5 space-y-1.5 border-s border-border ps-3">
-                            {group.items.map((item) => (
-                              <li
-                                key={item.id}
-                                className="flex flex-wrap items-baseline justify-between gap-2 text-[11px] text-muted-foreground"
-                              >
-                                <span className="min-w-0 truncate">{item.detail}</span>
-                                <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
-                                  <span suppressHydrationWarning>
-                                    {formatRelativeTime(item.createdAt, locale)}
-                                  </span>
-                                  {item.receiptId && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        void runReceiptLookup(item.receiptId!);
-                                      }}
-                                      className="cursor-pointer text-verified hover:underline underline-offset-4 instrument-press"
-                                    >
-                                      <bdi dir="ltr">{truncateMiddle(item.receiptId, 8, 4)}</bdi>
-                                    </button>
-                                  )}
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-            </div>
-          </motion.section>
-        )}
-      </AnimatePresence>
 
       {/* Curated Models Verification List — Matches Home 3C Hairline Style (Zero Gray Boxes) */}
       <section className="space-y-1">
@@ -1433,6 +1295,150 @@ export function VerifyLedger({
           </motion.div>
         </AnimatePresence>
       </section>
+
+      {/* Active Incidents (Rendered below the model list so async feed loads never shift it) */}
+      <AnimatePresence initial={false}>
+        {incidents.length > 0 && (
+          <motion.section
+            {...fadeMotion(reduceMotion)}
+            data-verify-recent-alerts="true"
+            className="space-y-3 border-t border-border pt-6 pb-2"
+          >
+            <div className="space-y-1">
+              <h2 className="text-sm font-semibold text-failed">{t.extras.verify.recentAlerts}</h2>
+              <p className="text-xs text-muted-foreground">{t.extras.verify.alertsSub}</p>
+            </div>
+            <div className="divide-y divide-border">
+              {groupedIncidents.map((group) => {
+                const inc = group.latest;
+                const hasMultiple = group.items.length > 1;
+                const isExpanded = expandedAlertGroups.has(group.key);
+                return (
+                  <div key={group.key} className="py-3 text-xs">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span
+                            className={cn(
+                              'font-mono text-[11px] font-semibold',
+                              inc.type === 'forged-tool-blocked' || inc.type === 'silent-swap'
+                                ? 'text-failed'
+                                : 'text-degraded',
+                            )}
+                          >
+                            {incidentBadgeLabel(inc.type)}
+                          </span>
+                          {hasMultiple && (
+                            <span
+                              dir="ltr"
+                              className="rounded-full border border-border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-foreground tabular-nums"
+                            >
+                              ×{group.items.length}
+                            </span>
+                          )}
+                          <bdi dir="ltr" className="wrap-anywhere font-mono text-foreground">
+                            {inc.modelId}
+                          </bdi>
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
+                            <bdi dir="ltr">{formatProviderShort(inc.provider)}</bdi>
+                            <span aria-hidden="true">·</span>
+                            <span className="whitespace-nowrap" suppressHydrationWarning>
+                              {formatRelativeTime(inc.createdAt, locale)}
+                            </span>
+                          </span>
+                        </div>
+                        <p className="wrap-anywhere text-xs text-muted-foreground rtl:text-right">
+                          {inc.detail}
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-3">
+                        {hasMultiple && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() =>
+                              setExpandedAlertGroups((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(group.key)) next.delete(group.key);
+                                else next.add(group.key);
+                                return next;
+                              })
+                            }
+                            className="inline-flex cursor-pointer items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-foreground instrument-press"
+                          >
+                            <span>
+                              {isExpanded
+                                ? t.observatory.showLess
+                                : formatMessage(t.workspace.events, { count: group.items.length })}
+                            </span>
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={cn(
+                                'size-3 transition-transform duration-[180ms]',
+                                isExpanded && 'rotate-180',
+                              )}
+                            />
+                          </button>
+                        )}
+                        {inc.receiptId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void runReceiptLookup(inc.receiptId!);
+                            }}
+                            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-mono text-xs text-verified hover:underline underline-offset-4 instrument-press"
+                          >
+                            <ShieldCheck className="size-3.5" />
+                            <bdi dir="ltr">{truncateMiddle(inc.receiptId, 10, 4)}</bdi>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <AnimatePresence initial={false}>
+                      {hasMultiple && isExpanded && (
+                        <motion.div
+                          key={`${group.key}-timeline`}
+                          {...accordionMotion(reduceMotion)}
+                          className="overflow-hidden"
+                        >
+                          <ul className="mt-2.5 space-y-1.5 border-s border-border ps-3">
+                            {group.items.map((item) => (
+                              <li
+                                key={item.id}
+                                className="flex flex-wrap items-baseline justify-between gap-2 text-[11px] text-muted-foreground"
+                              >
+                                <span className="min-w-0 truncate">{item.detail}</span>
+                                <span className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
+                                  <span suppressHydrationWarning>
+                                    {formatRelativeTime(item.createdAt, locale)}
+                                  </span>
+                                  {item.receiptId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        void runReceiptLookup(item.receiptId!);
+                                      }}
+                                      className="cursor-pointer text-verified hover:underline underline-offset-4 instrument-press"
+                                    >
+                                      <bdi dir="ltr">{truncateMiddle(item.receiptId, 8, 4)}</bdi>
+                                    </button>
+                                  )}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
+          </motion.section>
+        )}
+      </AnimatePresence>
 
       {/* Collapsible Technical Proof & Audit Tools (Keeps 100% of Deep Crypto/CLI/Simulator Features Zero-Clutter) */}
       <section className="border-t border-border pt-5">

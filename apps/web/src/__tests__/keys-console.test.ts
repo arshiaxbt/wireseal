@@ -947,15 +947,16 @@ describe('First key and test request', () => {
 
   it('uses the revealed key without borrowing a row ID and clears the result on a fresh mint', async () => {
     await mount('auto_key=1&zdr=1');
-    const test = probe.button(ui.testBtn);
+    const test = probe.button('Run my first request');
     await act(async () => { test!.props.onClick!(); });
     expect(requests[0]?.keyId).toBeUndefined();
     expect(requests[0]?.zdrOnly).toBe(true);
+    expect(requests[0]?.firstRequest).toBe(true);
     expect(Boolean(requests[0]?.apiKey)).toBe(true);
-    expect(probe.find('children', ui.verifyReceipt)).toBeDefined();
+    expect(probe.find('children', 'View proof')).toBeDefined();
     expect(probe.find('children', ui.verifiedBadge)).toBeUndefined();
     await submitKey();
-    expect(probe.find('children', ui.verifyReceipt)).toBeUndefined();
+    expect(probe.find('children', 'View proof')).toBeUndefined();
   });
 
   it('discards a late result while minting and cancels the previous request', async () => {
@@ -969,13 +970,13 @@ describe('First key and test request', () => {
       return respond(url, init);
     });
     await mount('auto_key=1');
-    const test = probe.button(ui.testBtn)!;
+    const test = probe.button('Run my first request')!;
     await act(async () => { test.props.onClick!(); test.props.onClick!(); });
     expect(fetcher.mock.calls.filter(([, init]) => init?.body && JSON.parse(String(init.body)).action === 'ping')).toHaveLength(1);
     await submitKey();
     expect(ping?.signal?.aborted).toBe(true);
     await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
-    expect(probe.find('children', ui.verifyReceipt)).toBeUndefined();
+    expect(probe.find('children', 'View proof')).toBeUndefined();
   });
 
   it('does not send an account test while key settings are still loading', async () => {
@@ -1056,7 +1057,7 @@ describe('First key and test request', () => {
 
   it('keeps a single status and verification link on the reveal banner', async () => {
     await mount('auto_key=1');
-    await act(async () => { probe.button(ui.testBtn)!.props.onClick!(); });
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
     expect(probe.all().filter(el => el.props.href === '/verify?receipt=sample')).toHaveLength(1);
     expect(probe.button(ui.usageEmptyRunPingBtn)).toBeUndefined();
   });

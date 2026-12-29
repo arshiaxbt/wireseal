@@ -71,12 +71,14 @@ describe('V97: Cookieless PostHog Analytics & Activation Funnel', () => {
     for (const eventName of WIRESEAL_FUNNEL_EVENTS) {
       const ok = await trackFunnelEvent(
         eventName,
-        {
-          surface: 'web',
-          provider: 'openrouter',
-          step: 1,
-          verified: true,
-        },
+        eventName === 'wireseal_github_outbound'
+          ? { source: 'landing', receiptId: 'rcpt_should_be_dropped', surface: 'web' }
+          : {
+              surface: 'web',
+              provider: 'openrouter',
+              step: 1,
+              verified: true,
+            },
         { fetchFn: mockFetch as unknown as typeof fetch },
       );
       expect(ok).toBe(true);
@@ -106,11 +108,24 @@ describe('V97: Cookieless PostHog Analytics & Activation Funnel', () => {
       expect(body.properties.$process_person_profile).toBe(false);
       expect(body.properties.$ip).toBeNull();
       expect(body.properties.persistence).toBe('memory');
-      expect(body.properties.surface).toBe('web');
-      expect(body.properties.step).toBe(1);
-      expect(body.properties.verified).toBe(true);
+      if (WIRESEAL_FUNNEL_EVENTS[i] === 'wireseal_github_outbound') {
+        expect(body.properties.source).toBe('landing');
+        expect(body.properties.surface).toBeUndefined();
+        expect(body.properties.receiptId).toBeUndefined();
+      } else {
+        expect(body.properties.surface).toBe('web');
+        expect(body.properties.step).toBe(1);
+        expect(body.properties.verified).toBe(true);
+      }
       expect(typeof body.timestamp).toBe('string');
     }
+
+    const rejected = await trackFunnelEvent(
+      'wireseal_github_outbound',
+      { source: 'arbitrary_value' },
+      { fetchFn: mockFetch as unknown as typeof fetch },
+    );
+    expect(rejected).toBe(false);
   });
 
   it('respects custom NEXT_PUBLIC_POSTHOG_HOST (e.g. EU region) and rejects unsafe schemes', async () => {

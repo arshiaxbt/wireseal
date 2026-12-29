@@ -30,7 +30,26 @@ import { WiresealLogo } from './wireseal-logo';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
+
+const PRIVATE_REFERRER_RE = /^\/(?:keys|chat|admin|oauth)(?:\/|$)|^\/verify\/rcpt_/i;
+
+function isPrivateReferrerPath(pathname: string): boolean {
+  return PRIVATE_REFERRER_RE.test(stripLocalePrefix(pathname));
+}
+
+function githubSourceForPath(pathname: string) {
+  const clean = stripLocalePrefix(pathname);
+  if (clean === '/') return 'landing' as const;
+  if (clean.startsWith('/developers')) return 'developers' as const;
+  if (clean.startsWith('/guides')) return 'guide' as const;
+  if (clean.startsWith('/free/') || clean === '/free-ai-api') return 'free_hub' as const;
+  if (clean.startsWith('/verify')) return 'verified_receipt' as const;
+  if (clean.startsWith('/keys')) return 'keys_console' as const;
+  if (clean.startsWith('/kyoto')) return 'kyoto' as const;
+  return 'landing' as const;
+}
 
 export function AppShellFrame({
   pathname,
@@ -913,7 +932,12 @@ export function AppShellFrame({
                   <a
                     href={githubRepoUrl}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel={isPrivateReferrerPath(pathname) ? 'noopener noreferrer' : 'noopener'}
+                    onClick={() => {
+                      void trackFunnelEvent('wireseal_github_outbound', {
+                        source: githubSourceForPath(pathname),
+                      });
+                    }}
                     aria-label="Wireseal on GitHub"
                     title="GitHub"
                     data-footer-github="true"

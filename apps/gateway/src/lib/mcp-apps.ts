@@ -325,7 +325,9 @@ const SHARED_MCP_APP_BRIDGE_JS = `
   function copyText(text, label){
     var done = function(){ showToast(label || 'Copied to clipboard'); };
     if(navigator.clipboard && typeof navigator.clipboard.writeText === 'function'){
-      navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text, done); });
+      try {
+        navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text, done); });
+      } catch(_e) { fallbackCopy(text, done); }
     } else {
       fallbackCopy(text, done);
     }
@@ -339,10 +341,13 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     ta.style.opacity = '0';
     ta.style.left = '-9999px';
     document.body.appendChild(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch(_e) {}
-    document.body.removeChild(ta);
-    if(onDone) onDone();
+    var copied = false;
+    try {
+      ta.select();
+      copied = document.execCommand('copy') === true;
+    } catch(_e) {} finally { document.body.removeChild(ta); }
+    if(!copied) showToast('Copy failed. Select and copy the text manually.');
+    else if(onDone) onDone();
   }
 
   function extractToolPayload(params){
@@ -397,7 +402,10 @@ const SHARED_MCP_APP_BRIDGE_JS = `
     function sendRequest(method, params){
       var id = nextId++;
       return new Promise(function(resolve, reject){
-        pending.set(id, { method: method, resolve: resolve, reject: reject });
+        var timeout = setTimeout(function(){
+          if(pending.delete(id)) reject(new Error('Host did not respond. Please retry.'));
+        }, 30000);
+        pending.set(id, { method: method, resolve: resolve, reject: reject, timeout: timeout });
         post({ jsonrpc: '2.0', id: id, method: method, params: params || {} });
       });
     }
@@ -434,6 +442,7 @@ const SHARED_MCP_APP_BRIDGE_JS = `
             hostOrigin = ev.origin;
           }
           pending.delete(msg.id);
+          clearTimeout(waiter.timeout);
           if(msg.error) waiter.reject(msg.error);
           else waiter.resolve(msg.result);
         }
@@ -452,6 +461,8 @@ const SHARED_MCP_APP_BRIDGE_JS = `
         if(handlers.onToolResult) handlers.onToolResult(data, msg.params);
         notifySize();
       } else if(msg.method === 'ui/resource-teardown' && Object.prototype.hasOwnProperty.call(msg, 'id')){
+        pending.forEach(function(waiter){ clearTimeout(waiter.timeout); });
+        pending.clear();
         post({ jsonrpc: '2.0', id: msg.id, result: {} });
       }
     });
@@ -483,9 +494,11 @@ const SHARED_MCP_APP_BRIDGE_JS = `
         });
       },
       sendMessage: function(text){
-        return sendRequest('ui/message', {
-          role: 'user',
-          content: { type: 'text', text: text }
+        var block = { type: 'text', text: text };
+        return sendRequest('ui/message', { role: 'user', content: [block] }).catch(function(err){
+          // The January example uses one block. Retry only on explicit invalid params.
+          if(!err || err.code !== -32602) throw err;
+          return sendRequest('ui/message', { role: 'user', content: block });
         });
       },
       notifySize: notifySize
@@ -556,12 +569,15 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
   var W = window.WiresealApp;
   var cfg = window.__WIRESEAL_APP_CONFIG__;
   var oauthSet = new Set(cfg.oauthProviders || []);
+  var pageSize = 40;
   var state = {
     models: [],
     aliases: [],
     generatedAt: null,
     filter: 'all',
     search: '',
+    hostZdr: false,
+    visibleCount: pageSize,
     mods: { neverStop: false, zdr: false, redact: false },
     loading: false,
     error: null
@@ -577,10 +593,14 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
     return Math.round(ctx / 1000) + 'K ctx';
   }
 
+  function requireZdr(){
+    return state.hostZdr || state.filter === 'zdr' || state.mods.zdr;
+  }
+
   function applyModifiers(baseSlug){
     var slug = String(baseSlug || '');
     if(state.mods.neverStop && slug.indexOf(':never-stop') === -1) slug += ':never-stop';
-    if(state.mods.zdr && slug.indexOf(':zdr') === -1) slug += ':zdr';
+    if(requireZdr() && slug.toLowerCase().indexOf(':zdr') === -1) slug += ':zdr';
     if(state.mods.redact && slug.indexOf(':redact') === -1) slug += ':redact';
     return slug;
   }
@@ -595,7 +615,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
   }
 
   function matchesFilter(model){
-    if(state.filter === 'zdr' && !model.zdr) return false;
+    if(requireZdr() && model.zdr !== true) return false;
     if(state.filter === 'oauth' && !hasOAuth(model)) return false;
     if(state.filter === 'coding' && model.category !== 'coding') return false;
     if(state.filter === 'reasoning' && model.category !== 'reasoning') return false;
@@ -616,7 +636,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
     state.error = null;
     render();
     var args = {};
-    if(state.filter === 'zdr' || state.mods.zdr) args.zdr_only = true;
+    if(requireZdr()) args.zdr_only = true;
     if(state.filter === 'coding' || state.filter === 'reasoning' || state.filter === 'vision'){
       args.category = state.filter;
     }
@@ -631,13 +651,18 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
   }
 
   function ingestPayload(payload){
-    if(!payload || typeof payload !== 'object') return;
-    if(Array.isArray(payload.models)){
-      state.models = payload.models;
+    function validRow(row){
+      return row && typeof row.id === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_./:@+-]*$/.test(row.id);
     }
-    if(Array.isArray(payload.aliases)){
-      state.aliases = payload.aliases;
+    if(!payload || !Array.isArray(payload.models) || !payload.models.every(validRow) ||
+       (payload.aliases !== undefined && (!Array.isArray(payload.aliases) || !payload.aliases.every(validRow)))){
+      state.error = 'Could not load a valid catalog. Please retry.';
+      render();
+      return;
     }
+    state.models = payload.models;
+    state.aliases = payload.aliases || [];
+    state.visibleCount = pageSize;
     if(payload.generatedAt){
       state.generatedAt = String(payload.generatedAt);
     }
@@ -673,7 +698,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
           className: 'ws-pill' + (state.filter === f.id ? ' active' : ''),
           text: f.label,
           attrs: { 'aria-pressed': String(state.filter === f.id) },
-          onClick: function(){ state.filter = f.id; render(); }
+          onClick: function(){ state.filter = f.id; state.visibleCount = pageSize; render(); }
         });
       })
     );
@@ -686,12 +711,19 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
     var modRow = W.el('div', { className: 'ws-row', attrs: { role: 'group', 'aria-label': 'Routing modifiers' } },
       [W.el('span', { className: 'ws-kv-key', text: 'Modifiers:' })].concat(
         modDefs.map(function(m){
-          var active = Boolean(state.mods[m.key]);
+          var isZdr = m.key === 'zdr';
+          var active = isZdr ? requireZdr() : Boolean(state.mods[m.key]);
           return W.el('button', {
             className: 'ws-pill ws-mono' + (active ? ' mod-active' : ''),
             text: m.label,
             attrs: { 'aria-pressed': String(active) },
-            onClick: function(){ state.mods[m.key] = !state.mods[m.key]; render(); }
+            disabled: isZdr && state.hostZdr,
+            onClick: function(){
+              if(isZdr && state.hostZdr) return;
+              if(isZdr && state.filter === 'zdr') state.filter = 'all';
+              state.mods[m.key] = !active;
+              render();
+            }
           });
         })
       )
@@ -703,7 +735,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
       placeholder: 'Search models, families, or providers (e.g. deepseek, qwen, groq, openrouter)...',
       value: state.search,
       attrs: { 'aria-label': 'Search free models' },
-      onInput: function(ev){ state.search = ev.target.value; renderListOnly(); }
+      onInput: function(ev){ state.search = ev.target.value; state.visibleCount = pageSize; renderListOnly(); }
     });
 
     var toolbar = W.el('div', { className: 'ws-toolbar' }, [filterRow, modRow, searchInput]);
@@ -756,9 +788,9 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
       return;
     }
 
-    var cards = models.slice(0, 40).map(function(m){
+    var cards = models.slice(0, state.visibleCount).map(function(m){
       var effectiveSlug = applyModifiers(m.id);
-      var cliCmd = 'wireseal run ' + effectiveSlug;
+      var cliCmd = 'wireseal chat --model ' + effectiveSlug;
       var providers = Array.isArray(m.providers) ? m.providers : [];
       var liveRoutesCount = Array.isArray(m.routes)
         ? m.routes.filter(function(r){ return r && r.live_available !== false; }).length
@@ -772,7 +804,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
         W.el('span', { className: 'ws-badge', text: m.category || 'general' })
       ];
       if(m.zdr){
-        badges.push(W.el('span', { className: 'ws-badge ws-badge-emerald', text: 'ZDR' }));
+        badges.push(W.el('span', { className: 'ws-badge ws-badge-emerald', text: requireZdr() ? ':zdr' : 'ZDR capable' }));
       }
       if(hasOAuth(m)){
         badges.push(W.el('span', { className: 'ws-badge ws-badge-sky', text: '1-Click OAuth' }));
@@ -814,7 +846,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
         }),
         W.el('button', {
           className: 'ws-btn ws-mono',
-          text: 'Copy wireseal run',
+          text: 'Copy wireseal chat',
           onClick: function(){ W.copy(cliCmd, 'Copied CLI command'); }
         }),
         W.el('button', {
@@ -829,7 +861,7 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
         })
       ]);
 
-      return W.el('article', { className: 'ws-model-card' }, [
+      return W.el('article', { className: 'ws-model-card', attrs: { tabindex: '-1' } }, [
         topRow,
         slugRow,
         W.el('div', { className: 'ws-meta-line' }, metaItems),
@@ -837,6 +869,19 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
       ]);
     });
 
+    if(cards.length < models.length){
+      cards.push(W.el('button', {
+        className: 'ws-btn',
+        text: 'Show more models',
+        onClick: function(){
+          var firstAdded = state.visibleCount;
+          state.visibleCount += pageSize;
+          renderListOnly();
+          var card = container.children[firstAdded];
+          if(card) card.focus();
+        }
+      }));
+    }
     container.replaceChildren.apply(container, cards);
   }
 
@@ -845,12 +890,14 @@ export function renderModelPickerAppHtml(options: RenderMcpAppOptions = {}): str
     {
       onToolInput: function(params){
         if(params && params.arguments){
-          if(params.arguments.zdr_only === true) state.filter = 'zdr';
-          if(typeof params.arguments.category === 'string') state.filter = params.arguments.category;
+          state.hostZdr = params.arguments.zdr_only === true;
+          state.filter = typeof params.arguments.category === 'string' ? params.arguments.category :
+            state.hostZdr ? 'zdr' : 'all';
         }
         render();
       },
       onToolResult: function(payload){
+        if(payload && payload.filters && payload.filters.zdr_only === true) state.hostZdr = true;
         ingestPayload(payload);
       }
     }

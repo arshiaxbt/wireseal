@@ -260,7 +260,7 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
     const inputs: unknown[] = [];
     vm.runInNewContext(source + 'createMcpAppBridge({}, handlers)', {
       window: { parent, addEventListener: (_: string, handler: typeof receive) => { receive = handler; } },
-      requestAnimationFrame: () => {}, handlers: { onToolInput: (args: unknown) => inputs.push(args) },
+      setTimeout, clearTimeout, requestAnimationFrame: () => {}, handlers: { onToolInput: (args: unknown) => inputs.push(args) },
     });
     const origin = 'https://host.test';
     const init = { jsonrpc: '2.0', id: 1, result: {} };

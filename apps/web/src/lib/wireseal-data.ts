@@ -16,7 +16,6 @@ import {
   SEMANTIC_ALIASES,
   UPSTREAM_PROVIDER_IDS,
   WiresealReceiptSchema,
-  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   createEmptyPassiveModelMetrics,
   type HourlyMetricBucket,
   type IncidentRecord,
@@ -46,6 +45,7 @@ import {
   type WiresealCloudflareEnv,
 } from './runtime-env';
 import { getPublicApiBaseUrl } from './utils';
+import { deriveQuotaInfo } from './directory-quota';
 import { getPublicTransparencyOrigin } from './public-env';
 import { publicSigningKeys } from './public-jwks';
 import { fetchVerifierSigningKeys } from './verifier-json';
@@ -83,7 +83,7 @@ export interface EnrichedModelEntry {
   readonly model: WiresealModel;
   readonly aliasIds: readonly string[];
   readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
+  readonly quotaBadge: ReturnType<typeof deriveQuotaInfo>['quotaBadge'];
   readonly quotaSource: QuotaSource;
   readonly liveAvailable: boolean;
   readonly verificationState: VerificationState;
@@ -198,35 +198,6 @@ export interface WiresealDirectoryPayload {
 
 function aliasesForModel(modelId: string): string[] {
   return SEMANTIC_ALIASES.filter((a) => a.targetModelId === modelId).map((a) => a.id);
-}
-
-function deriveQuotaInfo(
-  model: WiresealModel,
-  activeProviderOverride?: UpstreamProviderId,
-  receiptQuotaSource?: QuotaSource | null,
-): {
-  readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
-  readonly quotaSource: QuotaSource;
-} {
-  const activeProvider: UpstreamProviderId =
-    activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
-  if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
-  }
-  if (activeProvider === 'bazaarlink') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-bazaarlink' };
-  }
-  if (activeProvider === 'orcarouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
-  }
-  if (activeProvider === 'kilo-gateway' && receiptQuotaSource === 'oauth-kilo') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-kilo' };
-  }
-  if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(activeProvider)) {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
-  }
-  return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
 }
 
 async function readPublicGatewayJson(
@@ -597,7 +568,7 @@ function evaluateRealtimeModelHealth(
     }
 
     const activeRecEntry = classified.find((item) => item.route.provider === rec.activeProvider);
-    if (activeRecEntry?.verdict === 'offline' && firstNonOffline) {
+    if ((!activeRecEntry || activeRecEntry.verdict === 'offline') && firstNonOffline) {
       return {
         liveAvailable: true,
         activeProvider: firstNonOffline.provider,
@@ -1165,7 +1136,7 @@ async function loadWiresealDirectoryFresh(): Promise<WiresealDirectoryPayload> {
     const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
       model,
       realtime.activeProvider,
-      receipt.latestReceipt?.quotaSource,
+      receipt.latestReceipt,
     );
 
     if (rec) {

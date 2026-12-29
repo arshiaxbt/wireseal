@@ -9,7 +9,6 @@ import {
   PROVIDER_LIST,
   SEMANTIC_ALIASES,
   parseModelSlugModifiers,
-  ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
@@ -21,7 +20,8 @@ import {
 import { getLiveModelRoutes } from '@/lib/model-availability';
 import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import type { PassiveModelMetrics } from '@wireseal/shared';
-import type { QuotaSource, WiresealReceipt } from '@wireseal/shared/headers';
+import { deriveQuotaInfo } from '@/lib/directory-quota';
+import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type {
   EnrichedModelEntry,
   SlimWiresealDirectoryPayload,
@@ -67,40 +67,9 @@ const EMPTY_PASSIVE_METRICS: PassiveModelMetrics = {
   lastObservedAt: null,
 };
 
-function deriveClientQuotaInfo(
-  model: WiresealModel,
-  activeProviderOverride?: UpstreamProviderId,
-): {
-  readonly activeProvider: UpstreamProviderId;
-  readonly quotaBadge: 'PKCE' | 'BYOK';
-  readonly quotaSource: QuotaSource;
-} {
-  const activeProvider: UpstreamProviderId =
-    activeProviderOverride ?? model.routes[0]?.provider ?? 'openrouter';
-  if (model.accessMode === 'openrouter-free' || activeProvider === 'openrouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-openrouter' };
-  }
-  if (activeProvider === 'bazaarlink') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-bazaarlink' };
-  }
-  if (activeProvider === 'orcarouter') {
-    return { activeProvider, quotaBadge: 'PKCE', quotaSource: 'oauth-orcarouter' };
-  }
-  if (activeProvider === 'cloudflare-workers-ai') {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-cloudflare' };
-  }
-  if (activeProvider === 'kado') {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'oauth-kado' };
-  }
-  if (ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(activeProvider)) {
-    return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'zero-signup-cloud' };
-  }
-  return { activeProvider, quotaBadge: 'BYOK', quotaSource: 'byok' };
-}
-
 function buildStaticClientDirectory(): WiresealDirectoryPayload {
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
-    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(model);
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(model);
     return {
       id: model.id,
       modelId: model.id,
@@ -142,9 +111,10 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
   const stateById = new Map(slim.modelStates.map((s) => [s.id, s]));
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const state = stateById.get(model.id);
-    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
       model,
       state?.activeProvider,
+      state?.latestReceipt,
     );
     return {
       id: model.id,
@@ -190,27 +160,31 @@ function hydrateSlimDirectory(slim: SlimWiresealDirectoryPayload): WiresealDirec
   };
 }
 
+function isObservedReceipt(receipt: WiresealReceipt): boolean {
+  return typeof receipt.receiptId === 'string' && receipt.receiptId.length > 0 &&
+    typeof receipt.modelServed === 'string' && receipt.modelServed.length > 0 &&
+    typeof receipt.issuedAt === 'string' && Number.isFinite(Date.parse(receipt.issuedAt)) &&
+    receipt.quotaSource !== 'sandbox' && receipt.upstreamProvider !== 'wireseal-sandbox';
+}
+
 function applyMintedReceiptToEntry(
   entry: EnrichedModelEntry,
   mintedByModel: Readonly<Record<string, WiresealReceipt>>,
 ): EnrichedModelEntry {
   const minted = mintedByModel[entry.model.id];
-  if (!minted) return entry;
+  if (!minted || minted.modelServed !== entry.model.id || !isObservedReceipt(minted)) return entry;
+  if (entry.latestReceipt?.receiptId === minted.receiptId ||
+      (entry.latestReceiptAt && Date.parse(entry.latestReceiptAt) >= Date.parse(minted.issuedAt) &&
+        entry.latestReceiptId !== minted.receiptId)) return entry;
 
-  const nextObservedCalls = Math.max(1, entry.passive.observedCalls24h);
-  const nextVerificationState =
-    entry.verificationState === 'challenge-verified' ? 'challenge-verified' : 'traffic-observed';
-
+  // A local proof is useful evidence, but only the shared health and telemetry feeds
+  // can lift a quarantine, increment aggregate counters or publish a percentile.
+  const observed = entry.liveAvailable && entry.healthState !== 'pruned' &&
+    entry.verificationState === 'catalog-live' && entry.activeProvider === minted.upstreamProvider;
   return {
     ...entry,
-    liveAvailable: true,
-    verificationState: nextVerificationState,
-    passive: {
-      ...entry.passive,
-      observedCalls24h: nextObservedCalls,
-      lastObservedAt: minted.issuedAt,
-      p50TtftMs: entry.passive.p50TtftMs ?? minted.ttftMs ?? null,
-    },
+    ...deriveQuotaInfo(entry.model, entry.activeProvider, minted),
+    verificationState: observed ? 'traffic-observed' : entry.verificationState,
     latestReceiptId: minted.receiptId,
     latestReceiptAt: minted.issuedAt,
     latestReceipt: minted,
@@ -267,9 +241,10 @@ function buildFallbackUnknownEntry(
     ],
     description: `Unindexed model ${rawModelId}`,
   };
-  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+  const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
     fallbackModel,
     provider,
+    overrideReceipt,
   );
   return {
     id: rawModelId,
@@ -341,7 +316,7 @@ function adaptMediaModelToEntry(
   const firstLiveProvider = media.routes.find(
     (r) => !offlineProviderSet?.has(r.provider),
   )?.provider;
-  const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+  const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
     adaptedModel,
     firstLiveProvider,
   );
@@ -375,9 +350,14 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
 
   const models: EnrichedModelEntry[] = ALL_MODELS.map((model): EnrichedModelEntry => {
     const remote = byId.get(model.id);
-    const { activeProvider, quotaBadge, quotaSource } = deriveClientQuotaInfo(
+    const latestReceipt = remote?.latestReceipt && remote.latestReceipt.modelServed === model.id &&
+      remote.latestReceipt.receiptId === remote.latestReceiptId && isObservedReceipt(remote.latestReceipt)
+      ? remote.latestReceipt : null;
+    const mismatched = remote?.latestReceipt && !latestReceipt;
+    const { activeProvider, quotaBadge, quotaSource } = deriveQuotaInfo(
       model,
       remote?.activeProvider,
+      latestReceipt,
     );
     return {
       id: model.id,
@@ -397,9 +377,9 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
       passive: remote?.passive ?? EMPTY_PASSIVE_METRICS,
       hourly24h: Array.isArray(remote?.hourly24h) ? remote.hourly24h : [],
       quantization: remote?.quantization ?? null,
-      latestReceiptId: remote?.latestReceiptId ?? null,
-      latestReceiptAt: remote?.latestReceiptAt ?? null,
-      latestReceipt: remote?.latestReceipt ?? null,
+      latestReceiptId: mismatched ? null : remote?.latestReceiptId ?? null,
+      latestReceiptAt: mismatched ? null : latestReceipt?.issuedAt ?? remote?.latestReceiptAt ?? null,
+      latestReceipt,
     };
   }).sort((a, b) => a.model.popularityRank - b.model.popularityRank);
 
@@ -413,7 +393,7 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
     for (const receipt of payload.recentReceipts) {
       if (
         receipt &&
-        typeof receipt.receiptId === 'string' &&
+        isObservedReceipt(receipt) &&
         !receiptsById.has(receipt.receiptId)
       ) {
         receiptsById.set(receipt.receiptId, receipt);
@@ -467,7 +447,7 @@ export function DirectoryProvider({
     [slimDirectory],
   );
 
-  const [liveDirectory, setLiveDirectory] = React.useState<WiresealDirectoryPayload | null>(null);
+  const [baseDirectory, setBaseDirectory] = React.useState(initialDirectory);
   const [liveFetchedAt, setLiveFetchedAt] = React.useState<string | null>(() =>
     slimDirectory?.source !== 'static-catalog' ? slimDirectory?.generatedAt ?? null : null,
   );
@@ -475,15 +455,22 @@ export function DirectoryProvider({
   const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(false);
   const [fetchNonce, setFetchNonce] = React.useState<number>(0);
   const manualRetryRef = React.useRef<boolean>(false);
+  const lastSnapshot = React.useRef(liveFetchedAt);
 
   React.useEffect(() => {
     if (slimDirectory) {
-      setLiveDirectory(null);
-      setLiveFetchedAt(slimDirectory.source === 'static-catalog' ? null : slimDirectory.generatedAt);
+      const incoming = slimDirectory.source === 'static-catalog' ? null : slimDirectory.generatedAt;
+      if (lastSnapshot.current && incoming && Date.parse(incoming) < Date.parse(lastSnapshot.current)) {
+        setIsLiveLoading(false);
+        return;
+      }
+      lastSnapshot.current = incoming;
+      setBaseDirectory(initialDirectory);
+      setLiveFetchedAt(incoming);
       setIsLiveLoading(false);
       setLiveError(null);
     }
-  }, [slimDirectory]);
+  }, [initialDirectory, slimDirectory]);
 
   React.useEffect(() => {
     const snapshotAgeMs = slimDirectory?.generatedAt
@@ -527,7 +514,11 @@ export function DirectoryProvider({
           throw new Error('Live availability feed returned an invalid payload.');
         }
         if (controller.signal.aborted) return;
-        setLiveDirectory(hydrated);
+        if (lastSnapshot.current && Date.parse(hydrated.generatedAt) < Date.parse(lastSnapshot.current)) {
+          throw new Error('Older live availability snapshot.');
+        }
+        lastSnapshot.current = hydrated.generatedAt;
+        setBaseDirectory(hydrated);
         setLiveFetchedAt(hydrated.generatedAt);
         setLiveError(null);
       })
@@ -552,10 +543,8 @@ export function DirectoryProvider({
     setFetchNonce((n) => n + 1);
   }, []);
 
-  const baseDirectory = liveDirectory ?? initialDirectory;
-
   const directory = React.useMemo<WiresealDirectoryPayload>(() => {
-    const mintedEntries = Object.values(core.mintedReceiptsByModel);
+    const mintedEntries = Object.values(core.mintedReceiptsByModel).filter(isObservedReceipt);
     if (mintedEntries.length === 0) {
       return baseDirectory;
     }
@@ -567,17 +556,17 @@ export function DirectoryProvider({
     const mapSubset = (subset: readonly EnrichedModelEntry[]) =>
       subset.map((entry) => byId.get(entry.model.id) ?? entry);
 
-    const existingIds = new Set(baseDirectory.recentReceipts.map((r) => r.receiptId));
-    const newlyMinted = mintedEntries
-      .filter((r) => !existingIds.has(r.receiptId))
-      .sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt));
+    const byReceipt = new Map(baseDirectory.recentReceipts.map(row => [row.receiptId, row]));
+    for (const receipt of mintedEntries) {
+      if (!byReceipt.has(receipt.receiptId)) byReceipt.set(receipt.receiptId, receipt);
+    }
 
     return {
       ...baseDirectory,
       models,
       eliteModels: mapSubset(baseDirectory.eliteModels),
       optionalByokModels: mapSubset(baseDirectory.optionalByokModels),
-      recentReceipts: [...newlyMinted, ...baseDirectory.recentReceipts],
+      recentReceipts: [...byReceipt.values()].sort((a, b) => Date.parse(b.issuedAt) - Date.parse(a.issuedAt)),
     };
   }, [baseDirectory, core.mintedReceiptsByModel]);
 
@@ -684,9 +673,7 @@ export function DirectoryProvider({
   const incidentsLoaded = directory.incidentsLoaded === true;
   const incidentFeedFailed =
     !incidentsLoaded &&
-    Boolean(
-      liveError || liveDirectory || (slimDirectory && slimDirectory.source !== 'static-catalog'),
-    ) &&
+    Boolean(liveError || directory.source !== 'static-catalog') &&
     !isLiveLoading;
 
   const contextValue = React.useMemo<DirectoryContextValue>(

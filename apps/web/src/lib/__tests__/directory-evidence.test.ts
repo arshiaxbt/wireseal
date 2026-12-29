@@ -70,6 +70,24 @@ describe('directory evidence', () => {
     expect(result.models.find(entry => entry.id === model.id)?.latestReceiptId).toBe(real.receiptId);
   });
 
+  it('uses the active provider after failover instead of assigning the original route’s quota', async () => {
+    const target = ALL_MODELS.find(item => item.accessMode === 'openrouter-free' &&
+      item.routes.some(route => route.provider === 'blockrun'))!;
+    const record = {
+      modelId: target.id,
+      activeProvider: 'blockrun', verificationState: 'catalog-live', liveAvailable: true,
+      trustScore: null, passive: createEmptyPassiveModelMetrics(), quantization: null,
+      latestReceiptId: null, latestReceiptAt: null,
+    };
+    vi.mocked(getCloudflareEnv).mockResolvedValue({
+      GATEWAY_KV: { get: async key => key === 'models:status:latest' ? JSON.stringify({ [target.id]: record }) : null,
+        put: vi.fn() },
+    });
+    vi.mocked(readRuntimeEnvVar).mockImplementation(async name => name === 'WIRESEAL_OFFLINE_DEMO' ? 'true' : undefined);
+    const entry = (await getWiresealDirectoryData()).models.find(row => row.id === target.id);
+    expect(entry).toMatchObject({ activeProvider: 'blockrun', quotaSource: 'zero-signup-cloud', quotaBadge: 'Free Cloud' });
+  });
+
   it.each([undefined, ' portal.test/log '])('selects only the active transparency log origin %s', async configured => {
     const { local } = mockDb();
     const origin = configured?.trim() || standardOrigin;

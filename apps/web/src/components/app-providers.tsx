@@ -406,14 +406,15 @@ export function AppProviders({
     }
   }, []);
 
-  const onReceiptMinted = React.useCallback((modelId: string, receipt: WiresealReceipt) => {
-    const keysToUpdate = new Set<string>([modelId, receipt.modelServed]);
-    setMintedReceiptsByModel((prev) => {
-      const next = { ...prev };
-      for (const key of keysToUpdate) {
-        if (key) next[key] = receipt;
-      }
-      return next;
+  const onReceiptMinted = React.useCallback((_modelId: string, receipt: WiresealReceipt) => {
+    const served = receipt.modelServed;
+    const issued = Date.parse(receipt.issuedAt);
+    if (!served || !Number.isFinite(issued) || receipt.quotaSource === 'sandbox' ||
+        receipt.upstreamProvider === 'wireseal-sandbox') return;
+    setMintedReceiptsByModel(prev => {
+      const current = prev[served];
+      if (current && Date.parse(current.issuedAt) >= issued) return prev;
+      return { ...prev, [served]: receipt };
     });
   }, []);
 

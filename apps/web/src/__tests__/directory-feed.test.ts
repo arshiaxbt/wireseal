@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { DirectoryProvider, type DirectoryContextValue } from '@/components/directory-provider';
 import type { SlimWiresealDirectoryPayload } from '@/lib/wireseal-data';
+import { liveProofReceipt } from '@/lib/__tests__/live-proof-fixture';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
@@ -108,4 +109,95 @@ it('picks a live ZDR-capable pool for strict setup without a pinned model', asyn
   await probe.render();
   expect(directory().keyModalModel?.requireZdr).toBe(true);
   expect(directory().keyModalModel?.model.routes.some(r => r.privacyPolicy === 'zdr')).toBe(true);
+});
+
+const when = (offset: number) => new Date(Date.now() - offset).toISOString();
+const entry = () => directory().directory.models.find(m => m.id === model.id)!;
+const serve = (remote: object, recentReceipts: unknown[] = []) => {
+  feed.mockResolvedValue(Response.json({
+    ...payload, recentReceipts,
+    models: [{ id: model.id, liveAvailable: true, verificationState: 'catalog-live', ...remote }],
+  }));
+};
+it('keeps global aggregate counters and a pruned route offline after a local proof', async () => {
+  const local = liveProofReceipt(model.id, model.routes[0]!.provider);
+  state.mintedReceiptsByModel = { [model.id]: local };
+  serve({ liveAvailable: false, healthyRoutes: 0, healthState: 'pruned', verificationState: 'offline' });
+  await probe.render();
+  expect(entry()).toMatchObject({
+    liveAvailable: false, verificationState: 'offline', latestReceiptId: local.receiptId,
+    passive: { observedCalls24h: 0, lastObservedAt: null, p50TtftMs: null },
+  });
+});
+
+it('preserves a newer receipt and its attached Merkle path across local updates', async () => {
+  const local = { ...liveProofReceipt(model.id, model.routes[0]!.provider), issuedAt: when(5000) };
+  const remote = { ...liveProofReceipt(model.id, model.routes[0]!.provider), merkleIndex: 9 };
+  state.mintedReceiptsByModel = { [model.id]: local };
+  serve({ latestReceipt: remote, latestReceiptId: remote.receiptId, latestReceiptAt: remote.issuedAt });
+  await probe.render();
+  expect(entry().latestReceiptId).toBe(remote.receiptId);
+  state.mintedReceiptsByModel = { [model.id]: { ...remote, merkleIndex: null } };
+  await probe.render();
+  expect(entry().latestReceipt?.merkleIndex).toBe(9);
+});
+
+it('merges evidence in timestamp order without duplicates and ignores receipts for unrelated models', async () => {
+  const local = { ...liveProofReceipt(model.id, model.routes[0]!.provider), issuedAt: when(5000) };
+  const newer = liveProofReceipt('other', 'openrouter');
+  state.mintedReceiptsByModel = { wrong: local, [model.id]: local };
+  serve({}, [newer]);
+  await probe.render();
+  expect(directory().directory.recentReceipts.map(row => row.receiptId)).toEqual([newer.receiptId, local.receiptId]);
+  state.mintedReceiptsByModel = { [model.id]: newer };
+  await probe.render();
+  expect(entry().latestReceipt).toBeNull();
+});
+
+it('does not apply proof fields with mismatched receipt or model identifiers', async () => {
+  const unrelated = liveProofReceipt('other-model', 'openrouter');
+  serve({ latestReceipt: unrelated, latestReceiptId: unrelated.receiptId, latestReceiptAt: unrelated.issuedAt });
+  await probe.render();
+  expect(entry().latestReceipt).toBeNull();
+  expect(directory().directory.recentReceipts).toHaveLength(0);
+});
+
+it('keeps the previous directory when a refresh returns older data', async () => {
+  feed.mockResolvedValueOnce(Response.json(payload))
+    .mockResolvedValueOnce(Response.json({ ...payload, generatedAt: when(10_000), offlineProviders: ['coarena'] }));
+  await probe.render();
+  const prior = directory().directory;
+  await act(async () => { directory().retryLiveFeed(); });
+  expect(directory().directory).toBe(prior);
+  expect(directory().liveFetchedAt).toBe(payload.generatedAt);
+  expect(directory().liveError).toBeTruthy();
+});
+
+it.each([
+  ['kilo-gateway', 'oauth-kilo', 'PKCE'],
+  ['kado', 'oauth-kado', 'PKCE'],
+  ['cloudflare-workers-ai', 'oauth-cloudflare', 'PKCE'],
+  ['blockrun', 'zero-signup-cloud', 'Free Cloud'],
+  ['openrouter', 'byok', 'BYOK'],
+] as const)('reports the active %s route and its actual quota source', async (activeProvider, quotaSource, quotaBadge) => {
+  const target = ALL_MODELS.find(m => m.routes.some(route => route.provider === activeProvider) &&
+    (activeProvider !== 'blockrun' || m.accessMode === 'openrouter-free'))!;
+  const latestReceipt = liveProofReceipt(target.id, activeProvider, quotaSource);
+  serve({ id: target.id, activeProvider, latestReceipt, latestReceiptId: latestReceipt.receiptId, latestReceiptAt: latestReceipt.issuedAt });
+  await probe.render();
+  expect(directory().directory.models.find(m => m.id === target.id)).toMatchObject({ activeProvider, quotaSource, quotaBadge });
+});
+
+it('does not regress when client navigation restores an older SSR snapshot', async () => {
+  slim = {
+    source: 'kv-snapshot', generatedAt: when(1000), keyId: null,
+    modelStates: [], jwks: { keys: [] }, checkpoint: null, incidents: [], offlineProviders: ['blockrun'],
+  };
+  await probe.render();
+  const prior = directory().directory;
+  slim = { ...slim, generatedAt: when(5000), offlineProviders: [] };
+  await probe.render();
+  expect(directory().directory.generatedAt).toBe(prior.generatedAt);
+  expect(directory().directory.offlineProviders).toEqual(['blockrun']);
+  expect(directory().liveFetchedAt).toBe(prior.generatedAt);
 });

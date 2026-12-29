@@ -20,6 +20,7 @@ import { GET as callback } from '../app/api/oauth/openrouter/callback/route';
 import { GET as resume } from '../app/api/oauth/mcp/authorize/route';
 import { POST as token } from '../app/api/oauth/mcp/token/route';
 import { POST as revoke } from '../app/api/oauth/mcp/revoke/route';
+import { DELETE as removeCredential, POST as addCredential } from '../app/api/credentials/route';
 import { POST as postKey, PATCH as patchKey, DELETE as deleteKey } from '../app/api/keys/route';
 
 const { getDb, getSession, createSession, cache, put } = vi.hoisted(() => {
@@ -437,6 +438,60 @@ describe('Vault versions and revocation', () => {
     });
   }
   const lookup = () => decryptUserProviderCredentialForModel(actor, model, provider);
+
+  function credentialRequest(method: 'DELETE' | 'POST', fields: Record<string, unknown>) {
+    return new Request(origin + '/api/credentials', {
+      method, headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ provider, ...fields }),
+    });
+  }
+
+  it.each([
+    { key_label: 'backup' }, { keyLabel: '---' }, { keyLabel: '工作' }, { keyLabel: 'primary.' },
+    { keyLabel: 'backup.' }, { keyLabel: 'backup 工作' },
+  ])(
+    'rejects a mistyped slot instead of deleting all slots or replacing primary %#', async (fields) => {
+      await save('primary', 120_000);
+      await save('backup', 120_000);
+      const gen = cache.get(`creds:gen:v1:${actor.userId}`);
+      const deletion = await removeCredential(credentialRequest('DELETE', fields));
+      const replacement = await addCredential(credentialRequest('POST', { ...fields, apiKey: crypto.randomUUID() }));
+      expect([deletion.status, replacement.status]).toEqual([400, 400]);
+      expect(cache.get(`creds:gen:v1:${actor.userId}`)).toBe(gen);
+      expect(await store.db.select({ id: userProviderCredentials.id }).from(userProviderCredentials)).toHaveLength(2);
+    },
+  );
+
+  it('normalizes mixed-case labels and spaces consistently for save and removal', async () => {
+    const keyLabel = 'Claude Code';
+    const saved = await addCredential(credentialRequest('POST', { keyLabel, apiKey: crypto.randomUUID() }));
+    expect(saved.status).toBe(200);
+    expect((await saved.json()).credential.keyLabel).toBe('claude-code');
+    const deletion = await removeCredential(credentialRequest('DELETE', { keyLabel }));
+    expect(await deletion.json()).toMatchObject({ removed: true, keyLabel: 'claude-code' });
+  });
+
+  it('distinguishes an absent slot from a successful removal while keeping provider-only deletes', async () => {
+    await save('primary', 120_000);
+    await save('backup', 120_000);
+    const remove = (fields: Record<string, unknown>) => removeCredential(credentialRequest('DELETE', fields));
+    const first = await remove({ keyLabel: 'Backup' });
+    expect(await first.json()).toMatchObject({ removed: true, keyLabel: 'backup' });
+    const retry = await remove({ keyLabel: 'Backup' });
+    expect(await retry.json()).toMatchObject({ removed: false, keyLabel: 'backup' });
+    const left = await store.db.select({ label: userProviderCredentials.keyLabel }).from(userProviderCredentials);
+    expect(left).toEqual([{ label: 'primary' }]);
+    expect(await (await remove({})).json()).toMatchObject({ removed: true, provider });
+    expect(await store.db.select({ id: userProviderCredentials.id }).from(userProviderCredentials)).toHaveLength(0);
+  });
+
+  it('does not confirm a removal when the vault database is unconfigured', async () => {
+    vi.stubEnv('DATABASE_URL', '');
+    const response = await removeCredential(credentialRequest('DELETE', { keyLabel: 'primary' }));
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect((await response.json()).removed).not.toBe(true);
+  });
 
   it('#4 rejects provider mismatches before persistence', async () => {
     const result = await upsertEncryptedCredential({

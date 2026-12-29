@@ -65,10 +65,17 @@ const INPUT_CREDENTIAL_TYPES = [
   'byok',
 ] as const;
 
+// Support case and spaces, but never silently discard characters from a slot
+// name. Reject unknown fields so a misspelled keyLabel cannot target all slots.
+const SlotLabel = z.string().trim().min(1).max(32).refine(
+  (label) => normalizeKeyLabel(label) === label.toLowerCase().replace(/\s+/g, '-'),
+  { message: 'Use A–Z, 0–9, underscores, spaces or internal hyphens for the key label.' },
+);
+
 const SaveCredentialSchema = z
-  .object({
+  .strictObject({
     provider: z.enum(UPSTREAM_PROVIDER_IDS),
-    keyLabel: z.string().trim().min(1).max(32).optional().default('primary'),
+    keyLabel: SlotLabel.optional().default('primary'),
     credentialType: z.enum(INPUT_CREDENTIAL_TYPES).optional(),
     apiKey: z.string().trim().min(4).max(2048).optional(),
     secret: z.string().trim().min(4).max(2048).optional(),
@@ -83,9 +90,9 @@ const SaveCredentialSchema = z
 
 const DELETABLE_PROVIDER_IDS = [...UPSTREAM_PROVIDER_IDS, ...RETIRED_PROVIDER_IDS] as const;
 
-const DeleteCredentialSchema = z.object({
+const DeleteCredentialSchema = z.strictObject({
   provider: z.enum(DELETABLE_PROVIDER_IDS),
-  keyLabel: z.string().trim().min(1).max(32).optional(),
+  keyLabel: SlotLabel.optional(),
 });
 
 const COMPLIANCE_GATE_ERRORS: Readonly<Record<ComplianceGate, string>> = {
@@ -234,8 +241,9 @@ async function handlePost(request: Request) {
 
   const parsed = SaveCredentialSchema.safeParse(body);
   if (!parsed.success) {
+    const { fieldErrors } = parsed.error.flatten();
     return NextResponse.json(
-      { error: 'Invalid credential payload.', details: parsed.error.flatten() },
+      { error: fieldErrors.keyLabel?.[0] ?? 'Invalid credential payload.', details: { fieldErrors } },
       { status: 400 },
     );
   }
@@ -372,13 +380,16 @@ async function handleDelete(request: Request) {
 
   const parsed = DeleteCredentialSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json({ error: 'Valid provider ID is required.' }, { status: 400 });
+    return NextResponse.json({ error: 'Provide a valid provider and, for one slot, its keyLabel.' }, { status: 400 });
   }
 
-  await deleteUserCredential(actor, parsed.data.provider, parsed.data.keyLabel);
+  const result = await deleteUserCredential(actor, parsed.data.provider, parsed.data.keyLabel);
+  if (result === 'unavailable') {
+    return NextResponse.json({ error: 'Credential storage unavailable.' }, { status: 503 });
+  }
   return NextResponse.json(
     {
-      removed: true,
+      removed: result === 'removed',
       provider: parsed.data.provider,
       ...(parsed.data.keyLabel ? { keyLabel: normalizeKeyLabel(parsed.data.keyLabel) } : {}),
     },

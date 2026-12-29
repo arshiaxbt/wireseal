@@ -1207,14 +1207,12 @@ export async function deleteUserCredential(
   actor: CredentialActor,
   provider: string,
   keyLabel?: string,
-): Promise<void> {
-  const normalizedLabel = keyLabel ? normalizeKeyLabel(keyLabel) : undefined;
+): Promise<'removed' | 'absent' | 'unavailable'> {
+  const normalizedLabel = keyLabel === undefined ? undefined : normalizeKeyLabel(keyLabel);
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
 
   if (!actor.isDemo) {
-    if (!databaseUrl) {
-      return;
-    }
+    if (!databaseUrl) return 'unavailable';
     const db = createNeonHttpDb(databaseUrl);
     const result = await db.execute<{ generation: string }>(sql`
       WITH saved AS (
@@ -1226,18 +1224,18 @@ export async function deleteUserCredential(
       ${bumpVaultGeneration(actor.userId)}
     `);
     const [deleted] = result.rows;
-    if (deleted) await purgeUserCredentialCache(actor.userId, deleted.generation);
-  } else {
-    const existing = getDemoCredsStore().get(actor.userId) ?? [];
-    getDemoCredsStore().set(
-      actor.userId,
-      existing.filter((c) => {
-        if (c.provider !== provider) return true;
-        if (normalizedLabel && c.keyLabel !== normalizedLabel) return true;
-        return false;
-      }),
-    );
+    if (!deleted) return 'absent';
+    await purgeUserCredentialCache(actor.userId, deleted.generation);
+    return 'removed';
   }
+
+  const existing = getDemoCredsStore().get(actor.userId) ?? [];
+  const retained = existing.filter((c) =>
+    c.provider !== provider || (normalizedLabel !== undefined && c.keyLabel !== normalizedLabel),
+  );
+  if (retained.length === existing.length) return 'absent';
+  getDemoCredsStore().set(actor.userId, retained);
+  return 'removed';
 }
 
 type VaultRow = typeof userProviderCredentials.$inferSelect;

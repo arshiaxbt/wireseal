@@ -112,8 +112,48 @@ describe('Virtual API Key Anti-Abuse Limits', () => {
 
   afterEach(() => {
     process.env = { ...originalEnv };
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
+
+  it.each(['', '{', '{"action":"ping"', '{"scopePreset":"custom","allowedModels":[" "]}'])(
+    'rejects malformed or unusable key creation without consuming a mint (%s)', async (body) => {
+      const response = await postKey(new Request('http://localhost:3000/api/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+      }));
+      expect(response.status).toBe(400);
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      expect([...getDemoKeysStore().values()].flat()).toHaveLength(0);
+    },
+  );
+
+  it('refuses to update an existing key into a custom scope with no models', async () => {
+    const url = 'http://localhost:3000/api/keys';
+    const headers = { 'Content-Type': 'application/json' };
+    const created = await postKey(new Request(url, { method: 'POST', headers, body: '{}' }));
+    const { id } = await created.json();
+    const result = await patchKey(new Request(url, {
+      method: 'PATCH', headers, body: JSON.stringify({ id, scopePreset: 'custom', allowedModels: [] }),
+    }));
+    expect(result.status).toBe(400);
+    expect([...getDemoKeysStore().values()].flat()[0]?.scopePreset).toBe('all');
+  });
+
+  it.each(['not JSON', '{}', 'null', '{"choices":[]}', '{"choices":[{"message":{"content":" "}}]}',
+    '{"error":{"message":"bad"},"choices":[{"message":{"content":"ignored"}}]}',
+    '{"type":"error","message":"stopped","choices":[{"message":{"content":"ignored"}}]}'])(
+    'does not report a live key connection on an invalid HTTP 200 completion (%s)', async body => {
+      const fetchFn = vi.fn(async () => new Response(body));
+      vi.stubGlobal('fetch', fetchFn);
+      const response = await postKey(new Request('http://localhost:3000/api/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping', apiKey: ['wsl', 'live', 'demo', 'ping'].join('_') }),
+      }));
+      expect(response.status).toBe(502);
+      expect(await response.json()).toMatchObject({ connected: false, code: 'invalid_gateway_completion' });
+      expect(fetchFn).toHaveBeenCalledOnce();
+    },
+  );
 
   it('uses sensible limits (10 active enabled keys, 5 minted per hour)', () => {
     expect(MAX_ACTIVE_KEYS_PER_USER).toBe(10);

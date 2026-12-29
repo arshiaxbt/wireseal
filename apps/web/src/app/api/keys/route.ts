@@ -39,11 +39,13 @@ import { verifyTurnstileToken } from '@/lib/turnstile';
 import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
+import { parseGatewayTestReply } from '@/lib/gateway-test';
 import {
   API_KEY_SCOPE_PRESETS,
   apikey,
   createNeonHttpDb,
   getApiKeyAllowedModels,
+  getApiKeyOAuthScopes,
   getApiKeyRpdLimit,
   getApiKeyScopePreset,
   getApiKeyTpdLimit,
@@ -129,7 +131,7 @@ const MS_PER_DAY = 86_400_000;
 const CreateKeySchema = z.object({
   action: z.enum(['create', 'auto_mint_first', 'ping', 'demo_signout']).default('create'),
   name: z.string().trim().min(1).max(64).default('Default Key'),
-  keyId: z.string().optional(),
+  keyId: z.string().trim().min(1).optional(),
   zdrOnly: z.boolean().optional(),
   /** Optional expiry in whole days (`1..365`, e.g. `1 | 7 | 30 | 90`), or `null` for never expiring. */
   expiresInDays: z.number().int().min(1).max(365).nullable().optional(),
@@ -195,19 +197,12 @@ const PatchKeySchema = z.object({
 const DEFAULT_PING_MAX_TOKENS = 512;
 const RETRY_PING_MAX_TOKENS = 1024;
 
-function extractPingErrorMessage(rawJson: {
-  readonly error?: { readonly message?: string; readonly code?: string } | string;
-}): string {
-  if (typeof rawJson.error === 'string') return rawJson.error;
-  return rawJson.error?.message ?? '';
-}
-
 function isOutputTokenLimitError(
   status: number,
-  rawJson: { readonly error?: { readonly message?: string; readonly code?: string } | string },
+  rawJson: ReturnType<typeof parseGatewayTestReply>,
 ): boolean {
   if (status !== 400 && status !== 422) return false;
-  const msg = extractPingErrorMessage(rawJson).toLowerCase();
+  const msg = rawJson.error?.message?.toLowerCase() ?? '';
   return (
     msg.includes('output token limit') ||
     msg.includes('token limit is too low') ||
@@ -283,7 +278,6 @@ async function executeGatewayPingCall(options: {
   const res = options.gatewayService
     ? await options.gatewayService.fetch(targetUrl, init)
     : await fetch(targetUrl, init);
-  const latencyMs = Math.max(1, Date.now() - startedAt);
   if (res.status >= 300 && res.status < 400) {
     void res.body?.cancel().catch(() => {});
     return {
@@ -293,16 +287,18 @@ async function executeGatewayPingCall(options: {
         }),
         { status: 502, headers: { 'Content-Type': 'application/json' } },
       ),
-      latencyMs,
+      latencyMs: Math.max(1, Date.now() - startedAt),
       rawJson: {
+        content: null,
         error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
       },
     };
   }
-  const rawJson = (await res.json().catch(() => ({}))) as {
-    readonly error?: { readonly message?: string; readonly code?: string } | string;
-  };
-  return { res, latencyMs, rawJson };
+  const rawJson = parseGatewayTestReply(await res.json().catch((err: unknown) => {
+    if (isTimeoutError(err)) throw err;
+    return null;
+  }));
+  return { res, latencyMs: Math.max(1, Date.now() - startedAt), rawJson };
 }
 
 export async function GET(request: Request) {
@@ -428,12 +424,15 @@ async function handlePost(request: Request) {
   try {
     body = await request.json();
   } catch {
-    body = {};
+    return NextResponse.json({ error: 'Malformed JSON body.' }, { status: 400 });
   }
 
   const parsed = CreateKeySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid API key request.' }, { status: 400 });
+  }
+  if (parsed.data.action === 'create' && parsed.data.scopePreset === 'custom' && !parsed.data.allowedModels?.length) {
+    return NextResponse.json({ error: 'Select at least one model for a custom scope.' }, { status: 400 });
   }
 
   const databaseUrl = await readRuntimeEnvVar('DATABASE_URL');
@@ -562,18 +561,41 @@ async function handlePost(request: Request) {
     );
 
     let zdrOnly = Boolean(parsed.data.zdrOnly);
-    let verifiedKeyId: string | null = null;
-    if (parsed.data.keyId && !actor.isDemo && databaseUrl) {
-      const db = createNeonHttpDb(databaseUrl);
-      const rows = await db
-        .select({ id: apikey.id, metadata: apikey.metadata })
-        .from(apikey)
-        .where(and(eq(apikey.id, parsed.data.keyId), eq(apikey.userId, actor.userId)))
-        .limit(1);
-      if (rows[0]) {
-        verifiedKeyId = rows[0].id;
-        zdrOnly = zdrOnly || isApiKeyZdrOnly(rows[0].metadata);
+    let pingMetadata: ApiKeyMetadata = {};
+    let pingRpm = DEFAULT_USER_API_KEY_RPM;
+    let pingExpiry = Date.now() + 60_000;
+    if (!actor.isDemo && (parsed.data.apiKey || parsed.data.keyId)) {
+      if (!databaseUrl) {
+        return NextResponse.json({ connected: false, error: 'Database unavailable.' }, { status: 503 });
       }
+      const db = createNeonHttpDb(databaseUrl);
+      // The visible secret can be from a different row than the newest key in the list.
+      const selected = parsed.data.apiKey
+        ? eq(apikey.key, await sha256Hex(parsed.data.apiKey))
+        : eq(apikey.id, parsed.data.keyId!);
+      const rows = await db
+        .select({ metadata: apikey.metadata, expiresAt: apikey.expiresAt, rateLimitMax: apikey.rateLimitMax })
+        .from(apikey)
+        .where(and(selected, eq(apikey.userId, actor.userId), eq(apikey.enabled, true), isNull(apikey.revokedAt)))
+        .limit(1);
+      const row = rows[0];
+      if (!row || (row.expiresAt && row.expiresAt.getTime() <= Date.now())) {
+        return NextResponse.json({ connected: false, error: 'Active API key not found.' }, { status: 404 });
+      }
+      if (row.expiresAt) pingExpiry = Math.min(pingExpiry, row.expiresAt.getTime());
+      const meta = parseApiKeyMetadata(row.metadata);
+      zdrOnly ||= isApiKeyZdrOnly(meta);
+      pingRpm = row.rateLimitMax ?? DEFAULT_USER_API_KEY_RPM;
+      pingMetadata = {
+        scopePreset: getApiKeyScopePreset(meta),
+        allowedModels: getApiKeyAllowedModels(meta),
+        oauthScopes: getApiKeyOAuthScopes(meta),
+        rateLimitRpd: getApiKeyRpdLimit(meta) ?? undefined,
+        rateLimitTpd: getApiKeyTpdLimit(meta) ?? undefined,
+        redactSecrets: isApiKeyRedactEnabled(meta),
+        compactContext: isApiKeyCompactEnabled(meta),
+        cacheEnabled: isApiKeyCacheEnabled(meta),
+      };
     }
 
     // Resolve default-on zero-signup remote cloud pools (excluded on ZDR-only or explicit opt-out)
@@ -649,7 +671,7 @@ async function handlePost(request: Request) {
             ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider (or disable ZDR-Only) before running a live Gateway test ping.'
             : 'All zero-signup pools are disabled and no free provider credentials are connected yet. Enable a zero-signup pool or connect a $0.00 provider below.',
         },
-        { status: 400, headers: { 'Cache-Control': 'no-store' } },
+        { status: zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
@@ -680,13 +702,13 @@ async function handlePost(request: Request) {
         globalThis.crypto.getRandomValues(rawBytes);
         const ephemeralToken = `wsl_live_ping_${bytesToBase64Url(rawBytes)}`;
         const ephemeralHash = await sha256Hex(ephemeralToken);
-        const expiresAt = new Date(Date.now() + 60_000);
+        const expiresAt = new Date(pingExpiry);
 
         if (cfEnv?.GATEWAY_KV) {
           const kvKey = `apikey:sha256:${ephemeralHash}`;
           const fallbackIdBytes = new Uint8Array(new ArrayBuffer(8));
           globalThis.crypto.getRandomValues(fallbackIdBytes);
-          const ephemeralPingId = verifiedKeyId ?? `ping_${bytesToBase64Url(fallbackIdBytes)}`;
+          const ephemeralPingId = `ping_${bytesToBase64Url(fallbackIdBytes)}`;
           await cfEnv.GATEWAY_KV.put(
             kvKey,
             JSON.stringify({
@@ -695,7 +717,8 @@ async function handlePost(request: Request) {
               enabled: true,
               revokedAt: null,
               expiresAt: expiresAt.toISOString(),
-              rateLimitMax: DEFAULT_USER_API_KEY_RPM,
+              rateLimitMax: pingRpm,
+              ...pingMetadata,
               zdrOnly,
             }),
             { expirationTtl: 60 },
@@ -713,9 +736,9 @@ async function handlePost(request: Request) {
             start: ephemeralToken.slice(0, 15),
             key: ephemeralHash,
             userId: actor.userId,
-            rateLimitMax: DEFAULT_USER_API_KEY_RPM,
+            rateLimitMax: pingRpm,
             expiresAt,
-            metadata: zdrOnly ? serializeApiKeyMetadata({ zdrOnly: true }) : null,
+            metadata: serializeApiKeyMetadata({ ...pingMetadata, zdrOnly }),
           });
           if (!quota.ok) {
             return NextResponse.json(
@@ -756,8 +779,7 @@ async function handlePost(request: Request) {
       // Google-only, or Vaaya-only), or upstream rejected the output token limit, transparently retry
       // preferring a fast non-reasoning model connected to their vault and higher max_tokens when needed.
       if (!attempt.res.ok) {
-        const errCode =
-          typeof attempt.rawJson.error === 'object' ? attempt.rawJson.error?.code : undefined;
+        const errCode = attempt.rawJson.error?.code;
         const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
         if (
           tokenLimitErr ||
@@ -820,10 +842,7 @@ async function handlePost(request: Request) {
 
       if (!attempt.res.ok) {
         const rawErrMsg =
-          typeof attempt.rawJson.error === 'string'
-            ? attempt.rawJson.error
-            : attempt.rawJson.error?.message ??
-              `Gateway test ping failed (HTTP ${attempt.res.status}).`;
+          attempt.rawJson.error?.message ?? `Gateway test ping failed (HTTP ${attempt.res.status}).`;
         const errMsg = scrubSecretFromText(rawErrMsg, bearerKey, parsed.data.apiKey);
         return NextResponse.json(
           {
@@ -835,11 +854,23 @@ async function handlePost(request: Request) {
         );
       }
 
+      const zdrEnforced = attempt.res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true';
+      if (zdrOnly && !zdrEnforced) {
+        return NextResponse.json({
+          connected: false, code: 'zdr_route_unavailable',
+          error: 'The gateway did not confirm Zero Data Retention for this test.',
+        }, { status: 422 });
+      }
+      if (!attempt.rawJson.content) {
+        return NextResponse.json({
+          connected: false, code: 'invalid_gateway_completion',
+          error: 'The gateway did not return a usable chat completion.',
+        }, { status: 502 });
+      }
       const receiptId = attempt.res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID) ?? null;
       const upstreamProvider = attempt.res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER) ?? null;
       const modelServed = attempt.res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED) ?? null;
       const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';
-      const zdrEnforced = attempt.res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED) === 'true';
 
       let persistedReceipt: WiresealReceipt | null = null;
       if (receiptId) {
@@ -1191,6 +1222,9 @@ async function handlePatch(request: Request) {
         : parsed.data.scopePreset !== undefined && parsed.data.scopePreset !== 'custom'
           ? []
           : [...getApiKeyAllowedModels(prevMeta)];
+    if (nextScopePreset === 'custom' && !nextAllowedModels.length) {
+      return NextResponse.json({ error: 'Select at least one model for a custom scope.' }, { status: 400 });
+    }
     const nextZdrOnly =
       parsed.data.zdrOnly !== undefined
         ? parsed.data.zdrOnly || nextScopePreset === 'zdr'
@@ -1330,6 +1364,9 @@ async function handlePatch(request: Request) {
       : parsed.data.scopePreset !== undefined && parsed.data.scopePreset !== 'custom'
         ? []
         : current.allowedModels;
+  if (nextDemoScopePreset === 'custom' && !nextDemoAllowedModels?.length) {
+    return NextResponse.json({ error: 'Select at least one model for a custom scope.' }, { status: 400 });
+  }
   const nextDemoEnabled = parsed.data.enabled ?? current.enabled;
   if (!current.enabled && nextDemoEnabled === true) {
     const adminControls = await readAdminRuntimeControls();

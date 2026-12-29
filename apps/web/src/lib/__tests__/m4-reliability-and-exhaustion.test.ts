@@ -182,6 +182,31 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     expect(found?.prunedReason).toBe('Consecutive upstream 429 rate limits');
   });
 
+  it.each(['absent', 'false', 'missing', 'confirmed'])(
+    'requires ZDR confirmation on a strict test ping (%s)', async mode => {
+      const kv = createMemoryKv();
+      mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
+      mockResolveCredentialActor.mockResolvedValue({ userId: 'ping', isDemo: false });
+      const route = ALL_MODELS.flatMap(m => m.routes).find(r => r.privacyPolicy === 'zdr')!;
+      if (mode !== 'absent') mockListUserCredentials.mockResolvedValue([{ provider: route.provider }]);
+      const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+        expect(new Headers(init?.headers).get('X-Wireseal-Zdr-Only')).toBe('true');
+        return Response.json({ choices: [{ message: { content: 'OK' } }] }, {
+          headers: mode === 'missing' ? {} : { 'X-Wireseal-Zdr-Enforced': String(mode === 'confirmed') },
+        });
+      });
+      vi.stubGlobal('fetch', fetchFn);
+      const response = await postKeys(new Request('https://wireseal.dev/api/keys', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'ping', zdrOnly: true }),
+      }));
+      expect(response.status).toBe(mode === 'confirmed' ? 200 : 422);
+      expect(await response.json()).toMatchObject({ connected: mode === 'confirmed' });
+      expect(fetchFn).toHaveBeenCalledTimes(mode === 'absent' ? 0 : 1);
+      expect([...kv.store.keys()].some(k => k.startsWith('apikey:sha256:'))).toBe(false);
+    },
+  );
+
   it('persists zero-signup pool opt-out preferences via /api/account/pool-preferences and allows ping with default-on pools', async () => {
     const kv = createMemoryKv();
     mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
@@ -241,7 +266,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     );
 
     const fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify({ id: 'chatcmpl_1', choices: [] }), {
+      new Response(JSON.stringify({ id: 'chatcmpl_1', choices: [{ message: { content: 'OK' } }] }), {
         status: 200,
         headers: {
           'Content-Type': 'application/json',

@@ -20,7 +20,7 @@ import { GET as callback } from '../app/api/oauth/openrouter/callback/route';
 import { GET as resume } from '../app/api/oauth/mcp/authorize/route';
 import { POST as token } from '../app/api/oauth/mcp/token/route';
 import { POST as revoke } from '../app/api/oauth/mcp/revoke/route';
-import { PATCH as patchKey, DELETE as deleteKey } from '../app/api/keys/route';
+import { POST as postKey, PATCH as patchKey, DELETE as deleteKey } from '../app/api/keys/route';
 
 const { getDb, getSession, createSession, cache, put } = vi.hoisted(() => {
   const cache = new Map<string, string>();
@@ -293,6 +293,58 @@ describe('Provider login', () => {
 });
 
 describe('Vault versions and revocation', () => {
+  const ping = (fields: Record<string, string>) => postKey(new Request(`${origin}/api/keys`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'ping', ...fields }),
+  }));
+
+  it('uses the tested key’s privacy metadata even if the newest row has a different scope', async () => {
+    const raw = crypto.randomUUID();
+    await store.db.insert(apikey).values([
+      { id: 'strict', key: await sha256Hex(raw), userId: actor.userId, metadata: '{"zdrOnly":true}' },
+      { id: 'newest', key: await sha256Hex(crypto.randomUUID()), userId: actor.userId },
+    ]);
+    const fetchFn = vi.fn(async () => Response.json({ choices: [{ message: { content: 'OK' } }] }));
+    vi.stubGlobal('fetch', fetchFn);
+    const result = await ping({ keyId: 'newest', apiKey: raw });
+    expect(result.status).toBe(422);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each(['disabled', 'expired', 'revoked', 'gone'])('declines a ping for a %s key', async mode => {
+    if (mode !== 'gone') {
+      await store.db.insert(apikey).values({
+        id: 'inactive', key: await sha256Hex(crypto.randomUUID()), userId: actor.userId,
+        enabled: mode !== 'disabled', expiresAt: mode === 'expired' ? new Date(0) : null,
+        revokedAt: mode === 'revoked' ? new Date() : null,
+      });
+    }
+    const fetchFn = vi.fn(async () => Response.json({ choices: [{ message: { content: 'OK' } }] }));
+    vi.stubGlobal('fetch', fetchFn);
+    const result = await ping({ keyId: 'inactive' });
+    expect(result.status).toBe(404);
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it('preserves selected scope and budgets on a temporary test without reporting a real key use', async () => {
+    await store.db.insert(apikey).values({
+      id: 'limited', key: await sha256Hex(crypto.randomUUID()), userId: actor.userId,
+      rateLimitMax: 10, metadata: '{"scopePreset":"fast","rateLimitRpd":24,"redactSecrets":true}',
+    });
+    let matched = false;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      const current = [...cache].find(([name]) => name.startsWith('apikey:sha256:'));
+      const active = JSON.parse(current?.[1] ?? '{}');
+      matched = active.id !== 'limited' && active.scopePreset === 'fast' && active.rateLimitMax === 10 &&
+        active.rateLimitRpd === 24 && active.redactSecrets === true;
+      return Response.json({ choices: [{ message: { content: 'OK' } }] });
+    }));
+    expect((await ping({ keyId: 'limited' })).status).toBe(200);
+    expect(matched).toBe(true);
+    expect([...cache.keys()].some(k => k.startsWith('apikey:sha256:'))).toBe(false);
+  });
+
   it.each(['disable', 'rotate', 'delete', 'revoke'])('#2 writes a long-lived tombstone on %s', async (action) => {
     const raw = 'wsl_live_test_token_for_revocation';
     const hash = await sha256Hex(raw);

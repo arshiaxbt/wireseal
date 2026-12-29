@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ALL_MODELS, PROVIDER_LIST } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { ALL_COMPARE_PAGES } from '@/app/compare/compare-catalog';
 import { ALL_GUIDE_PAGES } from '@/app/guides/guides-catalog';
@@ -188,13 +189,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
 
   for (const model of ALL_MODELS) {
     const providers = Array.from(new Set(model.routes.map((r) => r.provider))).join(', ');
-    const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
-    const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-    const privacyLabel = allZdr
-      ? 'zdr (all routes)'
-      : hasZdr
-        ? 'zdr-capable (use :zdr for fail-closed)'
-        : model.privacyPolicy;
+    const privacyLabel = formatModelPrivacyTag(model).toLowerCase();
     docs.push({
       title: `${model.name} (${model.id}) — Free Verified LLM`,
       url: `${SITE_SEARCH_ORIGIN}${getModelPageHref(model.id)}`,
@@ -206,12 +201,13 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
 
   for (const media of MEDIA_MODELS) {
     const providers = Array.from(new Set(media.routes.map((r) => r.provider))).join(', ');
+    const privacyLabel = formatModelPrivacyTag(media).toLowerCase();
     docs.push({
       title: `${media.name} (${media.id}) — Free ${media.modality} Model`,
       url: `${SITE_SEARCH_ORIGIN}${getModelPageHref(media.id)}`,
       category: `Model (${media.modality})`,
-      summary: `${media.description} Endpoint: ${media.endpoint}, spec: ${media.specLabel}, privacy: ${media.privacyPolicy}, providers: ${providers}.`,
-      keywords: `${media.id} ${media.name} ${media.modality} ${media.endpoint} ${media.privacyPolicy} ${providers}`,
+      summary: `${media.description} Endpoint: ${media.endpoint}, spec: ${media.specLabel}, privacy: ${privacyLabel}, providers: ${providers}.`,
+      keywords: `${media.id} ${media.name} ${media.modality} ${media.endpoint} ${privacyLabel} ${providers}`,
     });
   }
 

@@ -162,6 +162,15 @@ export function summarizeRoutePrivacy(
     ? 'upstream-trains' : 'upstream-logs-no-train';
 }
 
+/** Describe configured routes consistently in the public directory and its mirrors. */
+export function formatModelPrivacyTag(model: AvailabilityModel, format: 'text' | 'machine' = 'text'): string {
+  const policy = summarizeRoutePrivacy(model.routes, model.routes);
+  if (policy === 'zdr') return format === 'machine' ? 'zdr' : 'ZDR (all routes)';
+  if (policy === 'zdr-optional') return format === 'machine' ? 'zdr-capable(use :zdr)' : 'ZDR-capable (use :zdr)';
+  if (!policy) return format === 'machine' ? 'unavailable' : 'Unavailable';
+  return format === 'machine' ? policy : policy.toUpperCase();
+}
+
 export function evaluateLlmModelAvailability(
   model: AvailabilityModel,
   options?: {

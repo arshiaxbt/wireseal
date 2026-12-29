@@ -15,6 +15,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
+import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
@@ -40,7 +41,7 @@ function formatModalityCounts(appUrl: string): string[] {
     lines.push(`### Modality: ${modality} (${models.length})`);
     for (const m of models) {
       lines.push(
-        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | endpoint=POST ${m.endpoint} | score=${m.powerScore}/100 | providers=${m.routes.map((r) => r.provider).join(',')} | privacy=${m.privacyPolicy} | released=${m.releasedAt}`,
+        `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | endpoint=POST ${m.endpoint} | score=${m.powerScore}/100 | providers=${m.routes.map((r) => r.provider).join(',')} | privacy=${formatModelPrivacyTag(m, 'machine')} | released=${m.releasedAt}`,
       );
     }
     lines.push('');
@@ -196,17 +197,13 @@ export async function GET() {
     '',
     `### Tier 1 — 1-Click OpenRouter Free OAuth PKCE (${ELITE_MODELS.length})`,
     ...ELITE_MODELS.map((m) => {
-      const allZdr = m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr');
-      const hasZdr = m.routes.some((r) => r.privacyPolicy === 'zdr');
-      const pLabel = allZdr ? 'zdr' : hasZdr ? 'zdr-capable(use :zdr)' : m.privacyPolicy;
+      const pLabel = formatModelPrivacyTag(m, 'machine');
       return `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${pLabel} | track=${m.probeTrack}`;
     }),
     '',
     `### Tier 2 — Zero-Card Free Recurring BYOK LLMs (${OPTIONAL_BYOK_MODELS.length})`,
     ...OPTIONAL_BYOK_MODELS.map((m) => {
-      const allZdr = m.routes.length > 0 && m.routes.every((r) => r.privacyPolicy === 'zdr');
-      const hasZdr = m.routes.some((r) => r.privacyPolicy === 'zdr');
-      const pLabel = allZdr ? 'zdr' : hasZdr ? 'zdr-capable(use :zdr)' : m.privacyPolicy;
+      const pLabel = formatModelPrivacyTag(m, 'machine');
       return `- [${m.name}](${appUrl}${getModelPageHref(m.id)}) \`${m.id}\` | category=${m.category} | bestFor=${m.bestFor} | context=${m.contextLength} | speed=${m.typicalTokPerSec}tok/s | routes=${m.routes.map((r) => r.provider).join(',')} | privacy=${pLabel} | track=${m.probeTrack}`;
     }),
     '',

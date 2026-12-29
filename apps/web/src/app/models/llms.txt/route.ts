@@ -3,17 +3,10 @@ import { ACCOUNT_HELP, CATALOG_SUMMARY, EXHAUSTION_HELP, ROUTING_HELP } from '@w
 import { ALL_MODELS, SEMANTIC_ALIASES } from '@wireseal/shared/models';
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES } from '@wireseal/shared/media-models';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
+import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 
 export const dynamic = 'force-dynamic';
-
-function formatPrivacyLabel(model: (typeof ALL_MODELS)[number]): string {
-  const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
-  if (allZdr) return 'ZDR (all routes)';
-  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (hasZdr) return 'ZDR-capable (use :zdr)';
-  return model.privacyPolicy.toUpperCase();
-}
 
 export async function GET() {
   const { appUrl, apiBase } = await resolvePublicPortalUrls();
@@ -42,13 +35,13 @@ export async function GET() {
     '## Verified LLMs',
     ...ALL_MODELS.map(
       (m) =>
-        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatPrivacyLabel(m)} · providers: ${m.routes.map((r) => r.provider).join(', ')}.`,
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.bestFor} · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · providers: ${m.routes.map((r) => r.provider).join(', ')}.`,
     ),
     '',
     '## Verified Multimodal & Calibrated Decision Models',
     ...MEDIA_MODELS.map(
       (m) =>
-        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.modality} via \`POST ${m.endpoint}\` · ${m.specLabel} · ${m.privacyPolicy.toUpperCase()} · providers: ${m.routes.map((r) => r.provider).join(', ')}.`,
+        `- [${m.name} (\`${m.id}\`)](${appUrl}${getModelPageHref(m.id)}): ${m.modality} via \`POST ${m.endpoint}\` · ${m.specLabel} · ${formatModelPrivacyTag(m)} · providers: ${m.routes.map((r) => r.provider).join(', ')}.`,
     ),
     '',
   ];

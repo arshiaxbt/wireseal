@@ -19,6 +19,7 @@ import {
   type MediaModality,
   type WiresealMediaModel,
 } from '@wireseal/shared/media-models';
+import { summarizeRoutePrivacy } from '@/lib/model-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import {
@@ -595,7 +596,7 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
             <tbody className="divide-y divide-border/80">
               {models.map((model) => {
                 const uniqueProviders = Array.from(new Set(model.routes.map((r) => r.provider)));
-                const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
+                const privacy = summarizeRoutePrivacy(model.routes, model.routes);
                 const brandKey = getModelBrandKey(model.id);
 
                 return (
@@ -640,12 +641,12 @@ export function ModalityHubPage({ config }: { readonly config: ModalityHubConfig
                       ))}
                     </td>
                     <td className="whitespace-nowrap py-2.5 ps-3 text-end font-mono text-[10.5px]">
-                      {hasZdr ? (
+                      {privacy === 'zdr' || privacy === 'zdr-optional' ? (
                         <span className="inline-flex items-center gap-1 text-verified">
                           <ShieldCheck className="size-3" aria-hidden="true" />
-                          <span>ZDR</span>
+                          <span dir="ltr">{privacy === 'zdr' ? 'ZDR' : 'Use :zdr'}</span>
                         </span>
-                      ) : model.privacyPolicy === 'upstream-logs-no-train' ? (
+                      ) : privacy === 'upstream-logs-no-train' ? (
                         <span className="text-secondary-foreground">No Train</span>
                       ) : (
                         <span className="text-muted-foreground">Non-ZDR</span>

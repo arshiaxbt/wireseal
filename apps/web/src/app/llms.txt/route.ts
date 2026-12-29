@@ -13,6 +13,7 @@ import {
   SEMANTIC_ALIASES,
   STARTER_COMBO_TEMPLATES,
 } from '@wireseal/shared';
+import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { BUILD_UPDATED_ISO } from '@/lib/seo-constants';
@@ -23,14 +24,6 @@ import { MULTIMODAL_HUB_LIST } from '../free/modality-hub';
 import { MODEL_FAMILY_HUBS } from '../free/family-catalog';
 
 export const dynamic = 'force-dynamic';
-
-function formatModelPrivacyTag(model: (typeof ALL_MODELS)[number]): string {
-  const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
-  if (allZdr) return 'ZDR (all routes)';
-  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (hasZdr) return 'ZDR-capable (use :zdr)';
-  return model.privacyPolicy.toUpperCase();
-}
 
 function formatCategorySummary(): string {
   const counts = new Map<string, number>();

@@ -15,6 +15,7 @@ import {
   SEMANTIC_ALIASES,
 } from '@wireseal/shared/models';
 import { DECISION_MODELS, MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { formatModelPrivacyTag } from '@/lib/model-availability';
 import { getModelPageHref, resolveModelFromSlugSegments } from '@/lib/model-slugs';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import {
@@ -84,14 +85,6 @@ export function buildMarkdownHttpResponse(
       ...extraHeaders,
     },
   });
-}
-
-function formatModelPrivacyTag(model: (typeof ALL_MODELS)[number]): string {
-  const allZdr = model.routes.length > 0 && model.routes.every((r) => r.privacyPolicy === 'zdr');
-  if (allZdr) return 'ZDR (all routes)';
-  const hasZdr = model.routes.some((r) => r.privacyPolicy === 'zdr');
-  if (hasZdr) return 'ZDR-capable (use :zdr)';
-  return model.privacyPolicy.toUpperCase();
 }
 
 export function renderHomeMarkdown(): string {
@@ -332,7 +325,7 @@ ${SEMANTIC_ALIASES.map((a) => `- \`${a.id}\` -> \`${a.targetModelId}\`: ${a.desc
 ${ALL_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 
 ## Verified Multimodal & Decision Models (${MEDIA_MODELS.length})
-${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${m.modality} · POST \`${m.endpoint}\` · ${m.privacyPolicy}`).join('\n')}`,
+${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`${m.id}\` · ${m.modality} · POST \`${m.endpoint}\` · ${formatModelPrivacyTag(m)}`).join('\n')}`,
     };
   }
   if (normalized.startsWith('/models/')) {
@@ -356,7 +349,7 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
 - **OpenAI Endpoint:** \`POST ${API_URL}/v1/chat/completions\`
 - **Anthropic Endpoint:** \`POST ${API_URL}/v1/messages\`
 - **Zero-Card Routes (${m.routes.length}):** ${m.routes.map((r) => `[\`${r.provider}\`](${APP_URL}/providers/${r.provider})`).join(', ')}
-- **Recommended Modifiers:** \`${m.id}:never-stop\`, \`${m.id}:zdr\`, \`${m.id}:redact\`, \`${m.id}:compact\``,
+- **Recommended Modifiers:** \`${m.id}:never-stop\`, ${m.routes.some(r => r.privacyPolicy === 'zdr') ? `\`${m.id}:zdr\`, ` : ''}\`${m.id}:redact\`, \`${m.id}:compact\``,
       };
     }
     const m = resolved.model;
@@ -364,7 +357,7 @@ ${MEDIA_MODELS.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) \`
       status: 200,
       markdown: `# ${m.name} (\`${m.id}\`) — Free Verified ${m.modality} API
 
-> Modality: ${m.modality} · Spec: ${m.specLabel} · Speed: ${m.speedLabel} · Privacy: ${m.privacyPolicy.toUpperCase()} · Released: ${m.releasedAt}
+> Modality: ${m.modality} · Spec: ${m.specLabel} · Speed: ${m.speedLabel} · Privacy: ${formatModelPrivacyTag(m)} · Released: ${m.releasedAt}
 
 - **Canonical Page:** ${APP_URL}${getModelPageHref(m.id)}
 - **Endpoint:** \`POST ${API_URL}${m.endpoint}\`
@@ -499,7 +492,7 @@ ${guide.tldr}
 - **Free Key Setup:** ${APP_URL}/keys
 
 ## Verified Zero-Card Models (${models.length})
-${models.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.specLabel} · ${m.privacyPolicy.toUpperCase()} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
+${models.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.specLabel} · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 
 ## Quickstart (cURL)
 \`\`\`bash
@@ -536,7 +529,7 @@ For current availability, see the [live model directory](${APP_URL}/api/models).
 ${llms.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${Math.round(m.contextLength / 1000)}K ctx · ~${m.typicalTokPerSec} tok/s · ${formatModelPrivacyTag(m)} · routes: ${m.routes.map((r) => r.provider).join(', ')}`).join('\n')}
 ${
   media.length > 0
-    ? `\n## Configured ${hub.familyLabel} Multimodal & Decision Models (${media.length})\n${media.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.modality} · \`POST ${m.endpoint}\` · ${m.privacyPolicy.toUpperCase()}`).join('\n')}`
+    ? `\n## Configured ${hub.familyLabel} Multimodal & Decision Models (${media.length})\n${media.map((m) => `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${m.modality} · \`POST ${m.endpoint}\` · ${formatModelPrivacyTag(m)}`).join('\n')}`
     : ''
 }
 

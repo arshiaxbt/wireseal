@@ -24,6 +24,8 @@ import {
 } from '@/app/compare/compare-catalog';
 import {
   ALL_GUIDE_PAGES,
+  GUIDE_CLI_QUICKSTARTS,
+  type GuideEntry,
   getAllGuidePageBySlug,
 } from '@/app/guides/guides-catalog';
 import {
@@ -43,6 +45,13 @@ import {
   getProviderModels,
   isValidUpstreamProviderId,
 } from '@/lib/seo-providers';
+import {
+  getLiveCatalogStats,
+  getProviderAccessLabel,
+  getZdrProviderModels,
+  resolveModelsByIds,
+  type SeoFaqItem,
+} from '@/lib/seo-guides-data';
 import { localizePath, parseLocalizedPathname } from '@/lib/i18n/routing';
 import type { Locale } from '@/lib/i18n/types';
 
@@ -248,6 +257,58 @@ The requested route \`${path}\` does not exist on **Wireseal** (\`${APP_URL}\`).
 - [OpenAPI 3.1 Specification](${APP_URL}/openapi.json)`;
 }
 
+function formatCodeSample(code: string, label?: string): string {
+  const fence = code.includes('```') ? '~~~' : '```';
+  return `${label ? `**${label}**\n\n` : ''}${fence}\n${code}\n${fence}`;
+}
+
+function formatFaqs(faqs: readonly SeoFaqItem[]): string {
+  if (!faqs.length) return '';
+  return ['## Frequently asked questions', ...faqs.map(faq => `### ${faq.question}\n\n${faq.answer}`)].join('\n\n');
+}
+
+function formatGuide(guide: GuideEntry): string {
+  const quickstart = GUIDE_CLI_QUICKSTARTS[guide.slug];
+  const sections = [`# ${guide.headline}`, `> ${guide.metaDescription}`, guide.tldr];
+  if (quickstart) sections.push('## Quickstart', formatCodeSample(quickstart.command), quickstart.note);
+  sections.push(
+    guide.quickSpecs.map(spec => `- **${spec.label}** ${spec.value} · ${spec.detail}`).join('\n'),
+    quickstart ? '## Manual setup' : '## Steps',
+  );
+  for (const step of guide.steps) {
+    sections.push(`### ${step.stepNumber}. ${step.title}`, step.description);
+    if (step.code) sections.push(formatCodeSample(step.code, step.codeTitle));
+    for (const block of step.codeBlocks ?? []) sections.push(formatCodeSample(block.code, block.title));
+  }
+  if (guide.showZdrProvidersTable) {
+    sections.push('## Configured ZDR providers', getLiveCatalogStats().zdrProviders.map(p => {
+      const models = getZdrProviderModels(p.id);
+      return `- [${p.name}](${APP_URL}/providers/${p.id}) · ${getProviderAccessLabel(p)} · ${p.freeLimits} · ${models.llms.length + models.media.length} eligible models`;
+    }).join('\n'));
+  }
+  const models = resolveModelsByIds(guide.recommendedModelIds);
+  if (models.length) {
+    sections.push('## Recommended models', models.map(m =>
+      `- [${m.name}](${APP_URL}${getModelPageHref(m.id)}) (\`${m.id}\`) · ${formatModelPrivacyTag(m)}`,
+    ).join('\n'));
+  }
+  if (guide.safetyTips.length) {
+    sections.push('## Safety tips', guide.safetyTips.map(tip =>
+      `- **${tip.title}** (\`${tip.modifier}\`) ${tip.detail}`,
+    ).join('\n'));
+  }
+  sections.push(formatFaqs(guide.faqs), [
+    `- **Canonical Guide:** ${APP_URL}/guides/${guide.slug}`,
+    `- **Connect Setup:** ${APP_URL}/connect`,
+    `- **Developer Portal:** ${APP_URL}/developers`,
+  ].join('\n'));
+  return sections.filter(Boolean).join('\n\n');
+}
+
+function tableCell(value: string): string {
+  return value.replaceAll('|', '\\|').replace(/\r?\n/g, ' ');
+}
+
 export function renderRouteMarkdown(rawPath: string): {
   status: 200 | 404;
   markdown: string;
@@ -414,12 +475,25 @@ ${ALL_COMPARE_PAGES.map((p) => `- [${p.title}](${APP_URL}/compare/${p.slug}): ${
 
 > ${page.verdictSummary}
 
-| Feature | Wireseal | ${page.competitor} |
+| Feature | Wireseal | ${tableCell(page.competitor)} |
 | :--- | :--- | :--- |
-${page.comparisonRows.map((r) => `| ${r.feature} | ${r.wireseal} | ${r.competitor} |`).join('\n')}
+${page.comparisonRows.map((r) => `| ${tableCell(r.feature + (r.note ? ` (${r.note})` : ''))} | ${tableCell(r.wireseal)} | ${tableCell(r.competitor)} |`).join('\n')}
 
 ## When to Choose Wireseal
 ${page.whenChooseWireseal.map((item) => `- ${item}`).join('\n')}
+
+## When to Choose ${page.competitor}
+${page.whenChooseCompetitor.map((item) => `- ${item}`).join('\n')}
+
+## ${page.migrationTitle}
+
+${page.migrationNote}
+
+${formatCodeSample(page.migrationBeforeCode, page.migrationBeforeLabel)}
+
+${formatCodeSample(page.migrationAfterCode, page.migrationAfterLabel)}
+
+${formatFaqs(page.faqs)}
 
 ## Canonical URL
 ${APP_URL}/compare/${page.slug}`,
@@ -441,15 +515,7 @@ ${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.m
     }
     return {
       status: 200,
-      markdown: `# ${guide.headline}
-
-> ${guide.metaDescription}
-
-${guide.tldr}
-
-- **Canonical Guide:** ${APP_URL}/guides/${guide.slug}
-- **Connect Setup:** ${APP_URL}/connect
-- **Developer Portal:** ${APP_URL}/developers`,
+      markdown: formatGuide(guide),
     };
   }
   if (normalized === '/observatory') {

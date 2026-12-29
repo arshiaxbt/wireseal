@@ -1389,9 +1389,10 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
           'A persisted receipt records the requested and served models, selected provider, ZDR flag and request and response digests. Verify the signature first. Once the receipt has been included in a checkpoint, verify its inclusion separately.',
         codeTitle: 'Terminal — Independent cryptographic audit',
         code: `# Verify Ed25519 receipt signature against /.well-known/wireseal-jwks.json
-npx wireseal-verify receipt <RECEIPT_ID>
+# Set RECEIPT_ID to the X-Wireseal-Receipt-Id from the response.
+npx wireseal-verify receipt "$RECEIPT_ID" --json
 
-# Verify RFC 6962 C2SP Merkle tree consistency (split-view check)
+# Check the signed checkpoint and compare with any saved checkpoint
 npx wireseal-verify log-verify`,
       },
     ],

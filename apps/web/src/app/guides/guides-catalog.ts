@@ -18,28 +18,28 @@ export interface GuideCliQuickstart {
 
 export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>> = {
   'free-claude-code-api': {
-    command: 'npx @wireseal/cli init --client claude-code',
-    note: 'Sets up ANTHROPIC_BASE_URL, auto-failover, :redact, and :zdr automatically — or use manual setup below.',
+    command: 'npx @wireseal/cli init --client claude-code --zdr --redact',
+    note: 'Sets ANTHROPIC_BASE_URL and configures the primary model with failover, :redact and :zdr. Connect a strict route before sending a request.',
   },
   'free-cursor-api': {
     command: 'npx @wireseal/cli init --client cursor',
-    note: 'Generates Cursor OpenAI Base URL and MCP config in one command — or configure manually below.',
+    note: 'Prints the base URL and model IDs to enter in Cursor. Use your own Wireseal key in the API key field.',
   },
   'free-cline-opencode-api': {
     command: 'npx @wireseal/cli init --client cline',
-    note: 'Writes Cline OpenAI-compatible & MCP settings automatically (or pass --client opencode / --client aider).',
+    note: 'Prints the OpenAI-compatible settings to enter in Cline. Choose --client opencode or --client aider to write their config files instead.',
   },
   'free-cline-roo-code-api': {
     command: 'npx @wireseal/cli init --client cline',
-    note: 'Configures Cline with multi-provider failover automatically — or follow the manual 429 checklist below.',
+    note: 'Prints the provider and failover settings to enter in Cline. Use --client roo-code for Roo Code.',
   },
   'free-opencode-api': {
-    command: 'npx @wireseal/cli init --client opencode',
-    note: 'Writes opencode.json with Wireseal failover & ZDR defaults automatically — or edit manually below.',
+    command: 'npx @wireseal/cli init --client opencode --zdr',
+    note: 'Writes opencode.json with failover and ZDR enabled. Connect a strict route first.',
   },
   'free-aider-api': {
     command: 'npx @wireseal/cli init --client aider',
-    note: 'Configures Aider OPENAI_API_BASE and .aider.conf.yml in one step — or set up manually below.',
+    note: 'Updates the model and API settings in the project’s .aider.conf.yml file.',
   },
   'free-codex-cli-api': {
     command: 'npx @wireseal/cli init --client codex',
@@ -47,7 +47,7 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
   },
   'free-windsurf-api': {
     command: 'npx @wireseal/cli init --client windsurf',
-    note: 'Configures Windsurf custom provider and MCP settings automatically — or follow the steps below.',
+    note: 'Prints the base URL, model and headers to enter in the Windsurf provider settings.',
   },
   'free-continue-dev-api': {
     command: 'npx @wireseal/cli init --client continue',
@@ -55,15 +55,15 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
   },
   'free-open-webui-api': {
     command: 'npx @wireseal/cli init --client openwebui',
-    note: 'Outputs ready-to-paste Open WebUI environment variables — or follow the Docker setup below.',
+    note: 'Prints an Open WebUI configuration example. Supply your own Wireseal key before starting the container.',
   },
   'free-goose-api': {
     command: 'npx @wireseal/cli init --client goose',
     note: 'Writes ~/.config/goose/custom_providers/wireseal.json referencing WIRESEAL_API_KEY without overwriting your default OpenAI settings.',
   },
   'free-crush-api': {
-    command: 'npx @wireseal/cli init --client crush',
-    note: 'Creates or merges crush.json with Wireseal openai-compat routing, :zdr, and Never-Stop headers.',
+    command: 'npx @wireseal/cli init --client crush --zdr',
+    note: 'Sets ZDR and Never-Stop headers in .crush.json if it exists. Otherwise the CLI updates or creates crush.json.',
   },
   'free-cherry-studio-api': {
     command: 'npx @wireseal/cli init --client cherry-studio',
@@ -71,11 +71,11 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
   },
   'free-librechat-api': {
     command: 'npx @wireseal/cli init --client librechat',
-    note: 'Outputs a ready-to-paste librechat.yaml endpoints.custom block with fetch: true and redaction headers.',
+    note: 'Prints a LibreChat endpoints.custom example with model discovery and redaction enabled. Supply your own key.',
   },
   'free-openclaw-api': {
-    command: 'npx @wireseal/cli init --client openclaw',
-    note: 'Prints ready-to-run openclaw config set commands wired to wireseal/never-stop:zdr:redact.',
+    command: 'npx @wireseal/cli init --client openclaw --zdr',
+    note: 'Prints OpenClaw commands for wireseal/never-stop:zdr:redact. Supply your Wireseal key in the service environment.',
   },
   'free-pi-agent-api': {
     command: 'npx @wireseal/cli init --client pi',
@@ -94,8 +94,8 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     note: 'Merges a Wireseal entry into ~/.factory/settings.json customModels without overwriting your existing models.',
   },
   'verify-ai-model-authenticity-ed25519': {
-    command: 'npx wireseal-verify receipt <RECEIPT_ID>',
-    note: 'Verifies Ed25519 signatures and RFC 6962 C2SP Merkle inclusion proofs offline.',
+    command: 'npx wireseal-verify receipt "$RECEIPT_ID"',
+    note: 'Set RECEIPT_ID from the response header. The CLI fetches the published record and public keys, then checks the signature and any available inclusion proof locally.',
   },
 };
 
@@ -2176,7 +2176,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
       {
         label: 'Verification',
         value: 'wireseal-verify',
-        detail: 'Offline Ed25519 & RFC 6962 C2SP Merkle',
+        detail: 'Ed25519 signature and C2SP inclusion checks',
         mono: true,
       },
       {
@@ -2311,17 +2311,18 @@ const PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES = new Set<string>([
       },
       {
         stepNumber: 10,
-        title: 'Verify any Wireseal response offline with Ed25519 & C2SP Merkle',
+        title: 'Check the signed receipt and its inclusion in the log',
         description:
-          'Every routed completion emits an Ed25519-signed receipt compacted every 15 minutes into an RFC 6962 C2SP Merkle log. Inspect receipts and transparency checkpoints offline using the Apache-2.0 CLI, explore API docs at https://wireseal.dev/developers, or audit the full source diffs at https://github.com/arshiaxbt/wireseal.',
-        codeTitle: 'Offline receipt & Merkle verification',
+          'Request receipt persistence. Set RECEIPT_ID to the returned X-Wireseal-Receipt-Id header and look up the record. Check merkle.checked and merkle.inclusionValid after compaction. Run log-verify again later to check consistency against the saved checkpoint.',
+        codeTitle: 'Receipt lookup and checkpoint verification',
         code: `curl -i ${SEO_API_URL}/v1/chat/completions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "X-Wireseal-Persist-Receipt: true" \\
   -H "Content-Type: application/json" \\
   -d '{"model":"deepseek/deepseek-v4.1-flash-1214:zdr","messages":[{"role":"user","content":"ping"}]}'
 
-npx wireseal-verify receipt --file receipt.json
-npx wireseal-verify log-verify --checkpoint checkpoint.txt`,
+npx wireseal-verify receipt "$RECEIPT_ID" --json
+npx wireseal-verify log-verify`,
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
@@ -2364,7 +2365,7 @@ npx wireseal-verify log-verify --checkpoint checkpoint.txt`,
       {
         question: 'How do I verify that a response was not silently swapped during failover?',
         answer:
-          'Check the response receipt with npx wireseal-verify receipt and verify inclusion against the C2SP Merkle log checkpoint with npx wireseal-verify log-verify. Full protocol documentation is at https://wireseal.dev/developers.',
+          'Run npx wireseal-verify receipt "$RECEIPT_ID" --json on the published receipt. Compare the signed model fields and digests with your saved request and response. For inclusion, require a valid checkpoint and inclusion proof after compaction. This verifies the gateway’s record. Upstream model weights remain outside the scope of the receipt.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -2837,7 +2838,7 @@ openclaw config set agents.defaults.model.primary "wireseal/wireseal/never-stop:
         stepNumber: 3,
         title: 'Verify live routing and Ed25519 receipts',
         description:
-          'Run an OpenClaw task or inspect a single non-streaming probe with curl. Confirm X-Wireseal-Zdr-Enforced: true and verify any persisted receipt offline with npx wireseal-verify receipt <ID>.',
+          'Run an OpenClaw task or inspect a single non-streaming probe with curl. Confirm X-Wireseal-Zdr-Enforced: true and verify any persisted receipt offline with npx wireseal-verify receipt "$RECEIPT_ID".',
         codeTitle: 'Shell — verify OpenClaw gateway route',
         code: `curl -sS -D - -o /dev/null ${SEO_API_URL}/v1/chat/completions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
@@ -4250,7 +4251,7 @@ print(agent("Draft a minimal TypeScript retry helper with exponential backoff.")
       {
         question: 'Do OpenAI Agents SDK and Claude Agent SDK both emit Ed25519 receipts on Wireseal?',
         answer:
-          'Yes. POST /v1/responses, POST /v1/messages, and POST /v1/chat/completions all emit X-Wireseal-Receipt-Id and X-Wireseal-Signature headers verifiable offline with npx wireseal-verify.',
+          'For non-streaming requests on these endpoints, request persistence with X-Wireseal-Persist-Receipt: true. Look up the returned X-Wireseal-Receipt-Id with npx wireseal-verify receipt "$RECEIPT_ID" to check the published record.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

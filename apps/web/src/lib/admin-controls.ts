@@ -98,7 +98,12 @@ export function resetAdminControlsCacheForTests(): void {
 export function normalizeDomainHostname(
   raw: string,
 ): { readonly ok: true; readonly domain: string } | { readonly ok: false; readonly error: string } {
-  const candidate = raw.trim().toLowerCase().replace(/\.+$/, '');
+  const trimmed = raw.trim().toLowerCase();
+  let end = trimmed.length;
+  while (end > 0 && trimmed.charCodeAt(end - 1) === 46) {
+    end -= 1;
+  }
+  const candidate = end === trimmed.length ? trimmed : trimmed.slice(0, end);
   if (!candidate || !ADMIN_DOMAIN_HOSTNAME_RE.test(candidate)) {
     return {
       ok: false,

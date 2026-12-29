@@ -130,7 +130,8 @@ describe('Better Stack Verifier Cron Heartbeat', () => {
 
     const mockFetch = async (input: string | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.includes('betterstack.com')) {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host === 'betterstack.com' || host.endsWith('.betterstack.com')) {
         heartbeatCalls.push(url);
       }
       return new Response(JSON.stringify({ data: [] }), {

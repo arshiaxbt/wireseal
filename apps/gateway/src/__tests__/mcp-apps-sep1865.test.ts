@@ -238,9 +238,12 @@ describe('SEP-1865 MCP Apps (io.modelcontextprotocol/ui) & wireseal_can_run Pref
         expect(html).not.toMatch(/\bfetch\s*\(/);
 
         // Inline widget JavaScript compiles cleanly with zero syntax errors
-        const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-        expect(scriptMatch?.[1]).toBeTruthy();
-        expect(() => new vm.Script(scriptMatch![1]!, { filename: uri })).not.toThrow();
+        const lowerHtml = html.toLowerCase();
+        const openIdx = lowerHtml.indexOf('<script>');
+        const closeIdx = openIdx >= 0 ? lowerHtml.indexOf('</script>', openIdx + 8) : -1;
+        const inlineScript = openIdx >= 0 && closeIdx > openIdx ? html.slice(openIdx + 8, closeIdx) : '';
+        expect(inlineScript).toBeTruthy();
+        expect(() => new vm.Script(inlineScript, { filename: uri })).not.toThrow();
       }
     }
   });

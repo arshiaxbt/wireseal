@@ -1763,3 +1763,62 @@ describe('media alias constraints and cache provenance', () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 });
+
+describe('Redacted inference failures', () => {
+  const cases = [
+    ['/v1/chat/completions', chat],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/responses', { model: primary, input: 'hi' }],
+    ['/mcp', tool('wireseal_delegate_subtask', { model: primary, prompt: 'hi' })],
+  ] as const;
+
+  it.each(cases)('keeps provider diagnostics out of the entire error on %s', async (path, body) => {
+    for (const status of [400, 429]) {
+      const { post, fetchImpl } = await setup({
+        fetchImpl: async () => Response.json({
+          error: { message: 'detail-marker exceeded a daily limit' },
+        }, { status, headers: { 'Retry-After': '60' } }),
+      });
+      const res = await post(path, body, {
+        'anthropic-version': '2023-06-01', [H.REDACT]: 'true', [H.PROVIDER_ONLY]: 'openrouter',
+      });
+      const wire = await res.text();
+      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(wire).not.toContain('detail-marker');
+      if (path === '/mcp') {
+        expect(JSON.parse(wire).result).toMatchObject({
+          isError: true, structuredContent: { upstream_status: status, provider: 'openrouter' },
+        });
+      } else {
+        expect(res.status).toBe(status);
+        if (status === 429) {
+          expect(res.headers.get('Retry-After')).toBe('60');
+          expect(JSON.parse(wire).error.wireseal).toMatchObject({
+            limitType: 'rpd', exhaustedProviders: [expect.objectContaining({ provider: 'openrouter' })],
+          });
+        }
+      }
+    }
+  });
+
+  it.each(['first event', 'network', 'malformed JSON', 'unexpected JSON'])('blocks diagnostic echo for %s failures', async phase => {
+    const { post, fetchImpl } = await setup({
+      fetchImpl: async () => {
+        if (phase === 'network') throw new Error('detail-marker');
+        if (phase === 'unexpected JSON') return Response.json({ content: 'detail-marker' });
+        if (phase === 'first event') {
+          return new Response('event: error\ndata: {"error":{"message":"detail-marker","code":502}}\n\n',
+            { headers: { 'Content-Type': 'text/event-stream' } });
+        }
+        return new Response('detail-marker');
+      },
+    });
+    const res = await post('/v1/chat/completions', {
+      ...chat, model: primary + (phase === 'first event' ? ':redact' : ''),
+      stream: phase === 'first event' || phase === 'unexpected JSON',
+    }, { [H.PROVIDER_ONLY]: 'openrouter' });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(await res.text()).not.toContain('detail-marker');
+  });
+});

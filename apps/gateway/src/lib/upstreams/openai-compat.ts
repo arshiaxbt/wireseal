@@ -1688,10 +1688,9 @@ async function invokeCandidate(
       if (http200Err) {
         throw http200Err;
       }
-      const scrubbed = scrubSecrets(text);
       throw new UpstreamHttpError({
         status: 502,
-        message: `Upstream ${options.provider} returned unexpected JSON body for stream request: ${scrubbed.slice(0, 240)}`,
+        message: `Upstream ${options.provider} returned unexpected JSON for a streaming request.`,
         provider: options.provider,
         rateLimitHints,
         observedAtMs: rateLimitObservedAtMs,

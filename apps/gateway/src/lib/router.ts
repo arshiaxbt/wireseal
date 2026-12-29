@@ -309,6 +309,34 @@ export function isNeverStopHeaderEnabled(value: string | null | undefined): bool
   return normalized === 'true' || normalized === '1';
 }
 
+/** Keep the provider's detail available for local compatibility, maintenance
+ * and rate-limit classification. Never include it in redacted replies, even
+ * inside an individual exhausted-provider reason. */
+function clientUpstreamError(error: UpstreamHttpError, redact: boolean): UpstreamHttpError {
+  const { code, provider, status } = error;
+  const transport = code === 'upstream_network_error' || code === 'upstream_stream_error';
+  if (!redact && !transport && code !== 'invalid_upstream_json') return error;
+
+  let problem = 'request failed';
+  if (transport) problem = 'connection failed';
+  else if (code === 'invalid_upstream_json') problem = 'returned an invalid reply';
+  else if (code === 'upstream_ttfb_timeout') problem = 'TTFB timeout';
+  else if (code === 'upstream_body_timeout') problem = 'body read timeout';
+  else if (status === 429) {
+    problem = /\bdaily\b|\brpd\b|per day/i.test(error.message) ? 'daily limit reached' : 'rate limit reached';
+  } else if (status === 402) problem = 'balance exhausted';
+  else if (status === 401 || status === 403) problem = 'authorization failed';
+  return new UpstreamHttpError({
+    message: `Upstream ${provider} ${problem} (HTTP ${status}).`,
+    code, provider, status,
+    compatFallbacks: error.compatFallbacks,
+    schemaRetrySpent: error.schemaRetrySpent,
+    retryAfterSeconds: error.retryAfterSeconds,
+    rateLimitHints: error.rateLimitHints,
+    observedAtMs: error.observedAtMs,
+  });
+}
+
 function classifyFailoverReason(err: UpstreamHttpError): string {
   if (err.status === 402) {
     return BALANCE_EXHAUSTED_COOLDOWN_REASON;
@@ -3330,7 +3358,7 @@ export async function executeRoutedInference(options: {
       if (!(err instanceof UpstreamHttpError)) {
         throw err;
       }
-      lastError = err;
+      lastError = clientUpstreamError(err, request.redactActive === true);
 
       if (
         err.status === 402 ||
@@ -3447,7 +3475,7 @@ export async function executeRoutedInference(options: {
         modelId: candidate.model.id,
         status: err.status,
         retryAfterSeconds: err.retryAfterSeconds,
-        message: err.message,
+        message: lastError.message,
         observedAtMs: errorObservedAtMs,
         ...(maintenanceReason ? { maintenanceReason } : {}),
       });
@@ -3497,9 +3525,9 @@ export async function executeRoutedInference(options: {
       }
 
       if (!canFailoverToNext) {
-        // When only a single candidate failed with a 4xx client/provider error, surface it verbatim.
+        // Preserve the single-candidate status and compatibility hints.
         if (attemptedErrors.length === 1 && isRouteLevel4xxFailover) {
-          throw err;
+          throw lastError;
         }
         break;
       }

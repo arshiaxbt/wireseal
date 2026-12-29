@@ -1910,6 +1910,7 @@ export async function invokeGoogleGemini(
           ? `Google Gemini network error: ${scrubSecretFromText(err.message, options.apiKey)}`
           : 'Google Gemini network error',
       provider: 'google-ai-studio',
+      code: 'upstream_network_error',
       retryAfterSeconds: 15,
     });
   } finally {

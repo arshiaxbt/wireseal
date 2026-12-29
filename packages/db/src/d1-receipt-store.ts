@@ -105,6 +105,11 @@ export interface D1ResultLike<T = unknown> {
   readonly meta?: D1ResultMetaLike;
 }
 
+function requireD1Success<T>(result: D1ResultLike<T>): D1ResultLike<T> {
+  if (result?.success !== true) throw new Error('D1 operation did not succeed');
+  return result;
+}
+
 export interface D1PreparedStatementLike {
   bind(...values: unknown[]): D1PreparedStatementLike;
   first<T = Record<string, unknown>>(colName?: string): Promise<T | null>;
@@ -244,8 +249,8 @@ export class D1ReceiptStore implements ReceiptStore {
   // cross-request promise resolution errors if a store is ever reused.
   private async ensureChallengeSchema(): Promise<void> {
     if (this.challengeSchemaReady) return;
-    await this.db.prepare(CHALLENGE_TABLE_SQL).run();
-    await this.db.prepare(CHALLENGE_INDEX_SQL).run();
+    requireD1Success(await this.db.prepare(CHALLENGE_TABLE_SQL).run());
+    requireD1Success(await this.db.prepare(CHALLENGE_INDEX_SQL).run());
     this.challengeSchemaReady = true;
   }
 
@@ -355,7 +360,8 @@ export class D1ReceiptStore implements ReceiptStore {
         latencyMs,
         completionTokens,
       )
-      .run();
+      .run()
+      .then(requireD1Success);
   }
 
   async getReceipt(receiptId: string): Promise<WiresealReceipt | null> {
@@ -406,7 +412,8 @@ export class D1ReceiptStore implements ReceiptStore {
     const result = await this.db
       .prepare(`DELETE FROM receipts WHERE expires_at <= ?`)
       .bind(new Date(nowIso).toISOString())
-      .run();
+      .run()
+      .then(requireD1Success);
     return result.meta?.changes ?? 0;
   }
 
@@ -433,6 +440,7 @@ export class D1ReceiptStore implements ReceiptStore {
            )`,
       )
       .run()
+      .then(requireD1Success)
       .catch(() => {
         console.warn('[d1-receipt-store] Pending receipt reconciliation failed.');
       });
@@ -444,7 +452,7 @@ export class D1ReceiptStore implements ReceiptStore {
 
     let skipped = 0;
     while (records.length < safeLimit) {
-      const res: { results?: readonly FullReceiptRow[] } = cursor
+      const res: D1ResultLike<FullReceiptRow> = cursor
         ? await this.db
             .prepare(
               `SELECT receipt_id, receipt_json, merkle_index, merkle_root, issued_at, created_at, expires_at
@@ -481,7 +489,7 @@ export class D1ReceiptStore implements ReceiptStore {
             .bind(nowIso, pageSize)
             .all<FullReceiptRow>();
 
-      const rows = res.results ?? [];
+      const rows = requireD1Success(res).results ?? [];
       if (rows.length === 0) break;
 
       for (const row of rows) {
@@ -512,6 +520,19 @@ export class D1ReceiptStore implements ReceiptStore {
     return records;
   }
 
+  private async runWrites(statements: readonly D1PreparedStatementLike[]): Promise<void> {
+    if (!this.db.batch) {
+      for (const statement of statements) requireD1Success(await statement.run());
+      return;
+    }
+    for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
+      const chunk = statements.slice(i, i + D1_BATCH_CHUNK_SIZE);
+      const results = await this.db.batch(chunk);
+      if (results?.length !== chunk.length) throw new Error('D1 batch result count mismatch');
+      for (const result of results) requireD1Success(result);
+    }
+  }
+
   async markReceiptsMerklized(updates: ReadonlyArray<MerkleReceiptUpdate>): Promise<void> {
     if (updates.length === 0) return;
 
@@ -519,19 +540,9 @@ export class D1ReceiptStore implements ReceiptStore {
                  SET merkle_index = ?, merkle_root = ?
                  WHERE receipt_id = ?`;
 
-    if (typeof this.db.batch === 'function') {
-      const statements = updates.map((u) =>
-        this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId),
-      );
-      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
-        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
-      }
-      return;
-    }
-
-    for (const u of updates) {
-      await this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId).run();
-    }
+    await this.runWrites(updates.map((u) =>
+      this.db.prepare(sql).bind(u.merkleIndex, u.merkleRoot, u.receiptId),
+    ));
   }
 
   async pruneExpiredReceipts(olderThanIso: string): Promise<number> {
@@ -541,7 +552,8 @@ export class D1ReceiptStore implements ReceiptStore {
         `DELETE FROM receipts WHERE (issued_at < ? AND merkle_index IS NOT NULL) OR expires_at <= ?`,
       )
       .bind(new Date(olderThanIso).toISOString(), nowIso)
-      .run();
+      .run()
+      .then(requireD1Success);
     return result.meta?.changes ?? 0;
   }
 
@@ -693,7 +705,7 @@ export class D1ReceiptStore implements ReceiptStore {
       .all<D1ReceiptRow>();
 
     const receipts: WiresealReceipt[] = [];
-    for (const row of res.results ?? []) {
+    for (const row of requireD1Success(res).results ?? []) {
       const receipt = parseD1ReceiptRow(row);
       if (receipt) receipts.push(receipt);
     }
@@ -713,7 +725,8 @@ export class D1ReceiptStore implements ReceiptStore {
            updated_at = excluded.updated_at`,
       )
       .bind(tilePath, copy, updatedAt)
-      .run();
+      .run()
+      .then(requireD1Success);
   }
 
   async putTilesBatch(tiles: ReadonlyArray<TileBatchEntry>): Promise<void> {
@@ -736,16 +749,7 @@ export class D1ReceiptStore implements ReceiptStore {
       this.db.prepare(sql).bind(tilePath, data, updatedAt),
     );
 
-    if (typeof this.db.batch === 'function') {
-      for (let i = 0; i < statements.length; i += D1_BATCH_CHUNK_SIZE) {
-        await this.db.batch(statements.slice(i, i + D1_BATCH_CHUNK_SIZE));
-      }
-      return;
-    }
-
-    for (const stmt of statements) {
-      await stmt.run();
-    }
+    await this.runWrites(statements);
   }
 
   async getTile(tilePath: string): Promise<Uint8Array | null> {
@@ -890,11 +894,7 @@ export class D1ReceiptStore implements ReceiptStore {
       );
 
       try {
-        if (this.db.batch) {
-          await this.db.batch(statements);
-        } else {
-          await statements[0]!.run();
-        }
+        await this.runWrites(statements);
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const isReceiptDup = msg.includes('receipt_id');
@@ -960,7 +960,7 @@ export class D1ReceiptStore implements ReceiptStore {
       )
       .bind(startIndex, limit)
       .all<LogEntryRow>();
-    return (result.results ?? []).map(parseLogEntryRow);
+    return (requireD1Success(result).results ?? []).map(parseLogEntryRow);
   }
 
   async getTreeSize(): Promise<number> {

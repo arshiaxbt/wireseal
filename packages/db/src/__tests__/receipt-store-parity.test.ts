@@ -983,6 +983,54 @@ describe('Persistent receipt store reliability', () => {
     expect(await store.getCheckpoint(checkpoint.origin)).toEqual(next);
   });
 
+  it.each(['rejected', 'missing', 'single'])('does not acknowledge %s D1 writes', async mode => {
+    const db = createSqliteBackedD1();
+    const store = new D1ReceiptStore(mode === 'single' ? {
+      prepare(query) {
+        const failed: D1PreparedStatementLike = {
+          ...db.prepare(query),
+          bind() { return this; },
+          async run() { return { success: false }; },
+        };
+        return failed;
+      },
+    } : {
+      ...db,
+      async batch() { return mode === 'missing' ? [] : [{ success: false }]; },
+    });
+    const row = { receiptId: 'failed', leafHashHex: 'a'.repeat(64), payloadJson: '{}' };
+    const tile = { tilePath: tilePathFor(0, 0, 1), tileData: new Uint8Array(32) };
+    const mark = { receiptId: row.receiptId, merkleIndex: 0, merkleRoot: 'root' };
+    await expect(store.appendLogEntriesBatch([row])).rejects.toThrow(/D1/);
+    expect(await store.getTreeSize()).toBe(0);
+    await expect(store.markReceiptsMerklized([mark])).rejects.toThrow(/D1/);
+    await expect(store.putTilesBatch([tile])).rejects.toThrow(/D1/);
+    expect(await store.getTile(tile.tilePath)).toBeNull();
+    if (mode === 'single') {
+      await expect(store.putTile(tile.tilePath, tile.tileData)).rejects.toThrow(/D1/);
+      await expect(store.putReceipt((await makeSignedReceipt()).receipt)).rejects.toThrow(/D1/);
+      await expect(store.deleteExpiredReceipts()).rejects.toThrow(/D1/);
+      await expect(store.pruneExpiredReceipts(new Date().toISOString())).rejects.toThrow(/D1/);
+    }
+  });
+
+  it('distinguishes a failed D1 read from empty pending, log or incident results', async () => {
+    const db = createSqliteBackedD1();
+    const store = new D1ReceiptStore({
+      prepare(query) {
+        const failed: D1PreparedStatementLike = {
+          ...db.prepare(query),
+          bind() { return this; },
+          async all() { return { success: false }; },
+        };
+        return failed;
+      },
+    });
+    await expect(store.listUnmerklizedReceipts(1)).rejects.toThrow(/D1/);
+    await expect(store.getLogEntriesRange(0, 1)).rejects.toThrow(/D1/);
+    await expect(store.listIncidents(1)).rejects.toThrow(/D1/);
+  });
+
   it('D1 preserves committed indices when another writer takes the first index of chunk two', async () => {
     const db = createSqliteBackedD1();
     const store = new D1ReceiptStore(db);

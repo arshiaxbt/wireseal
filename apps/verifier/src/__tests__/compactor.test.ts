@@ -427,6 +427,29 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(intellect.latestReceiptId).toBe(live.receipt.receiptId);
   });
 
+  it.each(['missing', 'unsuccessful'])('stops publication on %s D1 acknowledgements and resumes safely', async mode => {
+    const { d1, store } = createTestD1ReceiptStore();
+    const env = { ENVIRONMENT: 'test', RECEIPTS_D1: d1, TLOG_ORIGIN: 'wireseal.test/log' } as const;
+    const signingKeys = await resolveSigningKeyMaterial(env);
+    const receipt = await makeSignedV3Receipt({
+      privateKey: signingKeys.privateKey, keyId: signingKeys.keyId,
+      modelId: 'google/gemma-4-31b-it:free', issuedAt: new Date().toISOString(),
+    });
+    await store.putReceipt(receipt);
+    const batch = d1.batch;
+    d1.batch = async () => mode === 'missing' ? [] : [{ success: false }];
+    await expect(runBatchCompaction({ env, store, signingKeys })).rejects.toThrow(/D1/);
+    expect(await store.getTreeSize()).toBe(0);
+    expect(await store.getCheckpoint()).toBeNull();
+    expect(await store.getTile(tilePathFor(0, 0, 1))).toBeNull();
+    expect((await store.listUnmerklizedReceipts(1)).length).toBe(1);
+    d1.batch = batch;
+    const recovered = await runBatchCompaction({ env, store, signingKeys });
+    expect(recovered.treeSize).toBe(1);
+    expect(recovered.checkpoint?.treeSize).toBe(1);
+    expect((await store.listUnmerklizedReceipts(1)).length).toBe(0);
+  });
+
   it('compacts a 260-receipt batch across the 256-leaf C2SP tile boundary with bit-for-bit RFC 6962 Merkle root & inclusion proof parity', async () => {
     const { d1, store } = createTestD1ReceiptStore();
     const kv = createInstrumentedKV();

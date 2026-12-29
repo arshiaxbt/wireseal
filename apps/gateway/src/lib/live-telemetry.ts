@@ -713,18 +713,33 @@ async function queryCloudflareAnalyticsEngine24h(
         'Content-Type': 'text/plain',
       },
       body: sqlBody,
+      redirect: 'manual' as const,
       signal: AbortSignal.timeout(4_500),
     });
     const [summaryRes, quantilesRes] = await Promise.all([
       fetchImpl(endpoint, reqInit(summarySql)),
       fetchImpl(endpoint, reqInit(ttftQuantilesSql)).catch(() => null),
     ]);
-    if (!summaryRes.ok) return null;
+    if (summaryRes.status >= 300 && summaryRes.status < 400) {
+      await summaryRes.body?.cancel().catch(() => {});
+      await quantilesRes?.body?.cancel().catch(() => {});
+      return null;
+    }
+    if (!summaryRes.ok) {
+      await summaryRes.body?.cancel().catch(() => {});
+      await quantilesRes?.body?.cancel().catch(() => {});
+      return null;
+    }
     const json = (await summaryRes.json()) as { readonly data?: readonly AeSqlRow[] };
-    if (!Array.isArray(json.data) || json.data.length === 0) return null;
+    if (!Array.isArray(json.data) || json.data.length === 0) {
+      await quantilesRes?.body?.cancel().catch(() => {});
+      return null;
+    }
 
     const quantilesByProvider = new Map<string, { p50_ttft?: number; p95_ttft?: number }>();
-    if (quantilesRes && quantilesRes.ok) {
+    if (quantilesRes && quantilesRes.status >= 300 && quantilesRes.status < 400) {
+      await quantilesRes.body?.cancel().catch(() => {});
+    } else if (quantilesRes && quantilesRes.ok) {
       try {
         const qJson = (await quantilesRes.json()) as {
           readonly data?: ReadonlyArray<{ provider?: string; p50_ttft?: number; p95_ttft?: number }>;
@@ -737,6 +752,8 @@ async function queryCloudflareAnalyticsEngine24h(
       } catch {
         // Non-fatal; avg_ttft remains available
       }
+    } else if (quantilesRes) {
+      await quantilesRes.body?.cancel().catch(() => {});
     }
 
     const map = new Map<string, AeSqlRow>();

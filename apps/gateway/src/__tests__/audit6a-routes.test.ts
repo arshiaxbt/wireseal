@@ -853,10 +853,11 @@ describe('Audit 6A public reads and sandbox', () => {
         output: [events[7].item],
       });
     }
-    const receipt = (await store.getReceipt(response.headers.get(H.RECEIPT_ID)!))!;
-    expect(receipt).toMatchObject({ stream: true, responseSha256: await sha256Hex(wire) });
-    expect(response.headers.get(H.SIGNATURE)).toBe(receipt.signature);
-    expect(await verifyReceipt(receipt, (await getSigningKeyMaterial(env)).publicKey)).toBe(true);
+    // Sandbox receipts are signed inline but NEVER persisted to production D1/Merkle stores.
+    expect(await store.getReceipt(response.headers.get(H.RECEIPT_ID)!)).toBeNull();
+    expect(response.headers.get(H.RECEIPT_ID)).toMatch(/^rcpt_/);
+    expect(response.headers.get(H.SIGNATURE)).toBeTruthy();
+    expect(response.headers.get(H.UPSTREAM_PROVIDER)).toBe('wireseal-sandbox');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

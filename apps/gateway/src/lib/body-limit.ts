@@ -8,6 +8,88 @@ export type BoundedBodyReadResult =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly reason: 'too_large' | 'read_error' };
 
+export type BoundedBytesReadResult =
+  | { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> }
+  | { readonly ok: false; readonly reason: 'too_large' | 'read_error' };
+
+/**
+ * Incrementally reads a `ReadableStream<Uint8Array>` with a strict byte ceiling,
+ * cancelling the stream immediately on overflow to prevent Worker isolate OOM.
+ */
+export async function readBoundedBytesFromStream(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<BoundedBytesReadResult> {
+  const reader = body.getReader();
+  let totalBytes = 0;
+  const chunks: Uint8Array[] = [];
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, reason: 'too_large' };
+        }
+        chunks.push(value);
+      }
+    }
+    const merged = new Uint8Array(new ArrayBuffer(totalBytes));
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return { ok: true, bytes: merged };
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { ok: false, reason: 'read_error' };
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+/**
+ * Reads an incoming HTTP request body into a bounded `Uint8Array`, enforcing
+ * `maxBytes` both via `Content-Length` pre-check and streaming reader cap.
+ */
+export async function readBoundedRequestBytes(
+  c: Context,
+  maxBytes: number = MAX_INFERENCE_BODY_BYTES,
+): Promise<BoundedBytesReadResult> {
+  const rawContentLength = c.req.header('content-length');
+  if (rawContentLength) {
+    const declared = Number(rawContentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, reason: 'too_large' };
+    }
+  }
+
+  const body = c.req.raw.body;
+  if (!body) {
+    try {
+      const ab = await c.req.raw.arrayBuffer();
+      if (ab.byteLength > maxBytes) {
+        return { ok: false, reason: 'too_large' };
+      }
+      const copy = new Uint8Array(new ArrayBuffer(ab.byteLength));
+      copy.set(new Uint8Array(ab));
+      return { ok: true, bytes: copy };
+    } catch {
+      return { ok: false, reason: 'read_error' };
+    }
+  }
+
+  return readBoundedBytesFromStream(body, maxBytes);
+}
+
 /**
  * Reads an HTTP request body with a strict byte ceiling, rejecting oversized payloads
  * early via `Content-Length` or while streaming chunks (prevents OOM crashes).

@@ -53,7 +53,7 @@ import {
   unmaskOpenAiCompletion,
   type RedactionSession,
 } from '../lib/redact-shield.js';
-import { readBoundedRequestText } from '../lib/body-limit.js';
+import { readBoundedBytesFromStream, readBoundedRequestText } from '../lib/body-limit.js';
 import {
   buildMcpAppToolMeta,
   MCP_APP_DISCOVERY_DESCRIPTOR,
@@ -129,6 +129,7 @@ import {
   buildDocsMcpServerCard,
   dispatchMcpEnvelope,
   negotiateMcpProtocolVersion,
+  validateStatelessMcpNotificationHeaders,
   validateStatelessMcpRequestHeaders,
   type McpRequest,
 } from './docs-mcp.js';
@@ -184,6 +185,7 @@ const MCP_TOOL_ERROR_OUTPUT_PROPERTIES = {
 
 const DEFAULT_TLOG_ORIGIN = 'wireseal.dev/transparency/v1';
 const MAX_MCP_BATCH_SIZE = 50;
+const MAX_UNAUTH_MCP_BATCH_SIZE = 10;
 const TOKEN_EXPIRY_WARN_MS = 7 * 24 * 60 * 60 * 1000;
 
 const ToolsCallParamsSchema = z.object({
@@ -1915,10 +1917,17 @@ async function handleDelegateSubtaskTool(
     headers: c.req.raw.headers,
     modifiers: effectiveModifiers,
   });
-  if (onlineActive && effectiveZdrOnly && !isOnlineAllowedWithZdr(c.req.raw.headers)) {
+  const keyLocksZdr = authCheck.principal.zdrOnly === true;
+  if (
+    onlineActive &&
+    effectiveZdrOnly &&
+    (keyLocksZdr || !isOnlineAllowedWithZdr(c.req.raw.headers))
+  ) {
     return mcpToolErrorResult(
       id,
-      'Live web search (:online) conflicts with Zero-Data-Retention (:zdr). Disable zdr_only or online to proceed.',
+      keyLocksZdr
+        ? 'Live web search (:online) is prohibited for ZDR-locked API keys and cannot be overridden with X-Wireseal-Allow-Online-With-Zdr.'
+        : 'Live web search (:online) conflicts with Zero-Data-Retention (:zdr). Disable zdr_only or online to proceed.',
       { code: 'zdr_online_conflict', status: 422 },
     );
   }
@@ -2715,7 +2724,31 @@ async function handleTranscribeAudioTool(
       if (!args.mime_type && fetchedCt && fetchedCt.startsWith('audio/')) {
         mimeType = fetchedCt;
       }
-      const buf = new Uint8Array(await fetched.arrayBuffer());
+      let buf: Uint8Array;
+      if (fetched.body) {
+        const readResult = await readBoundedBytesFromStream(fetched.body, MAX_MCP_AUDIO_BYTES);
+        if (!readResult.ok) {
+          if (readResult.reason === 'too_large') {
+            return mcpToolErrorResult(id, 'Remote audio file exceeds 15 MiB limit.', {
+              code: 'payload_too_large',
+              status: 413,
+            });
+          }
+          if (parent.aborted) {
+            return mcpToolErrorResult(id, 'Audio download cancelled.', {
+              code: 'client_aborted',
+              status: 499,
+            });
+          }
+          return mcpToolErrorResult(id, 'Audio download failed while streaming response body.', {
+            code: 'audio_download_failed',
+            status: 502,
+          });
+        }
+        buf = readResult.bytes;
+      } else {
+        buf = new Uint8Array(await fetched.arrayBuffer());
+      }
       if (buf.byteLength === 0 || buf.byteLength > MAX_MCP_AUDIO_BYTES) {
         return mcpToolErrorResult(
           id,
@@ -3434,15 +3467,20 @@ export const mcpRoute = new Hono<AppEnv>()
     }
 
     const dispatch = (request: McpRequest) => dispatchSingleJsonRpc(c, request, preAuthenticatedPrincipal);
+    const validateNotif = (notification: { readonly method: string; readonly params?: unknown }) =>
+      validateStatelessMcpNotificationHeaders(c, notification);
     if (Array.isArray(rawJson)) {
       if (rawJson.length === 0) {
         return jsonRpcError(null, -32600, 'Invalid Request: batch array must not be empty.', 400);
       }
-      if (rawJson.length > MAX_MCP_BATCH_SIZE) {
+      const effectiveMaxBatchSize = preAuthenticatedPrincipal
+        ? MAX_MCP_BATCH_SIZE
+        : MAX_UNAUTH_MCP_BATCH_SIZE;
+      if (rawJson.length > effectiveMaxBatchSize) {
         return jsonRpcError(
           null,
           -32600,
-          `Invalid Request: batch size exceeds maximum of ${MAX_MCP_BATCH_SIZE}.`,
+          `Invalid Request: batch size exceeds maximum of ${effectiveMaxBatchSize}.`,
           400,
         );
       }
@@ -3452,7 +3490,7 @@ export const mcpRoute = new Hono<AppEnv>()
       let nonNotificationCount = 0;
       let unauthorizedCount = 0;
       for (const item of rawJson) {
-        const res = await dispatchMcpEnvelope(item, true, dispatch);
+        const res = await dispatchMcpEnvelope(item, true, dispatch, validateNotif);
         if (res.status === 202) {
           continue;
         }
@@ -3485,5 +3523,5 @@ export const mcpRoute = new Hono<AppEnv>()
       });
     }
 
-    return dispatchMcpEnvelope(rawJson, false, dispatch);
+    return dispatchMcpEnvelope(rawJson, false, dispatch, validateNotif);
   });

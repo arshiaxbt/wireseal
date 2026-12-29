@@ -1333,6 +1333,38 @@ export function extractMcpTargetName(request: McpRequest): string | null {
   return null;
 }
 
+export function validateStatelessMcpNotificationHeaders(
+  c: Context<AppEnv>,
+  notification: { readonly method: string; readonly params?: unknown },
+): Response | null {
+  const headerMethod = c.req.header('mcp-method')?.trim();
+  if (headerMethod && headerMethod !== notification.method) {
+    return jsonRpcError(
+      null,
+      -32600,
+      `Mcp-Method header "${headerMethod}" does not match JSON-RPC notification method "${notification.method}".`,
+      400,
+    );
+  }
+  const headerName = c.req.header('mcp-name')?.trim();
+  if (headerName) {
+    const targetName = extractMcpTargetName({
+      id: 0,
+      method: notification.method,
+      params: notification.params,
+    });
+    if (!targetName || headerName !== targetName) {
+      return jsonRpcError(
+        null,
+        -32600,
+        `Mcp-Name header "${headerName}" does not match JSON-RPC notification target name.`,
+        400,
+      );
+    }
+  }
+  return null;
+}
+
 export function validateStatelessMcpRequestHeaders(
   c: Context<AppEnv>,
   request: McpRequest,
@@ -1395,6 +1427,10 @@ export async function dispatchMcpEnvelope(
   item: unknown,
   inBatch: boolean,
   dispatch: (request: McpRequest) => Response | Promise<Response>,
+  validateNotification?: (notification: {
+    readonly method: string;
+    readonly params?: unknown;
+  }) => Response | null,
 ): Promise<Response> {
   const invalid = (id: JsonRpcId = null) => jsonRpcError(id, -32600, 'Invalid JSON-RPC request.', 400);
   if (!item || typeof item !== 'object' || Array.isArray(item)) return invalid();
@@ -1423,7 +1459,13 @@ export async function dispatchMcpEnvelope(
   ) {
     return invalid(id);
   }
-  if (!('id' in rpc)) return new Response(null, { status: 202 });
+  if (!('id' in rpc)) {
+    if (validateNotification) {
+      const mismatch = validateNotification({ method, params });
+      if (mismatch) return mismatch;
+    }
+    return new Response(null, { status: 202 });
+  }
   if (id === null) return invalid();
   try {
     return await dispatch({ id, method, params });
@@ -2066,8 +2108,15 @@ export const docsMcpRoute = new Hono<AppEnv>()
         );
       }
       const batchResponses: unknown[] = [];
+      const validateNotif = (notification: { readonly method: string; readonly params?: unknown }) =>
+        validateStatelessMcpNotificationHeaders(c, notification);
       for (const item of rawJson) {
-        const res = await dispatchMcpEnvelope(item, true, (request) => dispatchSingleDocsJsonRpc(c, request));
+        const res = await dispatchMcpEnvelope(
+          item,
+          true,
+          (request) => dispatchSingleDocsJsonRpc(c, request),
+          validateNotif,
+        );
         if (res.status === 202) continue;
         batchResponses.push(await res.json());
       }
@@ -2083,5 +2132,10 @@ export const docsMcpRoute = new Hono<AppEnv>()
       });
     }
 
-    return dispatchMcpEnvelope(rawJson, false, (request) => dispatchSingleDocsJsonRpc(c, request));
+    return dispatchMcpEnvelope(
+      rawJson,
+      false,
+      (request) => dispatchSingleDocsJsonRpc(c, request),
+      (notification) => validateStatelessMcpNotificationHeaders(c, notification),
+    );
   });

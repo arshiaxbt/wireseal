@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { z } from 'zod';
 import { headers } from 'next/headers';
 import { NextResponse } from 'next/server';
 import type { ProviderRateLimitSnapshot } from '@wireseal/shared/provider-quotas';
@@ -111,6 +112,54 @@ export interface AccountTelemetryPayload {
   readonly recentLogs: readonly RecentRequestLogRow[];
   readonly totalsInWindow: TelemetryWindowTotals;
 }
+
+// Accept older daily aggregates but project only documented fields into the portal.
+const count = z.int().nonnegative();
+const amount = z.number().nonnegative();
+const usageCounts = {
+  requests: count,
+  promptTokens: count,
+  completionTokens: count.default(0),
+  errors: count,
+  failovers: count,
+};
+const metered = { ...usageCounts, cachedTokens: count, cacheHits: count, avgLatencyMs: amount };
+const totals = { ...metered, estimatedUsdSaved: amount };
+const gatewayTelemetry = z.object({
+  userId: z.string().optional(),
+  day: z.iso.date().optional(),
+  daysRequested: count.optional(),
+  requestsToday: count,
+  promptTokensToday: count.default(0),
+  completionTokensToday: count.default(0),
+  failoversDodgedToday: count.default(0),
+  estimatedUsdSavedToday: amount.default(0),
+  byProvider: z.record(z.string(), count).default({}),
+  activeCooldowns: z.array(z.object({
+    provider: z.string(), keyLabel: z.string(), reason: z.string(),
+    cooldownUntilMs: count, remainingSeconds: count,
+  })).default([]),
+  upstreamRateLimits: z.array(z.object({
+    provider: z.string(), limitRequests: amount.nullable(), remainingRequests: amount.nullable(),
+    limitTokens: amount.nullable(), remainingTokens: amount.nullable(),
+    resetAtMs: amount.nullable(), observedAtMs: amount,
+  })).default([]),
+  dailySeries: z.array(z.object({ ...totals, day: z.iso.date() })).default([]),
+  hourlySeries: z.array(z.object({
+    ...totals, hour: z.string().regex(/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3])$/),
+  })).optional(),
+  byApiKey: z.array(z.object({
+    ...usageCounts, apiKeyId: z.string(), lastUsedAtMs: count,
+  })).default([]),
+  byModel: z.array(z.object({ ...metered, modelId: z.string() })).default([]),
+  recentLogs: z.array(z.object({
+    timestampMs: count, apiKeyId: z.string().nullable(), modelRequested: z.string(),
+    modelServed: z.string(), provider: z.string(), status: count, latencyMs: amount,
+    promptTokens: count, completionTokens: count, cachedTokens: count, cacheHit: z.boolean(),
+    failovers: count, redactedCount: count, webSearchSources: count, receiptId: z.string().nullable(),
+  })).default([]),
+  totalsInWindow: z.object(totals).optional(),
+});
 
 const DEFAULT_TELEMETRY_DAYS = 7;
 const MIN_TELEMETRY_DAYS = 1;
@@ -271,64 +320,29 @@ async function handleGet(request: Request) {
       ? await gatewayService.fetch(targetUrl, init)
       : await fetch(targetUrl, init);
 
-    if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
+    if ((res.status >= 300 && res.status < 400) || !res.ok) {
+      void res.body?.cancel().catch(() => {});
       return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
     }
 
-    if (!res.ok) {
+    const result = gatewayTelemetry.safeParse(await res.json());
+    if (!result.success ||
+      (result.data.userId !== undefined && result.data.userId !== actor.userId) ||
+      (result.data.daysRequested !== undefined && result.data.daysRequested !== daysRequested)
+    ) {
       return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });
     }
 
-    const data = (await res.json()) as Partial<Omit<AccountTelemetryPayload, 'available'>>;
-    const { hourlySeries: rawHourlySeries, ...restData } = data;
-    const { hourlySeries: _baseHourly, ...baseWithoutHourly } = emptyTelemetry(
-      actor.userId,
-      daysRequested,
-    );
-    const resolvedDays =
-      typeof data.daysRequested === 'number' && Number.isFinite(data.daysRequested)
-        ? Math.max(MIN_TELEMETRY_DAYS, Math.min(MAX_TELEMETRY_DAYS, Math.trunc(data.daysRequested)))
-        : daysRequested;
-    const resolvedHourlySeries: readonly HourlyUsagePoint[] | undefined = Array.isArray(
-      rawHourlySeries,
-    )
-      ? rawHourlySeries
-      : resolvedDays === 1
-        ? []
-        : undefined;
-
+    const data = result.data;
     const payload: AccountTelemetryPayload = {
-      ...baseWithoutHourly,
-      ...restData,
+      ...data,
       available: true,
-      userId:
-        typeof data.userId === 'string' && data.userId ? data.userId : baseWithoutHourly.userId,
-      day: typeof data.day === 'string' && data.day ? data.day : baseWithoutHourly.day,
-      daysRequested: resolvedDays,
-      byProvider:
-        data.byProvider && typeof data.byProvider === 'object' && !Array.isArray(data.byProvider)
-          ? data.byProvider
-          : baseWithoutHourly.byProvider,
-      activeCooldowns: Array.isArray(data.activeCooldowns)
-        ? data.activeCooldowns
-        : baseWithoutHourly.activeCooldowns,
-      upstreamRateLimits: Array.isArray(data.upstreamRateLimits)
-        ? data.upstreamRateLimits
-        : baseWithoutHourly.upstreamRateLimits,
-      dailySeries: Array.isArray(data.dailySeries)
-        ? data.dailySeries
-        : baseWithoutHourly.dailySeries,
-      ...(resolvedHourlySeries !== undefined ? { hourlySeries: resolvedHourlySeries } : {}),
-      byApiKey: Array.isArray(data.byApiKey) ? data.byApiKey : baseWithoutHourly.byApiKey,
-      byModel: Array.isArray(data.byModel) ? data.byModel : baseWithoutHourly.byModel,
-      recentLogs: Array.isArray(data.recentLogs) ? data.recentLogs : baseWithoutHourly.recentLogs,
-      totalsInWindow:
-        data.totalsInWindow && typeof data.totalsInWindow === 'object'
-          ? { ...baseWithoutHourly.totalsInWindow, ...data.totalsInWindow }
-          : baseWithoutHourly.totalsInWindow,
+      userId: actor.userId,
+      day: data.day ?? new Date().toISOString().slice(0, 10),
+      daysRequested,
+      ...(daysRequested === 1 ? { hourlySeries: data.hourlySeries ?? [] } : {}),
+      totalsInWindow: data.totalsInWindow ?? emptyWindowTotals(),
     };
-
     return NextResponse.json(payload, { status: 200 });
   } catch {
     return NextResponse.json(emptyTelemetry(actor.userId, daysRequested), { status: 200 });

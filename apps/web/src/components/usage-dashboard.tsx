@@ -554,6 +554,15 @@ function getHttpStatusClasses(status: number): string {
   return 'border-failed-border bg-failed-bg text-failed';
 }
 
+function matchesWindow(
+  data: UsageTelemetryPayload | null,
+  days: WindowDays,
+): data is UsageTelemetryPayload {
+  return typeof data?.available === 'boolean' &&
+    Number.isSafeInteger(data.requestsToday) && data.requestsToday >= 0 &&
+    (data.daysRequested ?? 7) === days;
+}
+
 export function UsageDashboard({
   keys,
   initialTelemetry,
@@ -571,77 +580,70 @@ export function UsageDashboard({
   const { t } = useI18n();
   const [days, setDays] = React.useState<WindowDays>(7);
   const [metric, setMetric] = React.useState<ChartMetric>('requests');
-  const [telemetry, setTelemetry] = React.useState<UsageTelemetryPayload | null>(initialTelemetry);
+  const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
+  const [snapshot, setSnapshot] = React.useState(initialTelemetry);
+  const telemetry = matchesWindow(snapshot, days) ? snapshot : null;
+  const hydrated = revision === 0 && refreshSignal === 0 && matchesWindow(initialTelemetry, days)
+    ? initialTelemetry : null;
   const [loading, setLoading] = React.useState(false);
-  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [loadError, setLoadError] = React.useState(false);
   const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
   const [focusedIdx, setFocusedIdx] = React.useState<number | null>(null);
   const [expandedModels, setExpandedModels] = React.useState(false);
   const chartWrapRef = React.useRef<HTMLDivElement | null>(null);
   const [chartPlotWidth, setChartPlotWidth] = React.useState(640);
-  const initialMountSkippedRef = React.useRef(false);
-
   const authHeadersRef = React.useRef(authHeaders);
   authHeadersRef.current = authHeaders;
 
-  const fetchTelemetry = React.useCallback(
-    async (targetDays: WindowDays, signal?: AbortSignal) => {
-      setLoading(true);
-      setLoadError(null);
-      try {
-        const res = await fetch(`/api/keys/telemetry?days=${targetDays}`, {
-          headers: authHeadersRef.current(),
-          signal,
-        });
-        if (!res.ok) {
-          setLoadError(ui.usageLoadError);
-          return;
-        }
-        const json = (await res.json()) as UsageTelemetryPayload;
-        setTelemetry(json);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setLoadError(ui.usageLoadError);
-      } finally {
-        if (!signal?.aborted) {
-          setLoading(false);
-        }
-      }
-    },
-    [ui.usageLoadError],
-  );
-
-  // Sync updated initialTelemetry when on the default 7d window
+  // Window changes, automatic refreshes and manual retries share one lifetime.
   React.useEffect(() => {
-    if (
-      initialTelemetry &&
-      days === 7 &&
-      (initialTelemetry.daysRequested === undefined || initialTelemetry.daysRequested === 7)
-    ) {
-      setTelemetry((prev) => prev ?? initialTelemetry);
-    }
-  }, [days, initialTelemetry]);
-
-  // Fetch on mount (unless matching initialTelemetry was already hydrated), window change, or refreshSignal
-  React.useEffect(() => {
-    if (
-      !initialMountSkippedRef.current &&
-      refreshSignal === 0 &&
-      initialTelemetry &&
-      (initialTelemetry.daysRequested ?? 7) === days
-    ) {
-      initialMountSkippedRef.current = true;
+    setLoadError(false);
+    if (hydrated) {
+      setSnapshot(hydrated);
+      setLoading(false);
       return;
     }
-    initialMountSkippedRef.current = true;
     const controller = new AbortController();
-    void fetchTelemetry(days, controller.signal);
-    return () => controller.abort();
-  }, [days, fetchTelemetry, initialTelemetry, refreshSignal]);
+    const { signal } = controller;
+    setLoading(true);
+    const timeout = setTimeout(() => {
+      controller.abort();
+      setLoading(false);
+      setLoadError(true);
+    }, 10_000);
+    void (async () => {
+      try {
+        const res = await fetch(`/api/keys/telemetry?days=${days}`, {
+          headers: authHeadersRef.current(),
+          redirect: 'manual',
+          signal,
+        });
+        if ((res.status >= 300 && res.status < 400) || !res.ok || signal.aborted) {
+          void res.body?.cancel().catch(() => {});
+          if (!signal.aborted) setLoadError(true);
+          return;
+        }
+        const data = (await res.json()) as UsageTelemetryPayload;
+        if (signal.aborted) return;
+        if (matchesWindow(data, days)) setSnapshot(data);
+        else setLoadError(true);
+      } catch {
+        if (!signal.aborted) setLoadError(true);
+      } finally {
+        clearTimeout(timeout);
+        if (!signal.aborted) setLoading(false);
+      }
+    })();
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [days, hydrated, refreshSignal, revision]);
 
   // Reset hover selection when window or metric switches
   React.useEffect(() => {
     setHoveredIdx(null);
+    setFocusedIdx(null);
   }, [days, metric]);
 
   const keyLookup = React.useMemo(() => {
@@ -718,7 +720,7 @@ export function UsageDashboard({
       if (metric === 'requests') {
         peak = Math.max(peak, pt.requests);
       } else if (metric === 'tokens') {
-        peak = Math.max(peak, pt.promptTokens + pt.completionTokens + pt.cachedTokens);
+        peak = Math.max(peak, pt.promptTokens + pt.completionTokens);
       } else {
         peak = Math.max(peak, pt.cacheHits + pt.failovers);
       }
@@ -785,8 +787,8 @@ export function UsageDashboard({
     };
   }
 
-  return (
-    <div className="space-y-6">
+  const header = (
+    <>
       {/* Header Row: Title + 24h/7d/30d Switcher + Refresh */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold tracking-[-0.015em] text-foreground">
@@ -813,7 +815,12 @@ export function UsageDashboard({
                     key={option.value}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setDays(option.value)}
+                    onClick={() => {
+                      if (!active) {
+                        setDays(option.value);
+                        refresh();
+                      }
+                    }}
                     className={cn(
                       'relative cursor-pointer rounded-full px-3 py-1 font-medium transition-colors duration-150 instrument-press',
                       active
@@ -838,7 +845,7 @@ export function UsageDashboard({
 
           <button
             type="button"
-            onClick={() => void fetchTelemetry(days)}
+            onClick={refresh}
             disabled={loading}
             aria-label={ui.usageRefresh}
             title={ui.usageRefresh}
@@ -851,13 +858,27 @@ export function UsageDashboard({
 
       {/* Inline error or preview notice */}
       {loadError && (
-        <div className="flex items-center gap-2 border-s-2 border-degraded ps-3 text-xs text-degraded">
+        <div role="alert" className="flex items-center gap-2 border-s-2 border-degraded ps-3 text-xs text-degraded">
           <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-          <span>{loadError}</span>
+          <span>{ui.usageLoadError}</span>
         </div>
       )}
+    </>
+  );
 
-      {telemetry && !telemetry.available && !hasActivity && (
+  if (!telemetry) {
+    return (
+      <div className="space-y-6" aria-busy={loading}>
+        {header}
+        {!loadError && <p role="status" className="text-sm text-muted-foreground">{t.common.loading}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6" aria-busy={loading}>
+      {header}
+      {!telemetry.available && !hasActivity && (
         <div className="flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-muted-foreground">
           <Activity className="size-3.5 shrink-0 text-verified" aria-hidden="true" />
           <span>{ui.usagePreviewNotice}</span>
@@ -1254,10 +1275,11 @@ export function UsageDashboard({
                         secondaryHeight = Math.max(3, totalH);
                       }
                     } else if (metric === 'tokens') {
-                      const uncached = pt.promptTokens + pt.completionTokens;
+                      const cached = Math.min(pt.cachedTokens, pt.promptTokens);
+                      const uncached = pt.promptTokens - cached + pt.completionTokens;
                       primaryHeight = uncached > 0 ? Math.max(2, (uncached / chartMax) * plotH) : 0;
                       secondaryHeight =
-                        pt.cachedTokens > 0 ? Math.max(2, (pt.cachedTokens / chartMax) * plotH) : 0;
+                        cached > 0 ? Math.max(2, (cached / chartMax) * plotH) : 0;
                     } else {
                       primaryHeight =
                         pt.cacheHits > 0 ? Math.max(2, (pt.cacheHits / chartMax) * plotH) : 0;
@@ -1355,13 +1377,13 @@ export function UsageDashboard({
                           fill="transparent"
                           data-chart-bar={idx}
                           className="cursor-pointer focus:outline-none"
-                          tabIndex={idx === 0 || focusedIdx === idx ? 0 : -1}
+                          tabIndex={(focusedIdx ?? 0) === idx ? 0 : -1}
                           role="button"
                           aria-label={
                             metric === 'requests'
                               ? `${pt.tooltipLabel}: ${pt.requests} ${ui.usageChartMetricRequests}`
                               : metric === 'tokens'
-                                ? `${pt.tooltipLabel}: ${formatCompactCount(pt.promptTokens + pt.completionTokens + pt.cachedTokens)} ${ui.usageChartMetricTokens}`
+                                ? `${pt.tooltipLabel}: ${formatCompactCount(pt.promptTokens + pt.completionTokens)} ${ui.usageChartMetricTokens}`
                                 : `${pt.tooltipLabel}: ${pt.cacheHits} ${ui.usageChartLegendCacheHits}, ${pt.failovers} ${ui.usageChartLegendFailovers}`
                           }
                           onPointerEnter={() => setHoveredIdx(idx)}
@@ -1386,8 +1408,10 @@ export function UsageDashboard({
                                 `[data-chart-bar="${nextIdx}"]`,
                               );
                               nextEl?.focus();
+                            } else if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setHoveredIdx((prev) => (prev === idx ? null : idx));
                             } else if (e.key === 'Escape') {
-                              setFocusedIdx(null);
                               setHoveredIdx(null);
                             }
                           }}

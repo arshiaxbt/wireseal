@@ -5771,8 +5771,9 @@ export function KeysConsole({
               {consoleTab === 'usage' && (
                 <div className="space-y-6">
                   <UsageDashboard
+                    key={effectiveQuotaUserId}
                     keys={keys}
-                    initialTelemetry={telemetry}
+                    initialTelemetry={previousAccount.current === effectiveQuotaUserId ? telemetry : null}
                     authHeaders={authHeaders}
                     ui={ui}
                     locale={locale}

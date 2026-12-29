@@ -404,6 +404,33 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
       }
     });
 
+    it.each([
+      {},
+      { error: 'unavailable' },
+      { requestsToday: 9, userId: 'different' },
+      { requestsToday: 9, daysRequested: 30 },
+      { requestsToday: 9, dailySeries: [null] },
+      { requestsToday: 9, byApiKey: [false] },
+      { requestsToday: 9, byProvider: { demo: -9 } },
+      { requestsToday: 9, recentLogs: [{}] },
+      { requestsToday: 9, totalsInWindow: { estimatedUsdSaved: 'unknown' } },
+    ])('treats unrelated or incomplete telemetry as unavailable %#', async (body) => {
+      process.env.DATABASE_URL = 'postgres://localhost/example';
+      process.env.WIRESEAL_INTERNAL_SECRET = crypto.randomUUID();
+      mockGetAuth.mockResolvedValue({
+        api: { getSession: vi.fn(async () => ({ user: { id: 'current' } })) },
+      });
+      mockNextHeadersState.current = new Headers({ host: 'wireseal.dev' });
+      const fetch = vi.fn(async () => Response.json(body));
+      mockGetGatewayServiceBinding.mockResolvedValue({ fetch });
+      const res = await getTelemetry(new Request('https://wireseal.dev/api/keys/telemetry?days=7'));
+      expect(fetch).toHaveBeenCalledOnce();
+      expect(res.headers.get('Cache-Control')).toContain('no-store');
+      expect(await res.json()).toMatchObject({
+        available: false, requestsToday: 0, daysRequested: 7, userId: 'current',
+      });
+    });
+
     it('forwards ?days=30 to Gateway /v1/account/telemetry and returns complete V5.0 payload', async () => {
       process.env.DATABASE_URL = 'postgres://user:pass@neon.example/wireseal';
       process.env.WIRESEAL_INTERNAL_SECRET = 'internal_secret_v50';

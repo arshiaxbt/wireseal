@@ -29,6 +29,27 @@ function renderStudio(search = '') {
 }
 
 describe('Connect app studio', () => {
+  it.each([
+    ['wireseal/auto-code:ZDR:fast:zdr:REDACT', 'wireseal/auto-code:zdr:fast:redact'],
+    ['wireseal/auto-code:fast:cache:compact', 'wireseal/auto-code:fast:compact:cache'],
+    ['wireseal/auto-code:ZDR,wireseal/fast:redact', 'wireseal/auto-code,wireseal/fast:zdr:redact'],
+    ['wireseal/never-stop:never-stop:FAST', 'wireseal/never-stop:fast'],
+  ])('normalizes %s without losing policy, model or fallback order', (input, expected) => {
+    const html = renderStudio(`client=cursor&model=${encodeURIComponent(input)}`);
+    expect(html).toContain(expected);
+    if (expected.includes(':zdr')) expect(html).toContain('zdr=1');
+  });
+
+  it('keeps strict SDK flags and reports an explicit search conflict on the initial render', () => {
+    const html = renderStudio('client=py-sdk&model=wireseal/auto-code:online:ZDR:fast');
+    const text = html.replace(/<[^>]*>/g, '');
+    expect(text).toContain('wireseal/auto-code:zdr:fast');
+    expect(text).toContain('zdr=True');
+    expect(text).toContain('fast=True');
+    expect(text).not.toContain('online=True');
+    expect(html).toContain('data-connect-zdr-online-conflict');
+  });
+
   it('keeps the model label beside its value and pushes only the chevron to the end', () => {
     const picker = renderStudio().match(/<button[^>]*aria-haspopup="listbox".*?<\/button>/s)?.[0];
     expect(picker).toContain('wireseal/never-stop');

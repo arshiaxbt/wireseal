@@ -36,6 +36,8 @@ import {
 import {
   COMBO_MODEL_PREFIX,
   COMBO_SLUG_REGEX,
+  MAX_COMBO_STEPS,
+  parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
   type UserRoutingPreset,
@@ -54,7 +56,7 @@ import {
 } from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
-import { verifyReceiptInBrowser } from '@/lib/verify-client';
+import { parseGatewayTestReply } from '@/lib/gateway-test';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
@@ -136,6 +138,18 @@ const COMPOSABLE_MODIFIER_ORDER: readonly ComposableSlugModifier[] = [
   ':cache',
   ':fallback',
 ];
+
+function parseStudioSelection(raw: string) {
+  const parts = raw.split(',').map(parseModelSlugModifiers);
+  const model = parts.map(({ baseModelId }) => baseModelId).join(',');
+  const modifiers = COMPOSABLE_MODIFIER_ORDER.filter((suffix) =>
+    parts.some(({ modifiers }) => {
+      const key = suffix === ':never-stop' ? 'neverStop' : suffix.slice(1);
+      return modifiers[key as keyof typeof modifiers];
+    }),
+  );
+  return { model, modifiers };
+}
 
 interface TargetDef {
   readonly id: ConnectTarget;
@@ -293,7 +307,7 @@ function updateStudioUrl(edit: (params: URLSearchParams) => void, push = false) 
   edit(url.searchParams);
   // Next's native history integration keeps useSearchParams and Back/Forward in sync.
   if (push) window.history.pushState({ studio: true }, '', url);
-  else window.history.replaceState(null, '', url);
+  else window.history.replaceState(window.history.state?.studio ? { studio: true } : null, '', url);
 }
 
 function studioSeed(effectiveModelId: string, target: ConnectTarget | null) {
@@ -377,7 +391,7 @@ function decodeComboQueryParam(raw: string | null): DecodedComboTemplate | null 
           (s.provider === undefined || typeof s.provider === 'string'),
         ),
       )
-      .slice(0, 8);
+      .slice(0, MAX_COMBO_STEPS);
     if (validSteps.length === 0) return null;
     return {
       slug: parsed.slug,
@@ -1796,11 +1810,31 @@ interface DirectTestResult {
   };
   readonly verifiedReceipt?: {
     readonly receipt: WiresealReceipt;
-    readonly webCryptoOk: boolean;
-    readonly webCryptoMs?: number;
-    readonly kid?: string;
-    readonly reason?: string;
+    readonly webCryptoMs: number;
   };
+}
+
+async function readTestReceipt(apiBase: string, id: string, signal: AbortSignal) {
+  const encoded = encodeURIComponent(id);
+  for (const url of [`${apiBase}/v1/receipts/${encoded}`, `/api/receipts/${encoded}`]) {
+    signal.throwIfAborted();
+    const timer = new AbortController();
+    const stop = () => timer.abort();
+    const timeout = setTimeout(stop, 3_000);
+    signal.addEventListener('abort', stop, { once: true });
+    try {
+      const res = await fetch(url, { redirect: 'manual', signal: timer.signal });
+      if (!res.ok) continue;
+      const receipt = (await res.json()) as WiresealReceipt;
+      if (receipt) return receipt;
+    } catch {
+      // Persistence can lag. Try the portal lookup before leaving the reply unverified.
+    } finally {
+      clearTimeout(timeout);
+      signal.removeEventListener('abort', stop);
+    }
+  }
+  return null;
 }
 
 // The outer provider can restore a local preference while this Suspense boundary is hydrating.
@@ -1832,21 +1866,21 @@ export function ConnectGuide() {
   const comboParam = searchParams.get('combo')?.trim() ?? null;
   const sharedComboTemplate = React.useMemo(() => decodeComboQueryParam(comboParam), [comboParam]);
 
-  const initialModelParam = searchParams.get('model')?.trim();
+  const rawModelParam = searchParams.get('model')?.trim() ?? '';
+  const selection = React.useMemo(() => parseStudioSelection(rawModelParam), [rawModelParam]);
+  const initialModelParam = selection.model;
   const zdrQueryParam = searchParams.get('zdr')?.trim().toLowerCase();
   const urlRequestsZdr =
     zdrQueryParam === '1' ||
     zdrQueryParam === 'true' ||
-    Boolean(initialModelParam?.endsWith(':zdr'));
+    selection.modifiers.includes(':zdr');
 
   const defaultModelId = React.useMemo(() => {
     if (sharedComboTemplate) {
       return `${COMBO_MODEL_PREFIX}${sharedComboTemplate.slug}`;
     }
     if (initialModelParam) {
-      const normalized = initialModelParam.endsWith(':zdr')
-        ? initialModelParam.slice(0, -':zdr'.length).trim()
-        : initialModelParam;
+      const normalized = initialModelParam;
       const lower = normalized.toLowerCase();
       const withoutFree = lower.endsWith(':free') ? lower.slice(0, -':free'.length) : lower;
       const matchLlm = (candidate: string) =>
@@ -1886,7 +1920,7 @@ export function ConnectGuide() {
           .split(',')
           .map((part) => part.trim())
           .filter(Boolean);
-        if (segments.length >= 2) {
+        if (segments.length >= 2 && segments.length <= MAX_COMBO_STEPS) {
           const validSegments: string[] = [];
           let allValid = true;
           for (const seg of segments) {
@@ -1920,10 +1954,7 @@ export function ConnectGuide() {
   const [moreOpen, setMoreOpen] = React.useState(false);
   const [flight, setFlight] = React.useState<ConnectTarget | null>(null);
   const [panel, setPanel] = React.useState<'mcp' | 'tester' | null>(null);
-  const [activeModifiers, setActiveModifiers] = React.useState<readonly ComposableSlugModifier[]>(
-    [],
-  );
-  const [zdrOnlineConflict, setZdrOnlineConflict] = React.useState(false);
+  const [requestedOnlineConflict, setZdrOnlineConflict] = React.useState(false);
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const selectedCombo = userCombos.find(
     (c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId,
@@ -1935,6 +1966,27 @@ export function ConnectGuide() {
     () => false,
   );
   const zdrEnforcedInSnippet = Boolean(comboZdr || urlRequestsZdr || localZdr);
+  const zdrOnlineConflict = zdrEnforcedInSnippet &&
+    (requestedOnlineConflict || selection.modifiers.includes(':online'));
+  const activeModifiers = React.useMemo(() => selection.modifiers.filter((mod) =>
+    mod !== ':zdr' &&
+    !(mod === ':online' && zdrEnforcedInSnippet) &&
+    !(mod === ':never-stop' && selectedModelId === 'wireseal/never-stop'),
+  ), [selection.modifiers, selectedModelId, zdrEnforcedInSnippet]);
+
+  function writeRouting(
+    params: URLSearchParams,
+    model: string,
+    modifiers: readonly ComposableSlugModifier[],
+    strict: boolean,
+  ) {
+    const suffixes = modifiers.filter((mod) =>
+      !(mod === ':online' && strict) && !(mod === ':never-stop' && model === 'wireseal/never-stop'),
+    );
+    params.set('model', model + suffixes.join(''));
+    if (strict) params.set('zdr', '1');
+    else params.delete('zdr');
+  }
 
   React.useEffect(() => {
     const restore = () => {
@@ -1947,8 +1999,7 @@ export function ConnectGuide() {
 
   function setSelectedModelId(id: string) {
     updateStudioUrl((params) => {
-      params.set('model', id);
-      if (zdrEnforcedInSnippet) params.set('zdr', '1');
+      writeRouting(params, id, activeModifiers, zdrEnforcedInSnippet);
       if (sharedComboTemplate && target) params.set('client', target);
       params.delete('combo');
     });
@@ -1978,23 +2029,19 @@ export function ConnectGuide() {
         params.delete('target');
         if (sharedComboTemplate) {
           params.delete('combo');
-          params.set('model', selectedModelId);
-          if (zdrEnforcedInSnippet) params.set('zdr', '1');
+          writeRouting(params, selectedModelId, activeModifiers, zdrEnforcedInSnippet);
         }
       });
     }
     setPickerOpen(false);
   }
 
-  function updateZdrState(next: boolean) {
-    if (comboZdr && !next) return;
-    setZdrOnly(next);
-    setZdrOnlineConflict(next && activeModifiers.includes(':online'));
-    setActiveModifiers((prev) => prev.filter((item) => item !== ':online' || !next));
+  function updateZdrState(next: boolean, reset = false) {
+    if (comboZdr && !next && !reset) return;
+    if (!comboZdr) setZdrOnly(next);
+    setZdrOnlineConflict(!reset && next && activeModifiers.includes(':online'));
     updateStudioUrl((params) => {
-      if (initialModelParam?.endsWith(':zdr')) params.set('model', selectedModelId);
-      if (next) params.set('zdr', '1');
-      else params.delete('zdr');
+      writeRouting(params, selectedModelId, reset ? [] : activeModifiers, next || Boolean(comboZdr));
     });
   }
 
@@ -2008,11 +2055,10 @@ export function ConnectGuide() {
       return;
     }
     setZdrOnlineConflict(false);
-    setActiveModifiers((prev) =>
-      prev.includes(mod)
-        ? prev.filter((item) => item !== mod)
-        : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || prev.includes(item)),
-    );
+    const next = activeModifiers.includes(mod)
+      ? activeModifiers.filter((item) => item !== mod)
+      : COMPOSABLE_MODIFIER_ORDER.filter((item) => item === mod || activeModifiers.includes(item));
+    updateStudioUrl((params) => writeRouting(params, selectedModelId, next, zdrEnforcedInSnippet));
   }
 
   // Searchable Curated Model Picker Popover
@@ -2053,6 +2099,7 @@ export function ConnectGuide() {
   const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
+  const testController = React.useRef<AbortController | null>(null);
 
   const syncedMintedKeyRef = React.useRef<string | null>(lastMintedKey ?? null);
 
@@ -2061,7 +2108,9 @@ export function ConnectGuide() {
     if (lastMintedKey && lastMintedKey !== syncedMintedKeyRef.current) {
       syncedMintedKeyRef.current = lastMintedKey;
       setUserApiKey(lastMintedKey);
-    } else if (!lastMintedKey) {
+    } else if (!lastMintedKey && syncedMintedKeyRef.current) {
+      const previous = syncedMintedKeyRef.current;
+      setUserApiKey((key) => key === previous ? '' : key);
       syncedMintedKeyRef.current = null;
     }
   }, [lastMintedKey]);
@@ -2291,7 +2340,7 @@ export function ConnectGuide() {
       const zdrMediaProvider = selectedMediaModel?.routes.find(
         (r) => r.privacyPolicy === 'zdr' && !offlineProviderSet.has(r.provider),
       )?.provider;
-      if (zdrMediaProvider) return zdrMediaProvider;
+      return zdrMediaProvider ?? null;
     }
     return unlockHint?.primaryProvider ?? selectedMediaModel?.routes[0]?.provider ?? null;
   }, [
@@ -2303,18 +2352,7 @@ export function ConnectGuide() {
     zdrEnforcedInSnippet,
   ]);
 
-  const effectiveModifiers = React.useMemo(() => {
-    const filtered = activeModifiers.filter((mod) => {
-      if (selectedModelId.endsWith(mod)) return false;
-      if (mod === ':never-stop' && selectedModelId === 'wireseal/never-stop') return false;
-      if (mod === ':online' && zdrEnforcedInSnippet) return false;
-      return true;
-    });
-    if (zdrEnforcedInSnippet && !filtered.includes(':zdr') && !selectedModelId.endsWith(':zdr')) {
-      return [':zdr' as const, ...filtered];
-    }
-    return filtered;
-  }, [activeModifiers, selectedModelId, zdrEnforcedInSnippet]);
+  const effectiveModifiers = zdrEnforcedInSnippet ? [':zdr' as const, ...activeModifiers] : activeModifiers;
   const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
   const snippetOptions = {
     modelId: effectiveModelId,
@@ -2339,17 +2377,31 @@ export function ConnectGuide() {
         ? '@wireseal/sdk'
         : (activeTargetDef?.hint ?? '');
 
-  const keysHandoffHref = primaryProviderId
-    ? `/keys?provider=${encodeURIComponent(primaryProviderId)}&model=${encodeURIComponent(selectedModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`
-    : zdrEnforcedInSnippet
-      ? '/keys?zdr=1'
-      : '/keys';
+  const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`;
+  const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}`;
+
+  function openSelectedKeyModal() {
+    if (zdrEnforcedInSnippet && !zdrOnly) setZdrOnly(true);
+    openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId);
+  }
+
+  React.useEffect(() => {
+    setTestResult(null);
+    setTestingCall(false);
+    return () => {
+      testController.current?.abort();
+      testController.current = null;
+    };
+  }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey]);
 
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();
     const trimmedKey = userApiKey.trim();
-    if (!trimmedKey || testingCall) return;
+    if (!trimmedKey || testController.current) return;
 
+    const controller = new AbortController();
+    testController.current = controller;
+    const deadline = setTimeout(() => controller.abort(), 55_000);
     setTestingCall(true);
     setTestResult(null);
     const started = performance.now();
@@ -2373,17 +2425,23 @@ export function ConnectGuide() {
           : 'wireseal/never-stop'
         : effectiveModelId;
 
+      const requestBody = JSON.stringify({
+        model: smokeModelId,
+        messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
+        max_tokens: 256,
+        stream: false,
+      });
       const res = await fetch(`${apiBase}/v1/chat/completions`, {
         method: 'POST',
         headers: reqHeaders,
-        body: JSON.stringify({
-          model: smokeModelId,
-          messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
-          max_tokens: 256,
-          stream: false,
-        }),
+        body: requestBody,
+        redirect: 'manual',
+        signal: controller.signal,
       });
 
+      const responseBody = await res.text();
+      if (testController.current !== controller) return;
+      controller.signal.throwIfAborted();
       const durationMs = Math.round(performance.now() - started);
       const wireHeaders = {
         receiptId: res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID),
@@ -2405,80 +2463,72 @@ export function ConnectGuide() {
         structuredOutput: res.headers.get(WIRESEAL_HEADERS.STRUCTURED_OUTPUT),
       };
 
-      const rawJson = (await res.json().catch(() => ({}))) as {
-        choices?: Array<{ message?: { content?: string } }>;
-        error?: { message?: string } | string;
-      };
-
-      if (!res.ok) {
-        const errMsg =
-          typeof rawJson.error === 'string'
-            ? rawJson.error
-            : (rawJson.error?.message ?? `Gateway returned HTTP ${res.status}.`);
-        setTestResult({
-          ok: false,
-          httpStatus: res.status,
-          durationMs,
-          errorText: errMsg,
-          headers: wireHeaders,
-        });
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(responseBody);
+      } catch {
+        parsed = null;
+      }
+      const reply = parseGatewayTestReply(parsed);
+      const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
+      if (!res.ok || !reply.content || missingZdr) {
+        const errorText = reply.error?.message ?? (!res.ok
+          ? formatMessage(t.proofDrawer.liveFailed, { status: res.status })
+          : missingZdr ? t.extras.connect.missingZdr : t.extras.connect.unusableReply);
+        setTestResult({ ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders });
         return;
       }
 
-      const replyText = rawJson.choices?.[0]?.message?.content ?? '(empty response)';
-
       let verifiedReceipt: DirectTestResult['verifiedReceipt'];
+      let errorText: string | undefined;
       if (wireHeaders.receiptId) {
-        try {
-          let receiptJson: WiresealReceipt | null = null;
-          const gwReceiptRes = await fetch(
-            `${apiBase}/v1/receipts/${encodeURIComponent(wireHeaders.receiptId)}`,
-          ).catch(() => null);
-          if (gwReceiptRes?.ok) {
-            receiptJson = (await gwReceiptRes.json()) as WiresealReceipt;
+        const receipt = await readTestReceipt(apiBase, wireHeaders.receiptId, controller.signal);
+        if (receipt) {
+          const { verifyGatewayExchangeInBrowser } = await import('@/lib/verify-client');
+          const check = await verifyGatewayExchangeInBrowser(receipt, directory.jwks, {
+            receiptId: wireHeaders.receiptId,
+            signature: wireHeaders.signature,
+            requestBody,
+            responseBody,
+            requireZdr: zdrEnforcedInSnippet,
+          });
+          if (check.ok) {
+            verifiedReceipt = { receipt, webCryptoMs: check.durationMs };
           } else {
-            const localRes = await fetch(
-              `/api/receipts/${encodeURIComponent(wireHeaders.receiptId)}`,
-            ).catch(() => null);
-            if (localRes?.ok) {
-              receiptJson = (await localRes.json()) as WiresealReceipt;
+            switch (check.code) {
+              case 'missingZdr':
+                errorText = t.extras.connect.missingZdr;
+                break;
+              case 'invalidReceipt':
+              case 'invalidSignature':
+              case 'missingJwk':
+                errorText = t.proofDrawer[check.code];
+                break;
+              default:
+                errorText = t.extras.connect.receiptMismatch;
             }
           }
-
-          if (receiptJson) {
-            const check = await verifyReceiptInBrowser(receiptJson, directory.jwks);
-            verifiedReceipt = check.ok
-              ? {
-                  receipt: receiptJson,
-                  webCryptoOk: true,
-                  webCryptoMs: check.durationMs,
-                  kid: check.kid,
-                }
-              : {
-                  receipt: receiptJson,
-                  webCryptoOk: false,
-                  reason: check.reason,
-                };
-          }
-        } catch {
-          // Receipt fetch is optional enrichment
         }
       }
 
+      if (testController.current !== controller) return;
+      controller.signal.throwIfAborted();
       setTestResult({
-        ok: true,
+        ok: !errorText,
         httpStatus: res.status,
         durationMs,
-        replyText,
+        replyText: reply.content,
+        errorText,
         headers: wireHeaders,
         verifiedReceipt,
       });
     } catch {
+      if (testController.current !== controller) return;
       setTestResult({
         ok: false,
         httpStatus: 0,
         durationMs: Math.round(performance.now() - started),
-        errorText: `Unable to reach ${apiBase}/v1/chat/completions from browser (check network or CORS).`,
+        errorText: controller.signal.aborted ? t.extras.connect.testTimeout : copy.networkError,
         headers: {
           receiptId: null,
           signature: null,
@@ -2500,7 +2550,11 @@ export function ConnectGuide() {
         },
       });
     } finally {
-      setTestingCall(false);
+      clearTimeout(deadline);
+      if (testController.current === controller) {
+        testController.current = null;
+        setTestingCall(false);
+      }
     }
   }
 
@@ -2679,16 +2733,7 @@ export function ConnectGuide() {
                           type="button"
                           role="option"
                           aria-selected={selectedModelId === alias.id}
-                          onClick={() => {
-                            setSelectedModelId(alias.id);
-                            if (alias.id === 'wireseal/never-stop') {
-                              setActiveModifiers((prev) =>
-                                prev.filter((item) => item !== ':never-stop'),
-                              );
-                            }
-                            setPickerOpen(false);
-                            setPickerQuery('');
-                          }}
+                          onClick={() => setSelectedModelId(alias.id)}
                           className={cn(
                             'flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-start hover:bg-surface-hover',
                             selectedModelId === alias.id && 'bg-surface-hover text-foreground',
@@ -2880,10 +2925,7 @@ export function ConnectGuide() {
         {(activeModifiers.length > 0 || zdrEnforcedInSnippet) && (
           <button
             type="button"
-            onClick={() => {
-              updateZdrState(false);
-              setActiveModifiers([]);
-            }}
+            onClick={() => updateZdrState(false, true)}
             className="inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground instrument-press"
           >
             {t.connect.defaultModifier}
@@ -2993,7 +3035,12 @@ export function ConnectGuide() {
           </span>
           <button
             type="button"
-            onClick={() => setZdrOnlineConflict(false)}
+            onClick={() => {
+              setZdrOnlineConflict(false);
+              if (selection.modifiers.includes(':online')) {
+                updateStudioUrl((params) => writeRouting(params, selectedModelId, activeModifiers, true));
+              }
+            }}
             className="cursor-pointer text-[11px] font-medium text-foreground underline underline-offset-4 instrument-press"
           >
             {t.common.close}
@@ -3094,7 +3141,7 @@ export function ConnectGuide() {
         <div className="flex flex-wrap items-center gap-2.5 text-xs">
           {directOAuth && (
             <a
-              href={`${directOAuth.startPath}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`}
+              href={`${directOAuth.startPath.split('?')[0]}?${modelQuery}`}
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
             >
               <span>
@@ -3176,11 +3223,7 @@ export function ConnectGuide() {
         <WorkspaceHeaderStrip title={t.connect.title} seed={studioSeed(effectiveModelId, target)}>
           <button
             type="button"
-            onClick={() =>
-              openKeyModal(
-                selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId,
-              )
-            }
+            onClick={openSelectedKeyModal}
             aria-label={t.home.getApiKey}
             className={workspaceAction}
           >
@@ -3317,13 +3360,7 @@ export function ConnectGuide() {
                           apiKey={snippetApiKey}
                           hasMintedKey={Boolean(lastMintedKey)}
                           zdrOnly={zdrEnforcedInSnippet}
-                          onOpenKeyModal={() =>
-                            openKeyModal(
-                              selectedEntry?.model.id ??
-                                selectedMediaModel?.id ??
-                                selectedAlias?.targetModelId,
-                            )
-                          }
+                          onOpenKeyModal={openSelectedKeyModal}
                         />
                       ) : (
                         <div className="space-y-3 pb-6">
@@ -3341,29 +3378,11 @@ export function ConnectGuide() {
                                 <strong className="font-semibold text-foreground">
                                   {t.extras.connect.smokeTestLabel}
                                 </strong>{' '}
-                                Selected model{' '}
-                                <code dir="ltr" className="font-mono text-foreground">
-                                  {selectedMediaModel.id}
-                                </code>{' '}
-                                uses{' '}
-                                <code dir="ltr" className="font-mono text-verified">
-                                  POST {selectedMediaModel.endpoint}
-                                </code>
-                                . Running this test validates your{' '}
-                                <code dir="ltr" className="font-mono">
-                                  wsl_live_
-                                </code>{' '}
-                                key against{' '}
-                                <code dir="ltr" className="font-mono">
-                                  /v1/chat/completions
-                                </code>{' '}
-                                via{' '}
-                                <code dir="ltr" className="font-mono">
-                                  {zdrEnforcedInSnippet
-                                    ? 'wireseal/never-stop:zdr'
-                                    : 'wireseal/never-stop'}
-                                </code>
-                                .
+                                {formatMessage(t.extras.connect.mediaTest, {
+                                  model: `\u2066${selectedMediaModel.id}\u2069`,
+                                  endpoint: `\u2066POST ${selectedMediaModel.endpoint}\u2069`,
+                                  testModel: zdrEnforcedInSnippet ? 'wireseal/never-stop:zdr' : 'wireseal/never-stop',
+                                })}
                               </div>
                             )}
                             <div className="grid gap-5 sm:grid-cols-2">
@@ -3416,11 +3435,7 @@ export function ConnectGuide() {
                                 ) : (
                                   <Play className="size-3.5" />
                                 )}
-                                {testingCall
-                                  ? t.connect.callingGateway
-                                  : selectedMediaModel
-                                    ? 'Chat Key Smoke Test (/v1/chat/completions)'
-                                    : t.connect.runDirectCall}
+                                {testingCall ? t.connect.callingGateway : t.connect.runDirectCall}
                               </button>
                             </div>
 
@@ -3452,7 +3467,7 @@ export function ConnectGuide() {
                                   className="overflow-hidden"
                                 >
                                   <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2">
                                       <div className="flex items-center gap-2.5">
                                         <span
                                           dir="ltr"
@@ -3473,30 +3488,14 @@ export function ConnectGuide() {
                                         </span>
                                       </div>
 
-                                      {testResult.verifiedReceipt && (
-                                        <span
-                                          dir="ltr"
-                                          className={cn(
-                                            'inline-flex items-center gap-1 font-mono text-[11px]',
-                                            testResult.verifiedReceipt.webCryptoOk
-                                              ? 'text-verified'
-                                              : 'text-failed',
-                                          )}
-                                        >
-                                          {testResult.verifiedReceipt.webCryptoOk ? (
-                                            <>
-                                              <WiresealLogo size={24} verifiedPulse />
-                                              {copy.verifiedLabel} (
-                                              {testResult.verifiedReceipt.webCryptoMs}ms)
-                                            </>
-                                          ) : (
-                                            <>
-                                              <AlertTriangle className="size-3.5" />
-                                              {testResult.verifiedReceipt.reason}
-                                            </>
-                                          )}
+                                      {testResult.verifiedReceipt ? (
+                                        <span dir="ltr" className="inline-flex items-center gap-1 font-mono text-[11px] text-verified">
+                                          <WiresealLogo size={24} verifiedPulse />
+                                          {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
                                         </span>
-                                      )}
+                                      ) : testResult.ok && testResult.headers.receiptId ? (
+                                        <span className="text-degraded">{t.workspace.lookupError}</span>
+                                      ) : null}
                                     </div>
 
                                     {testResult.replyText && (
@@ -3506,7 +3505,7 @@ export function ConnectGuide() {
                                     )}
 
                                     {testResult.errorText && (
-                                      <div className="border-s-2 border-failed ps-3 text-xs text-failed">
+                                      <div role="alert" className="border-s-2 border-failed ps-3 text-xs text-failed">
                                         {testResult.errorText}
                                       </div>
                                     )}

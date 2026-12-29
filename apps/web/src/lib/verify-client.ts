@@ -516,7 +516,7 @@ async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly E
   if (forceRefresh) {
     cachedClientJwks = null;
   }
-  const promise = fetch('/api/jwks', { redirect: 'manual' })
+  const promise = fetch('/api/jwks', { redirect: 'manual', signal: AbortSignal.timeout(4_000) })
     .then(async (res) => {
       if (!res.ok) return [] as readonly Ed25519PublicJwk[];
       const fetched = (await res.json()) as WiresealJwks;
@@ -781,6 +781,38 @@ function bytesToHex(bytes: Uint8Array): string {
     hex += bytes[i]!.toString(16).padStart(2, '0');
   }
   return hex;
+}
+
+/** Match the exact non-streaming request and response before showing a verified result. */
+export async function verifyGatewayExchangeInBrowser(
+  receipt: WiresealReceipt,
+  jwks: WiresealJwks,
+  exchange: {
+    readonly receiptId: string;
+    readonly signature: string | null;
+    readonly requestBody: string;
+    readonly responseBody: string;
+    readonly requireZdr: boolean;
+  },
+) {
+  const check = await verifyReceiptInBrowser(receipt, jwks);
+  if (!check.ok) return check;
+  if (receipt.receiptId !== exchange.receiptId || receipt.stream ||
+      (exchange.signature !== null && receipt.signature !== exchange.signature)) {
+    return { ok: false as const, code: 'receiptMismatch' as const };
+  }
+  if (exchange.requireZdr && (!receipt.zdrEnforced || receipt.privacyPolicy !== 'zdr')) {
+    return { ok: false as const, code: 'missingZdr' as const };
+  }
+  const digest = async (text: string) =>
+    bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8ToBytes(text))));
+  const [request, response] = await Promise.all([
+    digest(exchange.requestBody), digest(exchange.responseBody),
+  ]);
+  if (receipt.requestSha256 !== request || receipt.responseSha256 !== response) {
+    return { ok: false as const, code: 'receiptMismatch' as const };
+  }
+  return check;
 }
 
 // Only trace paths accepted by the shared RFC 6962 verifier. On an uneven

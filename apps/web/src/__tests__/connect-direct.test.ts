@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { act } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
+import { ConnectGuide } from '@/components/connect-guide';
+import { resetClientJwksCacheForTests } from '@/lib/verify-client';
+import { getDefaultMessages, loadLocaleMessages, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { componentProbe } from './component-probe';
+
+const state = vi.hoisted(() => ({
+  params: new URLSearchParams(),
+  context: {
+    directory: {
+      models: [], offlineProviders: [], eliteModels: [], optionalByokModels: [],
+      aliases: [{ id: 'wireseal/auto-code' }, { id: 'wireseal/never-stop' }],
+      jwks: { keys: [] },
+    },
+    apiBaseUrl: 'https://gateway.test', modelCount: 0, lastMintedKey: null as string | null,
+    zdrOnly: false, setZdrOnly: vi.fn(),
+  },
+}));
+vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
+vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
+vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
+
+const completion = JSON.stringify({ choices: [{ message: { content: 'hello back' } }] }, null, 2);
+const gateway = vi.fn<(options: RequestInit) => Promise<Response>>();
+const receipts = vi.fn<(path: string) => Promise<Response>>();
+const keys = vi.fn<() => Promise<Response>>();
+let probe: ReturnType<typeof componentProbe>;
+const verified = () => Boolean(probe.find('verifiedPulse', true));
+const successful = () => probe.all().some(({ props }) =>
+  props.children === 'HTTP 200' && String(props.className).includes('text-verified'));
+
+beforeEach(async () => {
+  resetClientJwksCacheForTests();
+  state.context.lastMintedKey = crypto.randomUUID();
+  state.params = new URLSearchParams('model=wireseal%2Fauto-code');
+  vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    if (input.endsWith('/v1/chat/completions')) return gateway(init!);
+    if (input.includes('/receipts/')) return receipts(input);
+    if (input === '/api/jwks') return keys();
+    return Promise.resolve(Response.json({}));
+  });
+  probe = componentProbe(ConnectGuide);
+  await probe.render();
+  await act(async () => { probe.find('aria-controls', 'connect-tester')!.props.onClick!(); });
+});
+
+afterEach(async () => {
+  await probe.unmount();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+it('retains the chat reply but explicitly reports an unavailable receipt', async () => {
+  const receiptId = generateReceiptId();
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId } }));
+  receipts.mockImplementation(async () => new Response(null, { status: 404 }));
+  await submit();
+  expect(receipts.mock.calls.map(([url]) => url)).toEqual([
+    `https://gateway.test/v1/receipts/${receiptId}`, `/api/receipts/${receiptId}`,
+  ]);
+  expect(probe.find('children', 'hello back')).toBeDefined();
+  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+  expect(verified()).toBe(false);
+});
+
+it('bounds a stalled browser call and makes the form usable again', async () => {
+  vi.useFakeTimers();
+  gateway.mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
+    signal!.addEventListener('abort', () => reject(signal!.reason));
+  }));
+  await act(async () => { probe.all().find((el) => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  await act(async () => vi.advanceTimersByTimeAsync(60_000).then(() => {}));
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('children', String(getDefaultMessages().extras.connect.testTimeout))).toBeDefined();
+});
+
+it('clears only a revoked prefilled key and preserves independent edits', async () => {
+  state.context.lastMintedKey = null;
+  await probe.render();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(true);
+  state.context.lastMintedKey = crypto.randomUUID();
+  await probe.render();
+  await act(async () => { probe.find('required', true)!.props.onChange!({ target: { value: crypto.randomUUID() } }); });
+  state.context.lastMintedKey = null;
+  await probe.render();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+});
+
+it('translates setup failures and the media test explanation across the supported locales', async () => {
+  const english = getDefaultMessages().extras.connect;
+  for (const locale of SUPPORTED_LOCALES) {
+    const copy = (await loadLocaleMessages(locale)).extras.connect;
+    for (const name of ['testTimeout', 'unusableReply', 'missingZdr', 'receiptMismatch', 'mediaTest'] as const) {
+      expect(copy[name]?.trim().length).toBeGreaterThan(0);
+      if (locale !== 'en') expect(copy[name]).not.toBe(english[name]);
+    }
+    for (const placeholder of ['{model}', '{endpoint}', '{testModel}']) {
+      expect(copy.mediaTest).toContain(placeholder);
+    }
+  }
+});
+
+const submit = () => act(async () => {
+  await probe.all().find((el) => el.type === 'form')!.props.onSubmit!({ preventDefault() {} });
+});
+
+it.each(['{}', 'null', 'malformed', '{"error":{"message":"Unavailable"}}',
+  '{"choices":[{"message":{"content":"  "}}]}'])('rejects unusable HTTP 200 responses (%s)', async (body) => {
+  gateway.mockResolvedValue(new Response(body));
+  await submit();
+  expect(successful()).toBe(false);
+  expect(receipts).not.toHaveBeenCalled();
+});
+
+it('requires a ZDR acknowledgement for a strict browser request', async () => {
+  state.params.set('model', 'wireseal/auto-code:ZDR:fast');
+  await probe.render();
+  gateway.mockResolvedValue(new Response(completion));
+  await submit();
+  const options = gateway.mock.calls[0]![0];
+  expect(JSON.parse(String(options.body)).model).toBe('wireseal/auto-code:zdr:fast');
+  expect(new Headers(options.headers).get(WIRESEAL_HEADERS.ZDR_ONLY)).toBe('true');
+  expect(successful()).toBe(false);
+});
+
+it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
+  'checks a signed receipt against this call, including exact JSON bytes (mismatch %s)',
+  async (mismatch) => {
+    const pair = await generateEd25519KeyPair();
+    const publicKey = await exportPublicJwk(pair.publicKey, 'fixture');
+    keys.mockImplementation(async () => Response.json({ keys: [publicKey] }));
+    state.params.set('zdr', '1');
+    await probe.render();
+    gateway.mockImplementation(async ({ body }) => {
+      const receiptId = generateReceiptId();
+      const receipt = await signReceipt({
+        version: '1', receiptId: mismatch === 'id' ? generateReceiptId() : receiptId,
+        issuedAt: new Date().toISOString(), keyId: 'fixture', modelRequested: 'wireseal/auto-code:zdr',
+        modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq', upstreamRequestId: null,
+        proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
+        requestSha256: await sha256Hex(mismatch === 'request' ? 'other' : String(body)),
+        responseSha256: await sha256Hex(mismatch === 'response' ? JSON.stringify(JSON.parse(completion)) : completion),
+        promptTokens: 1, completionTokens: 3, ttftMs: 8, latencyMs: 10,
+        zdrEnforced: mismatch !== 'privacy', privacyPolicy: 'zdr',
+      }, pair.privateKey);
+      receipts.mockImplementation(async () => Response.json(receipt));
+      return new Response(completion, { headers: {
+        [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId,
+        [WIRESEAL_HEADERS.SIGNATURE]: mismatch === 'signature' ? 'mismatch' : receipt.signature,
+        [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true',
+      } });
+    });
+    await submit();
+    expect(verified()).toBe(mismatch === 'none');
+    expect(successful()).toBe(mismatch === 'none');
+    expect(gateway.mock.calls[0]![0].redirect).toBe('manual');
+  },
+);
+
+it('discards late results after the user edits the request', async () => {
+  const pending = Promise.withResolvers<Response>();
+  gateway.mockReturnValue(pending.promise);
+  let request: unknown;
+  await act(async () => {
+    request = probe.all().find((el) => el.type === 'form')!.props.onSubmit!({ preventDefault() {} });
+  });
+  await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: 'changed' } }); });
+  await act(async () => { pending.resolve(new Response(completion)); await request; });
+  expect(gateway.mock.calls[0]![0].signal?.aborted).toBe(true);
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+});

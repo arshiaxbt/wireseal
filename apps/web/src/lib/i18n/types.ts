@@ -839,6 +839,11 @@ export interface MessagesExtras {
     readonly optionalPlaceholder: string;
     readonly promptPlaceholder: string;
     readonly verifiedLabel: string;
+    readonly testTimeout: string;
+    readonly unusableReply: string;
+    readonly missingZdr: string;
+    readonly receiptMismatch: string;
+    readonly mediaTest: string;
     readonly networkError: string;
     readonly sdkInstallLabel: string;
     readonly moreTargetsTemplate: string;

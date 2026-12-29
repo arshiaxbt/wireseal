@@ -2,7 +2,9 @@
 import {
   ALL_MODELS,
   computeTrustScore,
+  fetchBoundedText,
   generateReceiptId,
+  readBoundedText,
   ProbeResultSchema,
   PROVIDER_METADATA,
   resolveModelOrAlias,
@@ -633,7 +635,7 @@ function wrapFetchForZeroSignupProbe(
 
   return async (input, init) => {
     const res = await baseFetch(input, init);
-    if (res.status !== 202) {
+    if (res.status !== 202 || init?.signal?.aborted) {
       return res;
     }
 
@@ -641,7 +643,9 @@ function wrapFetchForZeroSignupProbe(
     if (!options.tryConsumeAiHordePoll()) {
       return res;
     }
-    const raw202 = await res.text().catch(() => '');
+    const { rawResponseBody: raw202 } = await readBoundedText(res, {
+      maxBytes: 64 * 1024, signal: init?.signal ?? undefined,
+    });
     let pollUrl: string | null = null;
     const location = res.headers.get('location')?.trim();
     if (location) {
@@ -681,8 +685,21 @@ function wrapFetchForZeroSignupProbe(
       });
     }
 
+    const signal = init?.signal ?? AbortSignal.timeout(options.timeoutMs);
+    signal.throwIfAborted();
     if (options.pollDelayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, options.pollDelayMs));
+      await new Promise<void>((resolve, reject) => {
+        const cancel = () => {
+          clearTimeout(timer);
+          reject(signal.reason);
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', cancel);
+          resolve();
+        }, options.pollDelayMs);
+        signal.addEventListener('abort', cancel, { once: true });
+      });
+      signal.throwIfAborted();
     }
 
     const pollRes = await baseFetch(pollUrl, {
@@ -692,10 +709,10 @@ function wrapFetchForZeroSignupProbe(
         'Client-Agent': 'wireseal:1.0:https://wireseal.dev',
       },
       redirect: 'manual',
-      signal: init?.signal ?? AbortSignal.timeout(options.timeoutMs),
+      signal,
     });
     if (pollRes.status >= 300 && pollRes.status < 400) {
-      await pollRes.body?.cancel().catch(() => {});
+      void pollRes.body?.cancel().catch(() => {});
       return new Response('{"error":"AI Horde poll redirect blocked"}', {
         status: 502,
         headers: { 'content-type': 'application/json' },
@@ -729,18 +746,14 @@ async function executeAiHordeAvailabilityProbe(options: {
   const { target, baseFetch, timeoutMs, checkedAt } = options;
   const startedAt = Date.now();
   try {
-    const res = await baseFetch(AIHORDE_STATUS_MODELS_URL, {
+    const { response: res, latencyMs, rawResponseBody } = await fetchBoundedText(baseFetch, AIHORDE_STATUS_MODELS_URL, {
       method: 'GET',
       headers: {
         Accept: 'application/json',
         'Client-Agent': 'wireseal:1.0:https://wireseal.dev',
       },
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const latencyMs = Math.max(0, Date.now() - startedAt);
+    }, { timeoutMs, maxBytes: 2 * 1024 * 1024 });
     if (res.status >= 300 && res.status < 400) {
-      await res.body?.cancel().catch(() => {});
       return {
         modelId: target.model.id,
         routeKey: target.routeKey,
@@ -753,7 +766,6 @@ async function executeAiHordeAvailabilityProbe(options: {
       };
     }
     if (!res.ok) {
-      await res.body?.cancel().catch(() => {});
       return {
         modelId: target.model.id,
         routeKey: target.routeKey,
@@ -765,7 +777,12 @@ async function executeAiHordeAvailabilityProbe(options: {
         latencyMs,
       };
     }
-    const rows: unknown = await res.json().catch(() => null);
+    let rows: unknown;
+    try {
+      rows = JSON.parse(rawResponseBody);
+    } catch {
+      rows = null;
+    }
     if (!Array.isArray(rows)) {
       return {
         modelId: target.model.id,

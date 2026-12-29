@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  fetchBoundedText,
   parseCloudflareByokCredential,
+  readBoundedText,
   type LlmUpstreamProviderId,
   type QuotaSource,
   type UpstreamProviderId,
@@ -79,6 +81,9 @@ export class UpstreamHttpStatusError extends Error {
     this.status = status;
   }
 }
+
+// A proof uses at most 512 output tokens, including small tool/logprob payloads.
+const MAX_PROBE_BYTES = 2 * 1024 * 1024;
 
 const AIHORDE_CLIENT_AGENT = 'wireseal:1.0:https://wireseal.dev';
 const AIHORDE_MIN_MAX_TOKENS = 16;
@@ -290,10 +295,6 @@ async function invokeGoogleAiStudio(
   });
   const wireBody = JSON.stringify(payload);
 
-  const startedAt = Date.now();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), request.timeoutMs ?? 20_000);
-
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     'x-goog-api-key': apiKey,
@@ -301,104 +302,93 @@ async function invokeGoogleAiStudio(
   };
   await attachOptionalRfc9421Headers(env, endpoint, 'POST', headers);
 
-  try {
-    const response = await fetchFn(endpoint, {
-      method: 'POST',
-      headers,
-      body: wireBody,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`Google AI Studio redirect blocked (HTTP ${response.status})`);
-    }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new UpstreamHttpStatusError(
-        'google-ai-studio', response.status, `Google AI Studio HTTP ${response.status}: [REDACTED]`,
-      );
-    }
-    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
-    const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
-    const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
-    const first = (candidates[0] as Record<string, unknown> | undefined) ?? {};
-    const contentObj = (first.content as Record<string, unknown> | undefined) ?? {};
-    const parts = Array.isArray(contentObj.parts) ? contentObj.parts : [];
+  const { response, rawResponseBody, ttftMs, latencyMs } = await fetchProbeReply(
+    fetchFn, endpoint, headers, wireBody, request,
+  );
+  const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
+  const candidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+  const first = (candidates[0] as Record<string, unknown> | undefined) ?? {};
+  const contentObj = (first.content as Record<string, unknown> | undefined) ?? {};
+  const parts = Array.isArray(contentObj.parts) ? contentObj.parts : [];
 
-    const textParts: string[] = [];
-    const toolCalls: UpstreamToolCall[] = [];
-    for (let i = 0; i < parts.length; i++) {
-      const part = parts[i] as Record<string, unknown>;
-      if (typeof part.text === 'string') {
-        textParts.push(part.text);
-      }
-      if (part.functionCall && typeof part.functionCall === 'object') {
-        const fc = part.functionCall as Record<string, unknown>;
-        if (typeof fc.name === 'string') {
-          toolCalls.push({
-            id: `call_gemini_${i}`,
-            type: 'function',
-            function: {
-              name: fc.name,
-              arguments: JSON.stringify(fc.args ?? {}),
-            },
-          });
-        }
+  const textParts: string[] = [];
+  const toolCalls: UpstreamToolCall[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as Record<string, unknown>;
+    if (typeof part.text === 'string') {
+      textParts.push(part.text);
+    }
+    if (part.functionCall && typeof part.functionCall === 'object') {
+      const fc = part.functionCall as Record<string, unknown>;
+      if (typeof fc.name === 'string') {
+        toolCalls.push({
+          id: `call_gemini_${i}`,
+          type: 'function',
+          function: {
+            name: fc.name,
+            arguments: JSON.stringify(fc.args ?? {}),
+          },
+        });
       }
     }
-
-    const usage = (parsed.usageMetadata as Record<string, unknown> | undefined) ?? {};
-    const rawFinish = typeof first.finishReason === 'string' ? first.finishReason : 'STOP';
-    const normalizedFinish =
-      toolCalls.length > 0
-        ? 'tool_calls'
-        : rawFinish.toLowerCase() === 'stop'
-          ? 'stop'
-          : rawFinish.toLowerCase();
-
-    return {
-      text: textParts.join(''),
-      modelServed:
-        typeof parsed.modelVersion === 'string' && parsed.modelVersion.trim().length > 0
-          ? parsed.modelVersion.trim()
-          : null,
-      finishReason: normalizedFinish,
-      upstreamRequestId:
-        response.headers.get('x-request-id') ?? response.headers.get('x-goog-request-id'),
-      toolCalls,
-      logprobs: null,
-      promptTokens: typeof usage.promptTokenCount === 'number' ? usage.promptTokenCount : null,
-      completionTokens:
-        typeof usage.candidatesTokenCount === 'number' ? usage.candidatesTokenCount : null,
-      ttftMs,
-      latencyMs,
-      rawRequestBody,
-      rawResponseBody,
-    };
-  } finally {
-    clearTimeout(timeout);
   }
+
+  const usage = (parsed.usageMetadata as Record<string, unknown> | undefined) ?? {};
+  const rawFinish = typeof first.finishReason === 'string' ? first.finishReason : 'STOP';
+  const normalizedFinish =
+    toolCalls.length > 0
+      ? 'tool_calls'
+      : rawFinish.toLowerCase() === 'stop'
+        ? 'stop'
+        : rawFinish.toLowerCase();
+
+  return {
+    text: textParts.join(''),
+    modelServed:
+      typeof parsed.modelVersion === 'string' && parsed.modelVersion.trim().length > 0
+        ? parsed.modelVersion.trim()
+        : null,
+    finishReason: normalizedFinish,
+    upstreamRequestId:
+      response.headers.get('x-request-id') ?? response.headers.get('x-goog-request-id'),
+    toolCalls,
+    logprobs: null,
+    promptTokens: typeof usage.promptTokenCount === 'number' ? usage.promptTokenCount : null,
+    completionTokens:
+      typeof usage.candidatesTokenCount === 'number' ? usage.candidatesTokenCount : null,
+    ttftMs,
+    latencyMs,
+    rawRequestBody,
+    rawResponseBody,
+  };
 }
 
 /** Non-streaming JSON exposes first body bytes, not a model-side generation timestamp. */
 export async function readTimedBody(response: Response, startedAt: number) {
-  const reader = response.body?.getReader();
-  const decoder = new TextDecoder();
-  let ttftMs: number | null = null;
-  let rawResponseBody = '';
-  try {
-    while (reader) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value.byteLength) continue;
-      ttftMs ??= Math.max(0, Date.now() - startedAt);
-      rawResponseBody += decoder.decode(value, { stream: true });
-    }
-  } finally {
-    reader?.releaseLock();
+  return readBoundedText(response, { startedAt, maxBytes: MAX_PROBE_BYTES });
+}
+
+async function fetchProbeReply(
+  fetchFn: FetchLike,
+  endpoint: string,
+  headers: Record<string, string>,
+  body: string,
+  request: UpstreamCompletionRequest,
+) {
+  const result = await fetchBoundedText(fetchFn, endpoint, { method: 'POST', headers, body }, {
+    timeoutMs: request.timeoutMs ?? 20_000,
+    maxBytes: MAX_PROBE_BYTES,
+  });
+  const { status, ok } = result.response;
+  if (status >= 300 && status < 400) {
+    throw new Error(`Upstream ${request.provider} redirect blocked (HTTP ${status})`);
   }
-  return { rawResponseBody: rawResponseBody + decoder.decode(), ttftMs, latencyMs: Math.max(0, Date.now() - startedAt) };
+  if (!ok) {
+    throw new UpstreamHttpStatusError(
+      request.provider, status, `Upstream ${request.provider} HTTP ${status}: [REDACTED]`,
+    );
+  }
+  return result;
 }
 
 async function invokeOpenAiCompatible(
@@ -504,74 +494,51 @@ async function invokeOpenAiCompatible(
   }
   await attachOptionalRfc9421Headers(env, endpoint, 'POST', headers);
 
-  const startedAt = Date.now();
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), request.timeoutMs ?? 20_000);
+  const { response, rawResponseBody, ttftMs, latencyMs } = await fetchProbeReply(
+    fetchFn, endpoint, headers, wireBody, request,
+  );
+  const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
+  const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
+  const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
+  const message = (first.message as Record<string, unknown> | undefined) ?? {};
+  const usage = (parsed.usage as Record<string, unknown> | undefined) ?? {};
 
-  try {
-    const response = await fetchFn(endpoint, {
-      method: 'POST',
-      headers,
-      body: wireBody,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => {});
-      throw new Error(`Upstream ${request.provider} redirect blocked (HTTP ${response.status})`);
-    }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => undefined);
-      throw new UpstreamHttpStatusError(
-        request.provider, response.status, `Upstream ${request.provider} HTTP ${response.status}: [REDACTED]`,
-      );
-    }
-    const { rawResponseBody, ttftMs, latencyMs } = await readTimedBody(response, startedAt);
-    const parsed = JSON.parse(rawResponseBody) as Record<string, unknown>;
-    const choices = Array.isArray(parsed.choices) ? parsed.choices : [];
-    const first = (choices[0] as Record<string, unknown> | undefined) ?? {};
-    const message = (first.message as Record<string, unknown> | undefined) ?? {};
-    const usage = (parsed.usage as Record<string, unknown> | undefined) ?? {};
+  const toolCalls = parseOpenAiToolCalls(message.tool_calls);
+  const logprobs = parseOpenAiLogprobs(first.logprobs);
+  const rawContent = typeof message.content === 'string' ? message.content : '';
+  const rawReasoning =
+    typeof message.reasoning_content === 'string'
+      ? message.reasoning_content
+      : typeof message.reasoning === 'string'
+        ? message.reasoning
+        : '';
+  const text = rawContent.trim().length > 0 ? rawContent : rawReasoning;
+  const finishReason = typeof first.finish_reason === 'string' ? first.finish_reason : null;
 
-    const toolCalls = parseOpenAiToolCalls(message.tool_calls);
-    const logprobs = parseOpenAiLogprobs(first.logprobs);
-    const rawContent = typeof message.content === 'string' ? message.content : '';
-    const rawReasoning =
-      typeof message.reasoning_content === 'string'
-        ? message.reasoning_content
-        : typeof message.reasoning === 'string'
-          ? message.reasoning
-          : '';
-    const text = rawContent.trim().length > 0 ? rawContent : rawReasoning;
-    const finishReason = typeof first.finish_reason === 'string' ? first.finish_reason : null;
+  const upstreamRequestId =
+    response.headers.get('x-request-id') ??
+    response.headers.get('request-id') ??
+    response.headers.get('x-openrouter-request-id') ??
+    (typeof parsed.id === 'string' ? parsed.id : null);
 
-    const upstreamRequestId =
-      response.headers.get('x-request-id') ??
-      response.headers.get('request-id') ??
-      response.headers.get('x-openrouter-request-id') ??
-      (typeof parsed.id === 'string' ? parsed.id : null);
-
-    return {
-      text,
-      modelServed:
-        typeof parsed.model === 'string' && parsed.model.trim().length > 0
-          ? parsed.model.trim()
-          : null,
-      finishReason,
-      upstreamRequestId,
-      toolCalls,
-      logprobs,
-      promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
-      completionTokens:
-        typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
-      ttftMs,
-      latencyMs,
-      rawRequestBody,
-      rawResponseBody,
-    };
-  } finally {
-    clearTimeout(timeout);
-  }
+  return {
+    text,
+    modelServed:
+      typeof parsed.model === 'string' && parsed.model.trim().length > 0
+        ? parsed.model.trim()
+        : null,
+    finishReason,
+    upstreamRequestId,
+    toolCalls,
+    logprobs,
+    promptTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
+    completionTokens:
+      typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null,
+    ttftMs,
+    latencyMs,
+    rawRequestBody,
+    rawResponseBody,
+  };
 }
 
 export function createUpstreamInvoker(

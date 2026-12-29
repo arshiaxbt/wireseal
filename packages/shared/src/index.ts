@@ -7,6 +7,7 @@ export * from './catalog-filters.js';
 export * from './header-constants.js';
 export * from './headers.js';
 export * from './ssrf.js';
+export * from './bounded-fetch.js';
 export * from './trust-score.js';
 export * from './fingerprint.js';
 export * from './crypto/encoding.js';

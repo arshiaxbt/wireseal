@@ -15,6 +15,7 @@ import {
   bytesToHex,
   canonicalReceiptPayload,
   computeMerkleRoot,
+  fetchBoundedText,
   hashLeaf,
   hashNode,
   hexToBytes,
@@ -765,19 +766,14 @@ export async function mirrorCheckpointToGitHub(params: {
   };
 
   let existingSha: string | undefined;
-  const signal = AbortSignal.timeout(5_000);
-  const getRes = await fetchFn(`${apiUrl}?ref=${encodeURIComponent(branch)}`, {
-    method: 'GET',
-    headers,
-    signal,
-    redirect: 'manual',
-  });
-  if (getRes.status >= 300 && getRes.status < 400) {
-    void getRes.body?.cancel().catch(() => {});
-    return false;
-  }
+  const deadline = Date.now() + 5_000;
+  const { response: getRes, rawResponseBody } = await fetchBoundedText(
+    fetchFn, `${apiUrl}?ref=${encodeURIComponent(branch)}`, { method: 'GET', headers },
+    { timeoutMs: 5_000, maxBytes: 256 * 1024 },
+  );
+  if (getRes.status >= 300 && getRes.status < 400) return false;
   if (getRes.ok) {
-    const existing = (await getRes.json()) as { sha?: unknown; content?: unknown } | null;
+    const existing = JSON.parse(rawResponseBody) as { sha?: unknown; content?: unknown } | null;
     if (typeof existing?.sha !== 'string' || !existing.sha || typeof existing.content !== 'string') return false;
     // A delayed mirror can read the SHA of a newer publication. The SHA
     // protects against concurrent writes only after this GET.
@@ -793,7 +789,6 @@ export async function mirrorCheckpointToGitHub(params: {
         !root || Number(size) >= params.checkpoint.treeSize) return false;
     existingSha = existing.sha;
   } else {
-    void getRes.body?.cancel().catch(() => {});
     if (getRes.status !== 404) return false;
   }
 
@@ -806,17 +801,16 @@ export async function mirrorCheckpointToGitHub(params: {
     putBody.sha = existingSha;
   }
 
-  const putRes = await fetchFn(apiUrl, {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return false;
+  const { response: putRes } = await fetchBoundedText(fetchFn, apiUrl, {
     method: 'PUT',
     headers: {
       ...headers,
       'content-type': 'application/json',
     },
     body: JSON.stringify(putBody),
-    signal,
-    redirect: 'manual',
-  });
-  void putRes.body?.cancel().catch(() => {});
+  }, { timeoutMs: remaining, maxBytes: 0 });
   if (putRes.status >= 300 && putRes.status < 400) return false;
   return putRes.ok;
 }

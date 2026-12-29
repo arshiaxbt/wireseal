@@ -6,6 +6,7 @@ import {
   computeTrustScore,
   challengeVerificationState,
   createEmptyPassiveModelMetrics,
+  fetchBoundedText,
   hasCatalogModelRows,
   extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
@@ -545,25 +546,24 @@ async function fetchLightweightLiveCatalogFallback(
     await Promise.all(
       batch.map(async (target) => {
         try {
-          const res = await fetchFn(target.url, {
+          const { response: res, rawResponseBody } = await fetchBoundedText(fetchFn, target.url, {
             method: 'GET',
             headers: { Accept: 'application/json', ...(target.headers ?? {}) },
-            redirect: 'manual',
-            signal: AbortSignal.timeout(LIGHTWEIGHT_CATALOG_TIMEOUT_MS),
+          }, {
+            timeoutMs: LIGHTWEIGHT_CATALOG_TIMEOUT_MS,
+            maxBytes: 4 * 1024 * 1024,
+            skipBody: response => detectExplicitCatalogOutage(response) !== null,
           });
+          if (res.status >= 300 && res.status < 400) return;
           if (detectExplicitCatalogOutage(res) !== null) {
-            await res.body?.cancel().catch(() => {});
             providers.set(target.provider, {
               ids: new Set(),
               liveChecked: true,
             });
             return;
           }
-          if (!res.ok) {
-            await res.body?.cancel().catch(() => {});
-            return;
-          }
-          const json = (await res.json()) as unknown;
+          if (!res.ok) return;
+          const json: unknown = JSON.parse(rawResponseBody);
           const ids = target.extract(json);
           if (ids.length > 0) {
             providers.set(target.provider, {

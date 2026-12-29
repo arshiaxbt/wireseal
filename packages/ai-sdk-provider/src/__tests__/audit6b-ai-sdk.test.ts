@@ -246,6 +246,88 @@ describe('Audit 6B provider streaming', () => {
     expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
   });
 
+  function toolsFrom(fragments: object[]) {
+    const frames = fragments.map(tool => JSON.stringify({ choices: [{ delta: { tool_calls: [tool] } }] }));
+    return streamResponse(new Response(frames.map(frame => 'data: ' + frame + '\n\n').join('') + 'data: [DONE]\n\n'));
+  }
+
+  it('joins interleaved indexless tool fragments by stable ID', async () => {
+    const parts = await toolsFrom([
+      { id: 'one', function: { name: 'weather', arguments: '{"city":' } },
+      { id: 'two', function: { name: 'time', arguments: '{"utc":' } },
+      { id: 'two', function: { arguments: 'true}' } },
+      { id: 'one', function: { arguments: '"Paris"}' } },
+    ]);
+    expect(parts.filter(p => p.type === 'tool-call')).toEqual([
+      { type: 'tool-call', toolName: 'weather', toolCallId: 'one', input: '{"city":"Paris"}' },
+      { type: 'tool-call', toolName: 'time', toolCallId: 'two', input: '{"utc":true}' },
+    ]);
+  });
+
+  it('binds a late ID on an indexless continuation without changing the emitted ID', async () => {
+    const parts = await toolsFrom([
+      { function: { name: 'weather', arguments: '{"city":' } },
+      { id: 'real', function: { arguments: '"Paris"' } },
+      { id: 'real', function: { arguments: '}' } },
+    ]);
+    expect(parts.filter(p => p.type === 'tool-call')).toMatchObject([
+      { toolCallId: 'call_0', toolName: 'weather', input: '{"city":"Paris"}' },
+    ]);
+  });
+
+  it('does not guess where a nameless fragment belongs among parallel tools', async () => {
+    const parts = await toolsFrom([
+      { id: 'one', function: { name: 'weather', arguments: '{"city":' } },
+      { id: 'two', function: { name: 'time', arguments: '{"zone":' } },
+      { function: { arguments: '"Paris"}' } },
+    ]);
+    expect(parts.filter(p => p.type === 'tool-call')).toHaveLength(0);
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
+  });
+
+  it('continues a sole unindexed tool and does not collide with sparse indexes', async () => {
+    const parts = await toolsFrom([
+      { index: 1, id: 'one', function: { name: 'weather', arguments: '{"city":' } },
+      { function: { arguments: '"Paris"}' } },
+      { id: 'two', function: { name: 'time', arguments: '{}' } },
+    ]);
+    expect(parts.filter(p => p.type === 'tool-call')).toMatchObject([
+      { toolCallId: 'one', toolName: 'weather', input: '{"city":"Paris"}' },
+      { toolCallId: 'two', toolName: 'time', input: '{}' },
+    ]);
+  });
+
+  it.each([
+    { index: 0, id: 'one', function: { name: 'time', arguments: '{}' } },
+    { index: 0, id: 'two', function: { name: 'weather', arguments: '{}' } },
+    { index: 2, id: 'one', function: { arguments: '{}' } },
+    { index: -1, id: 'two', function: { name: 'weather', arguments: '{}' } },
+    { index: 0.5, id: 'two', function: { name: 'weather', arguments: '{}' } },
+  ])('does not retarget a started tool on conflicting identity %j', async fragment => {
+    const parts = await toolsFrom([{ index: 0, id: 'one', function: { name: 'weather' } }, fragment]);
+    expect(parts.map(part => part.type)).toEqual([
+      'stream-start', 'tool-input-start', 'tool-input-end', 'error', 'finish',
+    ]);
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
+  });
+
+  it('never emits a tool without a matching named input start', async () => {
+    const parts = await toolsFrom([
+      { index: 0, function: { name: 'weather', arguments: '{}' } },
+      { index: 1, function: { name: '   ', arguments: '{}' } },
+    ]);
+    expect(parts.filter(p => p.type === 'tool-call').map(p => p.toolName)).toEqual(['weather']);
+  });
+
+  it('rejects duplicate call IDs in a complete choice', async () => {
+    const tool = { id: 'one', function: { name: 'weather', arguments: '{}' } };
+    const body = { choices: [{ message: { tool_calls: [tool, tool] }, finish_reason: 'tool_calls' }] };
+    const provider = createWiresealProvider({ fetch: async () => Response.json(body) });
+    await expect(provider('m').doGenerate({ prompt: [] })).rejects.toMatchObject({ statusCode: 502 });
+    const parts = await streamResponse(Response.json(body));
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'error' } });
+  });
+
   it('keeps a single tool ID when the upstream ID arrives after the name', async () => {
     const events = [
       { index: 0, function: { name: 'weather', arguments: '{"city":' } },

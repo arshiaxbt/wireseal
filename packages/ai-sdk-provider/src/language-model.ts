@@ -457,12 +457,16 @@ function isChatCompletion(json: Record<string, unknown>): json is ChatCompletion
   if (text.some((part) => part != null && typeof part !== 'string')) return false;
   if (tool_calls != null) {
     if (!Array.isArray(tool_calls)) return false;
-    for (const tool of tool_calls) {
+    const ids = new Set<string>();
+    for (const [i, tool] of tool_calls.entries()) {
       if (!isRecord(tool) || !isRecord(tool.function)) return false;
       const fn = tool.function;
       if (typeof fn.name !== 'string' || !fn.name.trim()) return false;
       if (fn.arguments !== undefined && typeof fn.arguments !== 'string') return false;
       if (tool.id !== undefined && typeof tool.id !== 'string') return false;
+      const id = tool.id?.trim() || `call_${i}`;
+      if (ids.has(id)) return false;
+      ids.add(id);
     }
   }
   return text.some((part) => typeof part === 'string' && part.length > 0) ||
@@ -750,8 +754,8 @@ export class WiresealLanguageModel implements LanguageModelV3 {
     for (const [i, tc] of tools.entries()) {
       content.push({
         type: 'tool-call',
-        toolCallId: tc.id || `call_${i}`,
-        toolName: tc.function.name,
+        toolCallId: tc.id?.trim() || `call_${i}`,
+        toolName: tc.function.name.trim(),
         input: tc.function.arguments ?? '{}',
       });
     }
@@ -832,8 +836,14 @@ export class WiresealLanguageModel implements LanguageModelV3 {
 
       const toolCalls = new Map<
         number,
-        { id: string; toolName: string; args: string; started: boolean; ended: boolean }
+        { id: string; sourceId: string; toolName: string; args: string; started: boolean; ended: boolean }
       >();
+      const toolIndexes = new Map<string, number>();
+      let freeIndex = 0;
+      const invalidTool = () => new WiresealProviderError({
+        ...context, message: 'Wireseal returned inconsistent tool call identifiers.',
+        statusCode: 502, responseBody: '',
+      });
 
       // Only queue the parts produced by one SSE event. A transport
       // chunk may contain many more events than the consumer has requested.
@@ -860,7 +870,7 @@ export class WiresealLanguageModel implements LanguageModelV3 {
             pending.push({ type: 'tool-input-end', id: tc.id });
             tc.ended = true;
           }
-          if (emit && tc.toolName) {
+          if (emit && tc.started) {
             pending.push({
               type: 'tool-call',
               toolCallId: tc.id,
@@ -978,32 +988,49 @@ export class WiresealLanguageModel implements LanguageModelV3 {
           closeActiveText();
           for (const rawTc of delta.tool_calls) {
             if (!isRecord(rawTc)) continue;
-            const idx = typeof rawTc.index === 'number' ? rawTc.index : toolCalls.size;
-            let entry = toolCalls.get(idx);
-            const fn =
-              rawTc.function && typeof rawTc.function === 'object'
-                ? (rawTc.function as Record<string, unknown>)
-                : undefined;
-
-            if (!entry) {
-              const tcId =
-                typeof rawTc.id === 'string' && rawTc.id.trim()
-                  ? rawTc.id.trim()
-                  : `call_${idx}`;
-              const toolName = typeof fn?.name === 'string' ? fn.name : '';
-              entry = { id: tcId, toolName, args: '', started: false, ended: false };
-              toolCalls.set(idx, entry);
-            } else {
-              // Later fragments must use the ID already sent in tool-input-start.
-              if (!entry.started && typeof rawTc.id === 'string' && rawTc.id.trim()) {
-                entry.id = rawTc.id.trim();
-              }
-              if (typeof fn?.name === 'string' && fn.name) {
-                entry.toolName = fn.name;
-              }
+            const fn = isRecord(rawTc.function) ? rawTc.function : undefined;
+            const sourceId = typeof rawTc.id === 'string' ? rawTc.id.trim() : '';
+            const name = typeof fn?.name === 'string' ? fn.name.trim() : '';
+            const knownIndex = sourceId ? toolIndexes.get(sourceId) : undefined;
+            let idx = knownIndex;
+            if (rawTc.index !== undefined && rawTc.index !== null) {
+              const supplied = rawTc.index;
+              if (typeof supplied !== 'number' || !Number.isSafeInteger(supplied) || supplied < 0 ||
+                  (knownIndex !== undefined && supplied !== knownIndex)) throw invalidTool();
+              idx = supplied;
+            }
+            if (idx === undefined && !name && toolCalls.size) {
+              // A missing index can continue a sole unnamed ID. Never
+              // attribute anonymous arguments to one of several parallel tools.
+              const sole = toolCalls.size === 1 ? toolCalls.entries().next().value : undefined;
+              if (!sourceId && !sole) throw invalidTool();
+              if (sole && (!sourceId || !sole[1].sourceId)) idx = sole[0];
+            }
+            if (idx === undefined) {
+              while (toolCalls.has(freeIndex)) freeIndex++;
+              idx = freeIndex++;
             }
 
-            if (!entry.started && entry.toolName.trim()) {
+            let entry = toolCalls.get(idx);
+            if (!entry) {
+              const id = sourceId || `call_${idx}`;
+              if (toolIndexes.has(id)) throw invalidTool();
+              entry = { id, sourceId, toolName: name, args: '', started: false, ended: false };
+              toolCalls.set(idx, entry);
+              toolIndexes.set(id, idx);
+            } else {
+              if (sourceId && entry.sourceId && entry.sourceId !== sourceId) throw invalidTool();
+              if (name && entry.toolName && name !== entry.toolName) throw invalidTool();
+              if (sourceId) {
+                entry.sourceId = sourceId;
+                // Keep the emitted ID stable when the wire ID arrives late.
+                if (!entry.started) entry.id = sourceId;
+                toolIndexes.set(sourceId, idx);
+              }
+              if (name) entry.toolName = name;
+            }
+
+            if (!entry.started && entry.toolName) {
               sawChoice = true;
               entry.started = true;
               pending.push({

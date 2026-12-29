@@ -10,7 +10,7 @@ import { NON_DEFAULT_LOCALES } from '../i18n/routing';
 import { renderRouteMarkdown } from '../markdown-pages';
 
 type Worker = {
-  fetch(req: Request, env: { origin: (req: Request) => Response }, ctx: { waitUntil: (task: Promise<unknown>) => void }): Promise<Response>;
+  fetch(req: Request, env: { origin: (req: Request) => Response; ASSETS?: { fetch: () => Promise<Response> } }, ctx: { waitUntil: (task: Promise<unknown>) => void }): Promise<Response>;
 };
 
 let dir: string;
@@ -26,7 +26,12 @@ beforeAll(async () => {
     export const BucketCachePurge = class {};
     export default { fetch(request, env) { return env.origin(request); } };
   `);
-  await writeFile(join(dir, 'worker.mjs'), buildWrapperSource('negotiation'));
+  await writeFile(join(dir, 'worker.mjs'), buildWrapperSource('negotiation',
+    ['/models', '/ar/models', '/providers/groq', '/guides'], {
+      '/models': 60,
+      '/ar/models': 60,
+      '/providers/groq': 300,
+    }));
   worker = (await import(pathToFileURL(join(dir, 'worker.mjs')).href)).default;
 });
 afterAll(async () => {
@@ -34,12 +39,16 @@ afterAll(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-async function viaEdge(request: Request, origin = (_: Request) => new Response(null)) {
+async function viaEdge(
+  request: Request,
+  origin = (_: Request) => new Response(null),
+  assets?: { fetch: () => Promise<Response> },
+) {
   const match = vi.fn(async (_req: Request) => undefined);
   const put = vi.fn(async (_req: Request, _res: Response) => undefined);
   const tasks: Promise<unknown>[] = [];
   vi.stubGlobal('caches', { default: { match, put } });
-  const result = await worker.fetch(request, { origin }, { waitUntil: task => tasks.push(task) });
+  const result = await worker.fetch(request, { origin, ASSETS: assets }, { waitUntil: task => tasks.push(task) });
   await Promise.all(tasks);
   return { result, match, put };
 }
@@ -232,5 +241,44 @@ describe('streaming edge cache misses', () => {
     expect(result.headers.get('etag')).toBeNull();
     expect(scripts.map(attrs => attrs.has('defer'))).toEqual([true, false, false]);
     expect(scripts.every(attrs => attrs.has('nonce'))).toBe(true);
+  });
+});
+
+describe('revalidating routes at the edge', () => {
+  it.each([['/models', 60], ['/ar/models', 60], ['/providers/groq', 300]] as const)(
+    'does not serve build-time availability on %s and caps its cache lifetime at %i seconds', async (path, ttl) => {
+      const assets = { fetch: vi.fn(async () => new Response('build-time')) };
+      const { result, put } = await viaEdge(new Request('https://wireseal.dev' + path),
+        () => new Response('current', { headers: { 'content-type': 'text/html' } }), assets);
+      expect(assets.fetch).not.toHaveBeenCalled();
+      expect(await result.text()).toBe('current');
+      expect(put.mock.calls[0]?.[1].headers.get('cache-control')).toContain('s-maxage=' + ttl + ',');
+    },
+  );
+
+  it('only stages explicitly static canonical routes declared in the Next.js manifest', async () => {
+    const { htmlCachePolicy } = await import(
+      pathToFileURL(resolve(import.meta.dirname, '../../../scripts/wrap-open-next-edge-cache.mjs')).href
+    );
+    const policy = htmlCachePolicy({
+      '/guides': { initialRevalidateSeconds: false },
+      '/models': { initialRevalidateSeconds: 60 },
+      '/ar/models': { initialRevalidateSeconds: 60 },
+      '/providers/groq': { initialRevalidateSeconds: 300 },
+      '/chat': { initialRevalidateSeconds: false },
+      '/keys': { initialRevalidateSeconds: false },
+      '/models/unknown': { initialRevalidateSeconds: false },
+      '/pricing': {},
+    });
+    expect([...policy.staticPaths]).toEqual(['/guides']);
+    expect(policy.revalidateSeconds).toEqual({ '/models': 60, '/ar/models': 60, '/providers/groq': 300 });
+    expect(htmlCachePolicy({}).staticPaths.size).toBe(0);
+  });
+
+  it('still serves a static guide from the staged HTML assets', async () => {
+    const { result } = await viaEdge(new Request('https://wireseal.dev/guides'),
+      () => new Response('origin'), { fetch: async () => new Response('guide') });
+    expect(result.headers.get('x-wireseal-edge-cache')).toBe('STATIC-ASSET');
+    expect(await result.text()).toBe('guide');
   });
 });

@@ -1078,7 +1078,7 @@ OpenAI API Key:            wsl_live_YOUR_SCOPED_KEY
 # Modifiers are independent: :redact scrubs secrets, :zdr enforces retention, :never-stop fails over.
 wireseal/never-stop:zdr:redact
 deepseek/deepseek-v4.1-flash-1214:never-stop:zdr:redact
-z-ai/glm-5.3-flash:zdr:redact`,
+qwen/qwen3.8-27b:zdr:redact`,
       },
       {
         stepNumber: 3,

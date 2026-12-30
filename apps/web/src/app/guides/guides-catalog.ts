@@ -1346,7 +1346,7 @@ endpoints:
         default:
           - "wireseal/never-stop:redact"
           - "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop"
-          - "z-ai/glm-5.3-flash:zdr"
+          - "qwen/qwen3.8-27b:zdr"
           - "google/gemini-helium"
         fetch: true
       headers:

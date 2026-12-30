@@ -733,6 +733,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['munito', 'deepseek-ai/deepseek-v4.1-flash-1017'],
       ['runcrate', 'deepseek-ai/DeepSeek-V4.1-Flash-1017'],
     ]);
+    expect(getModelById('z-ai/glm-5.3-flash')?.privacyPolicy).toBe('upstream-logs-no-train');
     expect(getModelById('z-ai/glm-5.3-flash')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'z-ai/glm-5.3-flash'],
       ['orcarouter', 'z-ai/glm-5.3-flash-free'],
@@ -740,8 +741,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['amd-token-factory', 'GLM-5.3-Flash'],
       ['runcrate', 'zai-org/GLM-5.3-Flash'],
       ['gonka', 'zai-org/GLM-5.3-Flash'],
-      ['malibu', 'glm-5.3-flash-free'],
-      ['munito', 'zai-org/glm-5.3-flash'],
     ]);
     expect(
       getModelById('google/gemma-4-31b-it:free')?.routes.map((r) => [r.provider, r.upstreamModelId]),
@@ -762,7 +761,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['cloudflare-workers-ai', '@cf/qwen/qwen3.8-27b', 'zdr'],
       ['synap402', 'qwen3-coder-30b', 'zdr'],
       ['amd-token-factory', 'Qwen3.8-27B', 'upstream-logs-no-train'],
-      ['llmtr', 'heabsy/qwen3.8-27b-heabsy-free', 'upstream-trains'],
       ['modelscope', 'Qwen/Qwen3.8-27B', 'upstream-trains'],
       ['runcrate', 'Qwen/Qwen3.8-27B', 'upstream-logs-no-train'],
     ]);
@@ -971,14 +969,14 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'kado' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'aihorde' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'blockrun' })).toHaveLength(9);
-    expect(listPublicModels({ provider: 'munito' })).toHaveLength(4);
+    expect(listPublicModels({ provider: 'munito' })).toHaveLength(3);
     expect(listPublicModels({ provider: 'tokenrouter' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'dl-new' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'kitani' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'tokenharbor' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'zro' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(12);
-    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(7);
+    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(6);
     expect(listPublicModels({ provider: 'gonka' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(17);
     expect(listPublicModels({ provider: 'inpherio' })).toHaveLength(2);
@@ -987,7 +985,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'merkium' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'opentyphoon' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(2);
-    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(3);
+    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'synap402' })).toHaveLength(4);
 
     expect(
@@ -1003,7 +1001,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
     ).toEqual(
       expect.arrayContaining([
-        'z-ai/glm-5.3-flash',
         'deepseek/deepseek-v4.1-flash-1214',
         'deepseek/deepseek-v4.1-flash-1017',
         'google/gemma-4-31b-it:free',
@@ -1013,6 +1010,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
         'upstage/solar-mini-4-5-free',
       ]),
     );
+    expect(
+      listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
+    ).not.toContain('z-ai/glm-5.3-flash');
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
     ).not.toContain('tencent/hy4-flash');

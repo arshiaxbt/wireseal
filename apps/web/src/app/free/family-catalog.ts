@@ -183,7 +183,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Can I call GLM-5.3 (753B MoE) with 1-Click OAuth and Zero Data Retention?',
         answer:
-          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth for standard routing. For strict routing, connect Munito and use z-ai/glm-5.3-flash:zdr. These are different models.',
+          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth and z-ai/glm-5.3-flash on non-ZDR free routes. Requests carrying :zdr fail closed (HTTP 422) unless a live ZDR route is available — use deepseek/deepseek-v4.1-flash-1214:zdr on Munito or TokenRouter when strict Zero Data Retention is required.',
       },
       {
         question: 'Where does GLM-5.3 Flash run with 1M context for free?',

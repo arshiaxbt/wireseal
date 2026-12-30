@@ -928,12 +928,19 @@ export class R2ReceiptStore implements ReceiptStore {
       const writer = crypto.randomUUID();
       const keys = appended.map((entry) => `entries/${writer}/${entry.merkleIndex}.json`);
       const httpMetadata = { contentType: 'application/json; charset=utf-8' };
-      await Promise.all(appended.map(async (entry, i) => {
+      const uploads = await Promise.allSettled(appended.map(async (entry, i) => {
         const saved = await this.bucket.put(keys[i]!, JSON.stringify(entry), {
           onlyIf: { etagDoesNotMatch: '*' }, httpMetadata,
         });
         if (saved === null) throw new Error('R2 log entry conflict');
       }));
+      const failed = uploads.find(upload => upload.status === 'rejected');
+      if (failed) {
+        // The manifest was never attempted. Only remove objects this writer confirmed creating.
+        const ours = keys.filter((_, i) => uploads[i]!.status === 'fulfilled');
+        await this.deleteReceiptKeys(ours).catch(() => {});
+        throw failed.reason;
+      }
       const nextState: TreeStateEnvelope = {
         treeSize: state.treeSize + appended.length,
         receiptIds: [...state.receiptIds, ...batchIds],
@@ -945,9 +952,7 @@ export class R2ReceiptStore implements ReceiptStore {
       });
       if (result !== null) return appended;
       // Only a definitive failed condition makes it safe to discard staged objects.
-      for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
-        await this.bucket.delete(keys.slice(i, i + R2_DELETE_BATCH_SIZE));
-      }
+      await this.deleteReceiptKeys(keys);
     }
     throw new Error('R2 log append contention limit exceeded');
   }

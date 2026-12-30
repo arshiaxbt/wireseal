@@ -241,7 +241,7 @@ function buildShareableSummary(result: Omit<ClientDoctorResult, 'shareableSummar
   };
   const unchecked = result.mode === 'offline' ? 'fixture' : 'unverified';
   return [
-    `Wireseal Doctor (${result.mode}) · client=${result.client} · origin=${result.gatewayOrigin}`,
+    `Wireseal Doctor (${result.mode}) · client=${result.client}`,
     `Result: ${result.ok ? 'PASS' : 'FAIL'} (${counts.pass} pass, ${counts.warn} warn, ${counts.fail} fail)`,
     `Protocols: ${result.protocolsRequired.join(', ')} · Models: ${result.modelCount ?? 'n/a'} · Tree: ${result.treeSize ?? 'n/a'} · ZDR: ${result.zdrPreserved === true ? 'verified' : result.zdrPreserved === false ? 'failed' : unchecked} · Receipt: ${result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'invalid' : unchecked}`,
     `MCP: ${result.mcpTransportNote}`,
@@ -568,7 +568,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         });
         if (zdrRefusal(res, text)) {
           zdrPreserved = true;
-          checks.push({ ...privacy, status: 'pass', detail: 'Fail-closed HTTP 422 confirmed (zdr_route_unavailable)' });
+          checks.push({ ...privacy, id: 'zdr-refusal', status: 'pass', detail: 'Fail-closed HTTP 422 confirmed (zdr_route_unavailable)' });
         } else if (!res.ok || !protocolFrame(JSON.parse(text), primaryProto, false)) {
           checks.push({
             ...protocol, status: 'fail',
@@ -641,13 +641,19 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         const errorText = response.status === 422
           ? (await readBoundedText(response, { signal, maxBytes: MAX_BODY_BYTES })).rawResponseBody : '';
         if (zdrRefusal(response, errorText)) {
-          checks.push({ ...streaming, status: 'pass', detail: 'Streaming request failed closed (zdr_route_unavailable)' });
-        } else if (response.ok && response.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED) === 'false') {
-          zdrPreserved = false;
-          checks.push({ ...streaming, status: 'fail', detail: 'Streaming response reported ZDR was not enforced' });
+          checks.push({ ...streaming, id: 'streaming-refusal', status: 'pass', detail: 'Streaming request failed closed (zdr_route_unavailable)' });
         } else {
+          const enforced = response.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED);
+          if (response.ok) {
+            if (enforced === 'false') zdrPreserved = false;
+            checks.push({
+              id: 'streaming-zdr', name: 'Stream ZDR',
+              status: enforced === 'false' ? 'fail' : enforced === 'true' ? 'pass' : 'warn',
+              detail: enforced === 'false' ? 'Not enforced' : enforced === 'true' ? 'Confirmed by gateway' : 'No enforcement evidence',
+            });
+          }
           const sse = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
-          const ok = response.ok && sse && await validStream(response, primaryProto, signal);
+          const ok = response.ok && enforced !== 'false' && sse && await validStream(response, primaryProto, signal);
           checks.push({
             ...streaming, status: ok ? 'pass' : 'fail',
             detail: ok ? 'Received the protocol’s terminal event' : `HTTP ${response.status} without a valid stream`,
@@ -684,6 +690,53 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     checks,
   };
   return { ...partial, shareableSummary: buildShareableSummary(partial) };
+}
+
+export interface DoctorConfiguration {
+  readonly matched: number;
+  readonly warnings: number;
+}
+
+/** Fixed vocabulary only. Never serialize the diagnostic object, details or any URL. */
+export function clientDoctorReport(result: ClientDoctorResult, configuration: DoctorConfiguration | null) {
+  const status = (id: string) => result.checks.find(c => c.id === id)?.status ?? 'not_run';
+  const live = (id: string) => result.mode === 'live' ? status(id) : 'not_run';
+  const refused = live('zdr-refusal') === 'pass';
+  const streamRefused = live('streaming-refusal') === 'pass';
+  const attempted = refused || live('live-protocol') !== 'not_run';
+  const enforcement = (id: string) => {
+    switch (live(id)) {
+      case 'pass': return 'confirmed';
+      case 'fail': return 'failed';
+      case 'warn': return 'unconfirmed';
+      default: return 'not_run';
+    }
+  };
+  const checkpoint = live('checkpoint-verification');
+  return {
+    schema: 'wireseal.doctor/v1', ok: result.ok, client: result.client, mode: result.mode,
+    local: {
+      target: status('gateway-url') === 'fail' ? 'fail' : 'pass',
+      fixtures: status('protocol-support'), protocols: result.protocolsRequired,
+      configuration: configuration && Number.isSafeInteger(configuration.matched) && Number.isSafeInteger(configuration.warnings)
+        ? { matched: configuration.matched, warnings: configuration.warnings } : null,
+    },
+    live: {
+      inference: attempted ? 'attempted' : live('live-auth') === 'fail' ? 'blocked' : 'not_run',
+      protocol: attempted ? result.protocolsRequired[0] : null,
+      health: live('gateway-discovery'), models: live('model-discovery'),
+      completion: refused ? 'zdr_refused' : live('live-protocol'),
+      streaming: streamRefused ? 'zdr_refused' : live('streaming'),
+      zdr: refused ? 'refused' : enforcement('zdr-privacy'),
+      streamZdr: streamRefused ? 'refused' : enforcement('streaming-zdr'),
+    },
+    verification: {
+      checkpoint: checkpoint === 'pass' ? 'verified' : checkpoint === 'fail' ? 'failed'
+        : checkpoint === 'warn' ? 'unavailable' : 'not_run',
+      receipt: result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'failed'
+        : live('live-receipt') === 'not_run' ? 'not_run' : 'unavailable',
+    },
+  };
 }
 
 export function formatClientDoctorResult(result: ClientDoctorResult, noColor = false): string {

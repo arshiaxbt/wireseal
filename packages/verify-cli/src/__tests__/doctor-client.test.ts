@@ -123,6 +123,119 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     }
   });
 
+  it.each(SUPPORTED_DOCTOR_CLIENTS)('emits a deterministic, offline report for %s with no free-form data', async client => {
+    const fetchFn = vi.fn<FetchLike>();
+    const output: string[] = [];
+    const hidden = crypto.randomUUID();
+    for (const json of [[], ['--json']]) {
+      const code = await runCli(['doctor', '--report', '--client', client, '--key', FAKE_KEY,
+        '--url', 'https://private.test/' + hidden, ...json], {
+        env: {}, stdout: line => output.push(line), stderr: () => { throw new Error('unexpected stderr'); }, fetchFn,
+      });
+      expect(code).toBe(0);
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(output[0] === output[1]).toBe(true);
+    expect([FAKE_KEY, 'https:', 'private.test', hidden, 'authorization', 'ping', 'Reply with', 'prompt']
+      .some(value => output.join('').includes(value))).toBe(false);
+    const report = JSON.parse(output[0]!);
+    expect(report).toEqual({
+      schema: 'wireseal.doctor/v1', ok: true, client, mode: 'offline',
+      local: { target: 'pass', fixtures: 'pass', protocols: expect.any(Array), configuration: null },
+      live: { inference: 'not_run', protocol: null, health: 'not_run', models: 'not_run',
+        completion: 'not_run', streaming: 'not_run', zdr: 'not_run', streamZdr: 'not_run' },
+      verification: { checkpoint: 'not_run', receipt: 'not_run' },
+    });
+  });
+
+  it.each(['--client', '--live', '--report'])('uses only fixed output for invalid %s in report mode', async flag => {
+    const output: string[] = [];
+    const fetchFn = vi.fn<FetchLike>();
+    const hidden = crypto.randomUUID();
+    const code = await runCli(['doctor', '--report', flag + '=' + hidden], {
+      env: {}, stdout: line => output.push(line), stderr: line => output.push(line), fetchFn,
+    });
+    expect(code).toBe(1);
+    expect(output.join('').includes(hidden)).toBe(false);
+    expect(JSON.parse(output.join(''))).toEqual({ schema: 'wireseal.doctor/v1', ok: false, error: 'invalid_arguments' });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each(['verified', 'missing', 'invalid', 'refused', 'partial', 'no-enforcement'])(
+    'separates authorization, completion, stream, ZDR and signature evidence (%s)', async mode => {
+      const { jwks, cpNote, receipt } = await makeFixture({
+        ...(mode === 'invalid' && { requestSha256: await sha256Hex('other request') }),
+      });
+      const output: string[] = [];
+      const marker = crypto.randomUUID();
+      const fetchFn: FetchLike = async (target, init) => {
+        const path = new URL(String(target)).pathname;
+        if (path.endsWith('/health')) return Response.json({ ok: true });
+        if (path.endsWith('jwks.json')) return Response.json(jwks);
+        if (path.endsWith('/checkpoint')) return new Response(cpNote);
+        if (path.endsWith('/models')) return Response.json({ data: [{ id: marker }] });
+        if (path.includes('/receipts/')) return Response.json({ receipt });
+        if (mode === 'refused') return Response.json({ error: {
+          message: marker, code: 'zdr_route_unavailable',
+        } }, { status: 422 });
+        if (JSON.parse(String(init?.body)).stream) {
+          const start = 'data: {"type":"message_start"}\n\n';
+          const stop = 'data: {"type":"message_stop"}\n\n';
+          return new Response(start + (mode === 'partial' ? '' : stop), {
+            headers: { 'Content-Type': 'text/event-stream',
+              ...(mode !== 'no-enforcement' && { [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true' }) },
+          });
+        }
+        return Response.json(reply, { headers: {
+          'X-Private': marker, [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true',
+          ...(mode !== 'missing' && { [HEADER_WIRESEAL_RECEIPT_ID]: receipt.receiptId }),
+        } });
+      };
+      const code = await runCli(['doctor', '--client', 'claude-code', '--url', 'https://site.test/' + marker,
+        '--live', '--report', '--key', FAKE_KEY], {
+        fetchFn, env: {}, stdout: line => output.push(line), stderr: line => output.push(line),
+      });
+      const text = output.join('');
+      expect([FAKE_KEY, marker, 'site.test', 'X-Private', receipt.receiptId, receipt.signature,
+        'Reply with', 'hello', 'authorization:', 'msg_1'].some(value => text.includes(value))).toBe(false);
+      const report = JSON.parse(text);
+      expect(code).toBe(mode === 'invalid' || mode === 'partial' ? 1 : 0);
+      expect(report.live).toEqual({
+        inference: 'attempted', protocol: 'messages', health: 'pass', models: 'pass',
+        completion: mode === 'refused' ? 'zdr_refused' : 'pass',
+        streaming: mode === 'refused' ? 'zdr_refused' : mode === 'partial' ? 'fail' : 'pass',
+        zdr: mode === 'refused' ? 'refused' : 'confirmed',
+        streamZdr: mode === 'refused' ? 'refused' : mode === 'no-enforcement' ? 'unconfirmed' : 'confirmed',
+      });
+      expect(report.verification).toEqual({
+        checkpoint: 'verified', receipt: mode === 'invalid' ? 'failed' : mode === 'missing' ? 'unavailable'
+          : mode === 'refused' ? 'not_run' : 'verified',
+      });
+    },
+  );
+
+  it('reports a blocked live probe separately from discovery and local fixtures', async () => {
+    const output: string[] = [];
+    const hidden = crypto.randomUUID();
+    let posts = 0;
+    const code = await runCli(['doctor', '--live', '--report', '--url', 'http://example.test/' + hidden,
+      '--key', FAKE_KEY], {
+      env: {}, stdout: line => output.push(line), stderr: line => output.push(line),
+      fetchFn: async (_target, init) => {
+        if (init?.method === 'POST') posts++;
+        throw new Error(hidden);
+      },
+    });
+    expect(code).toBe(1);
+    expect(posts).toBe(0);
+    expect(output.join('').includes(hidden)).toBe(false);
+    expect(JSON.parse(output.join(''))).toMatchObject({
+      ok: false, local: { fixtures: 'pass' },
+      live: { inference: 'blocked', health: 'fail', streaming: 'not_run', completion: 'not_run' },
+      verification: { receipt: 'not_run' },
+    });
+  });
+
   it('rejects unsupported --client values cleanly', async () => {
     const err: string[] = [];
     const code = await runCli(['doctor', '--client', 'unknown-ide'], {

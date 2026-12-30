@@ -11,7 +11,7 @@ import {
   resolvePublicKeys,
   resolveSavedApiKey,
 } from 'wireseal-verify';
-import type { DoctorCheckItem, DoctorCommandOptions, DoctorResult, FetchLike } from './types.js';
+import type { CliIo, DoctorCheckItem, DoctorClientTarget, DoctorCommandOptions, DoctorResult, FetchLike } from './types.js';
 
 const TIMEOUT_MS = 5_000;
 const CHECKPOINT_PATH = '/v1/transparency/checkpoint';
@@ -168,6 +168,7 @@ async function checkClients(
   home: string,
   base: string,
   env: NonNullable<DoctorCommandOptions['env']>,
+  client?: DoctorClientTarget,
 ): Promise<DoctorCheckItem[]> {
   const configHome = env.XDG_CONFIG_HOME || join(home, '.config');
   const codeHome = process.platform === 'win32'
@@ -192,18 +193,37 @@ async function checkClients(
     return endpoint === base || endpoint === `${base}/mcp`;
   };
   const configs = await Promise.all([
-    inspectConfig('OpenCode (./opencode.json)', join(cwd, 'opencode.json'), openCode),
-    inspectConfig('OpenCode (user opencode.json)', join(configHome, 'opencode/opencode.json'), openCode),
-    inspectConfig('Claude Code (~/.claude/settings.json)', join(home, '.claude/settings.json'), claude),
-    cwd === home ? undefined
-      : inspectConfig('Claude Code (./.claude/settings.json)', join(cwd, '.claude/settings.json'), claude),
-    inspectConfig('Claude Code (project settings.local.json)', join(cwd, '.claude/settings.local.json'), claude),
-    inspectConfig('Cline (./.clinerules)', join(cwd, '.clinerules')),
-    inspectConfig('Cline (~/.cline/settings.json)', join(home, '.cline/settings.json'), cline),
-    inspectConfig('Cline MCP', join(home, '.cline/data/settings/cline_mcp_settings.json'), cline),
-    inspectConfig('Cline MCP (VS Code)', join(codeHome, clineExtension), cline),
+    ...(!client || client === 'opencode' ? [
+      inspectConfig('OpenCode (./opencode.json)', join(cwd, 'opencode.json'), openCode),
+      inspectConfig('OpenCode (user opencode.json)', join(configHome, 'opencode/opencode.json'), openCode),
+    ] : []),
+    ...(!client || client === 'claude-code' ? [
+      inspectConfig('Claude Code (~/.claude/settings.json)', join(home, '.claude/settings.json'), claude),
+      cwd === home ? undefined
+        : inspectConfig('Claude Code (./.claude/settings.json)', join(cwd, '.claude/settings.json'), claude),
+      inspectConfig('Claude Code (project settings.local.json)', join(cwd, '.claude/settings.local.json'), claude),
+    ] : []),
+    // A rules file alone cannot confirm a matching gateway configuration.
+    client ? undefined : inspectConfig('Cline (./.clinerules)', join(cwd, '.clinerules')),
+    ...(!client || client === 'cline' ? [
+      inspectConfig('Cline (~/.cline/settings.json)', join(home, '.cline/settings.json'), cline),
+      inspectConfig('Cline MCP', join(home, '.cline/data/settings/cline_mcp_settings.json'), cline),
+      inspectConfig('Cline MCP (VS Code)', join(codeHome, clineExtension), cline),
+    ] : []),
   ]);
   return configs.filter((check): check is DoctorCheckItem => check !== undefined);
+}
+
+export async function doctorConfiguration(client: DoctorClientTarget, url: string, io?: CliIo) {
+  const base = apiBase(url);
+  if (!base || (client !== 'opencode' && client !== 'claude-code' && client !== 'cline')) return null;
+  const env = io?.env ?? process.env;
+  const home = io?.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
+  const checks = await checkClients(io?.cwd ?? process.cwd(), home, base, env, client);
+  return {
+    matched: checks.filter(check => check.status === 'pass').length,
+    warnings: checks.filter(check => check.status === 'warn').length,
+  };
 }
 
 function peekSavedApiBase(cwd: string, home: string): string | undefined {

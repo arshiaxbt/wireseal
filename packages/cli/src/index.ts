@@ -42,7 +42,7 @@ import {
   streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
 import { completionUsage, generateCompletion } from './completion.js';
-import { formatDoctorResult, runDoctor } from './doctor.js';
+import { doctorConfiguration, formatDoctorResult, runDoctor } from './doctor.js';
 import type {
   AuditCommandOptions,
   AuditResult,
@@ -170,7 +170,7 @@ export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATI
 export { runDoctor };
 
 const doctorUsage = 'wireseal doctor [--api <url>] [--api-key <key> | --key <key>] [--json]';
-const doctorClientUsage = `wireseal doctor [--client <${_SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url <baseUrl>] [--live] [--json]`;
+const doctorClientUsage = `wireseal doctor [--client <${_SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url <baseUrl>] [--live] [--json] [--report]`;
 
 export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
   const { command, flags, positionals } = parseArgs(argv);
@@ -181,6 +181,12 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
     if (getBooleanFlag(flags, 'help')) {
       stdout(`Usage:\n  ${doctorUsage}\n  ${doctorClientUsage}`);
       return 0;
+    }
+    if (flags.report !== undefined) {
+      return _runCli(argv, {
+        ...io, stdout, stderr: io?.stderr ?? console.error,
+        doctorConfiguration: (client, target) => doctorConfiguration(client, target, io),
+      });
     }
     const clientRaw = getStringFlag(flags, 'client');
     const liveFlag = getBooleanFlag(flags, 'live');

@@ -37,6 +37,12 @@ Use `wireseal-verify --help` to see the `init --client` targets shipped in your 
 
 The CLI fetches receipts, public keys, checkpoints and hash tiles as needed. Ed25519 and Merkle checks run locally. Keep `~/.wireseal-checkpoint.json` between `log-verify` runs to verify growth from your previous checkpoint.
 
+## Client compatibility
+
+Run `wireseal-verify doctor --client cursor --report` for an offline request fixture check. The `wireseal.doctor/v1` JSON contains only the profile, protocol names and fixed outcomes. It omits URLs, headers, keys, prompts, replies and receipt IDs. Local configuration counts are available through the companion `wireseal doctor` command.
+
+Add `--live` only to authorize gateway discovery and two short strict-ZDR probes with your configured key. Compare `live.completion` and `live.streaming` with `verification.receipt`. A `zdr_refused` outcome means strict routing declined the call. A verified receipt binds the non-streaming request and response. Checkpoint verification alone does not prove receipt inclusion.
+
 ## Global Install
 
 ```bash

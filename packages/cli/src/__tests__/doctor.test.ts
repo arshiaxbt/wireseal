@@ -66,6 +66,36 @@ function write(path: string, text: string) {
 }
 
 describe('wireseal doctor', () => {
+  it('keeps --report offline and counts configuration without emitting hostnames, file paths or values', async () => {
+    const { invoke, fetchFn, cwd } = setup();
+    const hidden = crypto.randomUUID();
+    write(join(cwd, 'opencode.json'), JSON.stringify({ provider: { wireseal: { options: {
+      baseURL: 'https://private.test/v1', apiKey: hidden,
+    } } } }));
+    const first = await invoke('doctor', '--report', '--api', 'https://private.test/v1');
+    const second = await invoke('doctor', '--report', '--api', 'https://private.test/v1', '--json', '--client', 'opencode');
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(first.code).toBe(0);
+    expect(first.stdout === second.stdout).toBe(true);
+    expect([hidden, cwd, 'opencode.json', 'private.test', 'https:'].some(text => first.stdout.includes(text))).toBe(false);
+    expect(JSON.parse(first.stdout)).toMatchObject({
+      schema: 'wireseal.doctor/v1', client: 'opencode', mode: 'offline',
+      local: { fixtures: 'pass', protocols: ['chat'], configuration: { matched: 1, warnings: 0 } },
+      verification: { receipt: 'not_run', checkpoint: 'not_run' },
+    });
+  });
+
+  it('does not count a rules file as a configured Cline gateway or inspect another profile', async () => {
+    const { invoke, fetchFn, cwd } = setup();
+    write(join(cwd, '.clinerules'), 'local rules');
+    write(join(cwd, 'opencode.json'), '{}');
+    const result = await invoke('doctor', '--report', '--client', 'cline');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 0, warnings: 0 });
+    const unsupported = await invoke('doctor', '--report', '--client', 'cursor');
+    expect(JSON.parse(unsupported.stdout).local.configuration).toBeNull();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it('advertises public checks and --key / --api-key options in help without making requests', async () => {
     const { invoke, fetchFn } = setup();
     for (const args of [[], ['--help'], ['doctor', '-h']]) {

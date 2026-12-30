@@ -938,6 +938,64 @@ describe('Audit 6A media execution and receipt ownership', () => {
     },
   );
 
+  it.each([1, 2])('uses the declared Gemini PCM sample rate and %i channel(s) when signing WAV output', async channels => {
+    const inlineData = { mimeType: 'audio/L16; codec=pcm; rate=16000; channels=' + channels, data: btoa('PCM0') };
+    const { post, store } = await setup({
+      fetchImpl: async () => Response.json({ candidates: [{ content: { parts: [{ inlineData }] } }] }),
+    }, ['google-ai-studio']);
+    const res = await post('/v1/audio/speech', { model: 'google/gemini-3.8-flash-tts', input: 'hi' }, sync);
+    expect(res.headers.get('content-type')).toBe('audio/wav');
+    const bytes = await res.arrayBuffer();
+    const view = new DataView(bytes);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(22, true)).toBe(channels);
+    expect(view.getUint32(28, true)).toBe(32_000 * channels);
+    expect(view.getUint16(32, true)).toBe(2 * channels);
+    expect(new TextDecoder().decode(bytes.slice(44))).toBe('PCM0');
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    expect(receipt?.responseSha256).toBe(await sha256Hex(new Uint8Array(bytes)));
+  });
+
+  it.each([['rate=0', 'ok'], ['rate=16000Hz', 'ok'], ['rate=4294967296', 'ok'],
+    ['channels=2', 'ok'], ['channels=1', 'odd']])('rejects invalid PCM %s or partial samples', async (params, raw) => {
+    const inlineData = { mimeType: 'audio/L16;' + params, data: btoa(raw) };
+    const { post } = await setup({
+      fetchImpl: async () => Response.json({ candidates: [{ content: { parts: [{ inlineData }] } }] }),
+    }, ['google-ai-studio']);
+    const res = await post('/v1/audio/speech', { model: 'google/gemini-3.8-flash-tts', input: 'hi' }, sync);
+    expect(res.status).toBe(502);
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+  });
+
+  it.each([
+    ['fish-audio', 'fish-audio/s3-pro-free', 'pcm', 'audio/pcm'],
+    ['groq', 'canopylabs/orpheus-v1-english', 'mp3', 'audio/mpeg'],
+    ['vaaya', 'vaaya/kokoro-82m', 'wav', 'audio/wav'],
+  ] as const)('uses the requested format when %s omits the binary content type', async (provider, model, format, mime) => {
+    const bytes = new Uint8Array([0x00, 0x80, 0xfe, 0xff]);
+    const { post, store } = await setup({ fetchImpl: async () => new Response(bytes) }, [provider]);
+    const res = await post('/v1/audio/speech', { model, input: 'hi', response_format: format }, sync);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe(mime);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+    expect((await store.getReceipt(res.headers.get(H.RECEIPT_ID)!))?.responseSha256).toBe(await sha256Hex(bytes));
+  });
+
+  it.each(['binary', 'json'])('preserves the Cloudflare speech encoding in a %s reply', async reply => {
+    const bytes = new Uint8Array([0x00, 0x80, 0xfe, 0xff]);
+    const { post } = await setup({
+      resolveUserCredentials: async () => [{
+        provider: 'cloudflare-workers-ai', apiKey: '0'.repeat(32) + ':synthetic', quotaSource: 'byok',
+      }],
+      fetchImpl: async () => reply === 'binary' ? new Response(bytes)
+        : Response.json({ result: { audio: Buffer.from(bytes).toString('base64') } }),
+    });
+    const res = await post('/v1/audio/speech', { model: 'deepgram/aura-2-en', input: 'hi', response_format: 'wav' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('audio/wav');
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+  });
+
   it('#12 searches Gemini parts for the audio', async () => {
     const parts = [{ text: 'preface' }, { inlineData: { mimeType: 'audio/wav', data: btoa('WAV') } }];
     const { post } = await setup({

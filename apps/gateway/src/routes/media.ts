@@ -334,11 +334,26 @@ function base64ToUint8(b64: string): Uint8Array {
   return bytes;
 }
 
-function wrapPcm16MonoAsWav(pcm: Uint8Array, sampleRate = 24000): Uint8Array {
-  const numChannels = 1;
+function speechContentType(format: string, fallback = 'audio/mpeg'): string {
+  const name = format.toLowerCase();
+  if (name === 'mp3') return 'audio/mpeg';
+  return ['wav', 'opus', 'pcm', 'flac', 'aac'].includes(name) ? 'audio/' + name : fallback;
+}
+
+function wrapPcm16AsWav(pcm: Uint8Array, mimeType: string): Uint8Array {
+  const parameter = (pattern: RegExp, fallback: number) => {
+    const raw = pattern.exec(mimeType)?.[1]?.trim();
+    if (raw === undefined) return fallback;
+    return /^(?:"\d+"|\d+)$/.test(raw) ? Number(raw.replaceAll('"', '')) : NaN;
+  };
+  const sampleRate = parameter(/;\s*rate\s*=([^;]*)/i, 24_000);
+  const numChannels = parameter(/;\s*channels\s*=([^;]*)/i, 1);
   const bitsPerSample = 16;
   const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
   const blockAlign = (numChannels * bitsPerSample) / 8;
+  if (!(byteRate > 0 && byteRate <= 0xffffffff && blockAlign <= 0xffff) || pcm.byteLength % blockAlign !== 0) {
+    throw invalidMediaOutput('google-ai-studio', 'Invalid PCM format or incomplete sample frame.');
+  }
   const wav = new Uint8Array(44 + pcm.byteLength);
   const view = new DataView(wav.buffer);
   const writeStr = (offset: number, str: string) => {
@@ -2166,11 +2181,12 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         if (!inline?.data) throw invalidMediaOutput(provider, 'Gemini returned no audio part.');
         const rawBytes = base64ToUint8(inline.data);
         if (!rawBytes.length) throw invalidMediaOutput(provider, 'Gemini returned empty audio.');
-        const isRawPcm = (inline?.mimeType || '').toLowerCase().includes('l16');
-        const wavBytes = isRawPcm ? wrapPcm16MonoAsWav(rawBytes, 24000) : rawBytes;
+        const mimeType = inline.mimeType || 'audio/wav';
+        const isRawPcm = /^audio\/L16\s*(?:;|$)/i.test(mimeType);
+        const wavBytes = isRawPcm ? wrapPcm16AsWav(rawBytes, mimeType) : rawBytes;
         return {
           body: wavBytes,
-          contentType: isRawPcm ? 'audio/wav' : inline?.mimeType || 'audio/wav',
+          contentType: isRawPcm ? 'audio/wav' : mimeType,
           upstreamOrigin: 'https://generativelanguage.googleapis.com',
           upstreamRequestId: res.headers.get('x-goog-request-id') ?? res.headers.get('x-request-id'),
         };
@@ -2187,6 +2203,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           });
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
+        const encoding = typeof parsed.response_format === 'string' ? parsed.response_format.trim() : '';
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
@@ -2196,9 +2213,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           body: JSON.stringify({
             text: inputText,
             speaker: requestedVoice,
-            ...(typeof parsed.response_format === 'string' && parsed.response_format.trim()
-              ? { encoding: parsed.response_format.trim() }
-              : {}),
+            ...(encoding ? { encoding } : {}),
           }),
         });
         const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -2210,7 +2225,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
           const b64 = json.result?.audio ?? json.audio ?? '';
           return {
             body: b64 ? base64ToUint8(b64) : new Uint8Array(),
-            contentType: 'audio/mpeg',
+            contentType: speechContentType(encoding),
             upstreamOrigin: 'https://api.cloudflare.com',
             upstreamRequestId: res.headers.get('cf-ray'),
           };
@@ -2218,7 +2233,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
-          contentType: res.headers.get('content-type') || 'audio/mpeg',
+          contentType: res.headers.get('content-type') || speechContentType(encoding),
           upstreamOrigin: 'https://api.cloudflare.com',
           upstreamRequestId: res.headers.get('cf-ray'),
         };
@@ -2246,7 +2261,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
-          contentType: res.headers.get('content-type') || 'audio/wav',
+          contentType: res.headers.get('content-type') || speechContentType(responseFormat, 'audio/wav'),
           upstreamOrigin: 'https://api.groq.com',
           upstreamRequestId: res.headers.get('x-groq-id') ?? res.headers.get('x-request-id'),
         };
@@ -2270,18 +2285,17 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
             ? { reference_id: requestedVoice }
             : {}),
         };
+        const fallbackCt = speechContentType(format);
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${candidate.apiKey}`,
             model: upstreamModelId,
-            Accept: format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg',
+            Accept: fallbackCt,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify(fishBody),
         });
-        const fallbackCt =
-          format === 'wav' ? 'audio/wav' : format === 'opus' ? 'audio/opus' : 'audio/mpeg';
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
@@ -2314,7 +2328,7 @@ mediaRoute.post('/v1/audio/speech', async (c) => {
         return {
           body: new Uint8Array(await res.arrayBuffer()),
           passthrough: true,
-          contentType: res.headers.get('content-type') || 'audio/mpeg',
+          contentType: res.headers.get('content-type') || speechContentType(responseFormat),
           upstreamOrigin: 'https://vaaya.ai',
           upstreamRequestId: res.headers.get('x-request-id'),
         };

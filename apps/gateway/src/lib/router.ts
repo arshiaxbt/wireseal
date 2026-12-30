@@ -1115,8 +1115,7 @@ export function getEffectiveProviderSpeedScore(
 
 function sortProviderRoutesByFastest(
   candidates: readonly RouteCandidate[],
-  nowMs: number,
-  liveSpeedMapOverride?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
+  liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
   options?: {
     readonly preferredProvider?: UpstreamProviderId;
     readonly stickyProvider?: UpstreamProviderId;
@@ -1124,7 +1123,6 @@ function sortProviderRoutesByFastest(
   },
 ): RouteCandidate[] {
   if (candidates.length <= 1) return [...candidates];
-  const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
   const preferred = options?.preferredProvider;
   const sticky = options?.stickyProvider;
   const offloadOrder = options?.offloadModelOrder;
@@ -1133,6 +1131,8 @@ function sortProviderRoutesByFastest(
       if (a.route.provider === preferred && b.route.provider !== preferred) return -1;
       if (b.route.provider === preferred && a.route.provider !== preferred) return 1;
     }
+    const degraded = Number(a.healthState === 'degraded') - Number(b.healthState === 'degraded');
+    if (degraded) return degraded;
     if (sticky) {
       if (a.route.provider === sticky && b.route.provider !== sticky) return -1;
       if (b.route.provider === sticky && a.route.provider !== sticky) return 1;
@@ -1395,7 +1395,7 @@ function expandCandidatesForModel(options: {
   readonly isFallbackModel: boolean;
   readonly retryAtMs?: number;
   readonly nowMs?: number;
-  readonly liveSpeedMap?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
+  readonly liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
 }): {
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
@@ -1431,7 +1431,7 @@ function expandCandidatesForModel(options: {
     isFallbackModel,
     retryAtMs,
     nowMs = Date.now(),
-    liveSpeedMap: liveSpeedMapOverride,
+    liveSpeedMap,
   } = options;
 
   const candidates: RouteCandidate[] = [];
@@ -1531,7 +1531,6 @@ function expandCandidatesForModel(options: {
       const bZdr = b.privacyPolicy === 'zdr' ? 0 : 1;
       if (aZdr !== bZdr) return aZdr - bZdr;
     } else if (providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput') {
-      const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
       const aSpeed = getEffectiveProviderSpeedScore(a.provider, providerPrefs.sort, liveSpeedMap);
       const bSpeed = getEffectiveProviderSpeedScore(b.provider, providerPrefs.sort, liveSpeedMap);
       if (aSpeed !== bSpeed) return aSpeed - bSpeed;
@@ -1634,7 +1633,7 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
-    const estimatedTtftMs = liveSpeedMapOverride?.get(route.provider)?.p95TtftMs
+    const estimatedTtftMs = liveSpeedMap?.get(route.provider)?.p95TtftMs
       ?? routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
       ?? status?.legacySnapshot?.medianTtftMs;
     const candidatesBeforeRoute = candidates.length;
@@ -2072,8 +2071,10 @@ export async function planRouteExecution(options: {
     providerOutages,
     userCreds,
     cooldownMap,
-    preferredProvider: options.principal.preferredProvider,
-    providerPrefs,
+    // :fast supersedes a soft header hint, never a pinned provider or an
+    // explicit order. Sort once so expansion retains health priority.
+    preferredProvider: preferFast ? undefined : options.principal.preferredProvider,
+    providerPrefs: preferFast ? { ...providerPrefs, sort: 'latency' as const } : providerPrefs,
     precomputedOnlySet: onlyProviders,
     precomputedIgnoreSet: ignoredProviders,
     precomputedOrderIndexMap: orderIndexMap,
@@ -2170,10 +2171,7 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : res.candidates;
-        list.push(...stepCandidates);
+        list.push(...res.candidates);
       }
       return list;
     };
@@ -2335,7 +2333,7 @@ export async function planRouteExecution(options: {
           model: stepModel,
           status: statusMap.get(stepModel.id),
           healthEntry: healthSnapshot?.models[stepModel.id],
-          preferredProvider: step.provider ?? options.principal.preferredProvider,
+          preferredProvider: step.provider ?? expansion.preferredProvider,
           restrictProvider: step.provider,
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
@@ -2362,11 +2360,7 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each combo step when :fast is active, strictly preserving Step 1 -> Step 2 -> Step 3 priority
-        const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : res.candidates;
-        list.push(...stepCandidates);
+        list.push(...res.candidates);
       }
       return list;
     };
@@ -2564,16 +2558,12 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each model when :fast or live-speed wireseal/never-stop is active,
-        // preserving complexity tiering, semantic alias ranking, preferredProvider, and stickyProvider.
-        const modelCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : sortNeverStopByLiveSpeed
-            ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap, {
-                preferredProvider: options.principal.preferredProvider,
-                stickyProvider,
-              })
-            : res.candidates;
+        const modelCandidates = sortNeverStopByLiveSpeed && !preferFast
+          ? sortProviderRoutesByFastest(res.candidates, liveSpeedMap, {
+              preferredProvider: options.principal.preferredProvider,
+              stickyProvider,
+            })
+          : res.candidates;
         list.push(...modelCandidates);
       }
 
@@ -2601,7 +2591,6 @@ export async function planRouteExecution(options: {
         if (sortNeverStopByLiveSpeed && prioritizedOffload.length > 1) {
           prioritizedOffload = sortProviderRoutesByFastest(
             prioritizedOffload,
-            nowMs,
             liveSpeedMap,
             {
               preferredProvider: options.principal.preferredProvider,
@@ -2747,11 +2736,6 @@ export async function planRouteExecution(options: {
   });
 
   const primary = expandPrimary();
-  let primaryCandidates = [...primary.candidates];
-  if (preferFast && primaryCandidates.length > 1) {
-    primaryCandidates = sortProviderRoutesByFastest(primaryCandidates, nowMs, liveSpeedMap);
-  }
-
   let fallbackModelIds: string[] = [];
   let anyFallbackSkippedCooldown = false;
   let connectedZdr = primary.connectedZdr;
@@ -2801,9 +2785,7 @@ export async function planRouteExecution(options: {
               : Math.min(fallbackMinCooldownSeconds, fb.minCooldownSeconds);
         }
       }
-      let stepCandidates = preferFast
-        ? sortProviderRoutesByFastest(fb.candidates, nowMs, liveSpeedMap)
-        : fb.candidates;
+      let stepCandidates = fb.candidates;
       if (effectiveNeverStop) {
         // Prioritize routes on distinct upstream providers ahead of targetModel's primary pool so 402/429 hops providers immediately!
         stepCandidates = deprioritizeProviders(stepCandidates, targetProviderSet);
@@ -2856,7 +2838,7 @@ export async function planRouteExecution(options: {
     fallbackCandidates = expandFallbackCandidates();
   }
 
-  let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
+  let allCandidates: RouteCandidate[] = [...primary.candidates, ...fallbackCandidates];
   let preQueueWaitMs: number | undefined;
 
   const anyEffectiveCooldown =
@@ -2884,11 +2866,8 @@ export async function planRouteExecution(options: {
     preQueueWaitMs = computeMicroQueueWaitMs(combinedMinCooldownSeconds);
     const retryAtMs = nowMs + preQueueWaitMs;
     const retryPrimary = expandPrimary(retryAtMs).candidates;
-    const sortedPrimary = preferFast
-      ? sortProviderRoutesByFastest(retryPrimary, nowMs, liveSpeedMap)
-      : retryPrimary;
     const retryFallbacks = allowModelFailover ? expandFallbackCandidates(retryAtMs) : [];
-    allCandidates = [...sortedPrimary, ...retryFallbacks];
+    allCandidates = [...retryPrimary, ...retryFallbacks];
   }
 
   allCandidates = applyFallbackPreference(allCandidates);

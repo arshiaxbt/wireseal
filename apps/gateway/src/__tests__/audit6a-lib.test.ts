@@ -660,8 +660,8 @@ describe('route selection', () => {
     'preserves explicit throughput order under :fast on %s', async (model) => {
       const metrics = { observedCalls: 9, successRate: 1, rateLimit429Rate: 0, p95TtftMs: null };
       vi.spyOn(telemetry, 'getLiveProviderSpeedMap').mockResolvedValue(new Map([
-        ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10, compositeRankMs: 100 }],
-        ['runcrate', { ...metrics, provider: 'runcrate', p50TtftMs: 900, p50TokPerSec: 100, compositeRankMs: 900 }],
+        ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10 }],
+        ['runcrate', { ...metrics, provider: 'runcrate', p50TtftMs: 900, p50TokPerSec: 100 }],
       ] as const));
       const firstRoute = async (sort?: 'latency' | 'throughput') => {
         const plan = await planRouteExecution({

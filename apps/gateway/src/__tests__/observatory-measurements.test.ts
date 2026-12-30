@@ -8,6 +8,7 @@ import {
   getLiveTelemetrySnapshotForTests, KV_OBSERVATORY_TELEMETRY_KEY, recordLiveProviderObservation,
   resetLiveTelemetryForTests, type LiveTelemetryStorePayload,
 } from '../lib/live-telemetry.js';
+import { getEffectiveProviderSpeedScore } from '../lib/router.js';
 import { MockKVNamespace } from './helpers.js';
 
 const nowMs = Date.parse('2026-03-04T12:00:00Z');
@@ -158,6 +159,30 @@ describe('observatory measurement provenance', () => {
     });
     expect(snapshot.data_source).toBe('catalog-baseline');
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 1, 2])('retains static routing for %i measured first tokens after three successes', async count => {
+    for (let i = 0; i < 3; i++) {
+      await recordLiveProviderObservation({}, {
+        ...observation, provider: 'blockrun', quotaSource: 'zero-signup-cloud', ttftMs: i < count ? 25 : 0,
+        latencyMs: 65,
+      });
+    }
+    const scores = getWarmLiveProviderSpeedMapSync(nowMs);
+    expect(scores?.get('blockrun')).toMatchObject({ p50TtftMs: null, p95TtftMs: null, p50TokPerSec: null });
+    for (const sort of ['latency', 'throughput'] as const) {
+      expect(getEffectiveProviderSpeedScore('blockrun', sort, scores))
+        .toBe(getEffectiveProviderSpeedScore('blockrun', sort, null));
+    }
+  });
+
+  it('retains the failure penalty without a measured first token', async () => {
+    for (let i = 0; i < 3; i++) {
+      await recordLiveProviderObservation({}, { ...observation, status: 429, ttftMs: 0, latencyMs: 0 });
+    }
+    const scores = getWarmLiveProviderSpeedMapSync(nowMs);
+    expect(getEffectiveProviderSpeedScore('groq', 'latency', scores))
+      .toBeGreaterThan(getEffectiveProviderSpeedScore('groq', 'latency', null));
   });
 
   it('does not mix simulated activity into route health or measured traffic', async () => {

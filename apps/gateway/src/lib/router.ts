@@ -1104,12 +1104,13 @@ export function getEffectiveProviderSpeedScore(
     // never outrank verified high-throughput providers.
     return 1000 + staticRank * 20;
   }
-  if (live && live.observedCalls >= 3) {
-    return live.compositeRankMs;
-  }
-  // Unsampled latency fallback: top static fast providers (Groq/Cloudflare/Google) start around
-  // 480..720ms so a sluggish >1000ms sampled provider cannot permanently starve them.
-  return 400 + staticRank * 80;
+  // Never substitute total duration for an unobserved first token. Keep the
+  // reliability penalty even when all observations were failures.
+  const fallbackMs = 400 + staticRank * 80;
+  if (!live || live.observedCalls < 3) return fallbackMs;
+  const throughputBonus = live.p50TtftMs === null ? 0 : Math.min(350, (live.p50TokPerSec ?? 0) * 2);
+  const penalty = (1 - live.successRate) * 4000 + live.rateLimit429Rate * 3000;
+  return Math.max(10, Math.round((live.p50TtftMs ?? fallbackMs) - throughputBonus + penalty));
 }
 
 function sortProviderRoutesByFastest(

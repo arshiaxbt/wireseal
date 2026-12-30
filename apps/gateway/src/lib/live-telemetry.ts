@@ -70,8 +70,6 @@ export interface LiveProviderSpeedScore {
   readonly p50TtftMs: number | null;
   readonly p95TtftMs: number | null;
   readonly p50TokPerSec: number | null;
-  /** Lower is faster/more reliable for sorting. */
-  readonly compositeRankMs: number;
 }
 
 export interface ObservatoryProviderRow {
@@ -291,29 +289,18 @@ function computeProviderSpeedScore(
   const provider = provKey as UpstreamProviderId;
   const successRate = bucket.calls24h > 0 ? bucket.successes24h / bucket.calls24h : 0;
   const rateLimit429Rate = bucket.calls24h > 0 ? bucket.rateLimit429Count24h / bucket.calls24h : 0;
-  const sortedTtft = bucket.ttftSamplesMs
-    .filter((n) => Number.isFinite(n) && n >= 0)
-    .sort((a, b) => a - b);
-  const p50TtftMs = computePercentileSorted(sortedTtft, 50);
-  const p95TtftMs = computePercentileSorted(sortedTtft, 95);
-  const p50TokPerSec = computePercentile(bucket.tokPerSecSamples, 50);
-
-  // Lower compositeRankMs = better route for :fast and latency sort.
-  // Penalizes 429s and failures heavily so flaky-fast providers don't outrank reliable ones.
-  const baseMs = p50TtftMs ?? (bucket.calls24h > 0 ? bucket.totalLatencyMs / bucket.calls24h : 2500);
-  const throughputBonusMs = p50TokPerSec ? Math.min(350, p50TokPerSec * 2) : 0;
-  const reliabilityPenaltyMs = (1 - successRate) * 4000 + rateLimit429Rate * 3000;
-  const compositeRankMs = Math.max(10, Math.round(baseMs - throughputBonusMs + reliabilityPenaltyMs));
-
+  // Three calls are not necessarily three measurements. A stream may have no useful delta.
+  const positive = (n: number) => Number.isFinite(n) && n > 0;
+  const ttft = bucket.ttftSamplesMs.filter(positive).sort((a, b) => a - b);
+  const throughput = bucket.tokPerSecSamples.filter(positive).sort((a, b) => a - b);
   return {
     provider,
     observedCalls: bucket.calls24h,
     successRate,
     rateLimit429Rate,
-    p50TtftMs,
-    p95TtftMs,
-    p50TokPerSec,
-    compositeRankMs,
+    p50TtftMs: ttft.length >= 3 ? computePercentileSorted(ttft, 50) : null,
+    p95TtftMs: ttft.length >= 3 ? computePercentileSorted(ttft, 95) : null,
+    p50TokPerSec: throughput.length >= 3 ? computePercentileSorted(throughput, 50) : null,
   };
 }
 

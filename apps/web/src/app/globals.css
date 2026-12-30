@@ -261,6 +261,36 @@ html[dir="rtl"] .precision-row-header .text-end {
   animation: packetFlow 0.7s linear infinite;
 }
 
+.receipt-mark path {
+  --open-x: -7px;
+}
+
+.receipt-mark path + path {
+  --open-x: 7px;
+}
+
+.receipt-mark path[data-joined='false'] {
+  transform: translateX(var(--open-x));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes joinSeal {
+    from { transform: translateX(var(--open-x)); }
+  }
+
+  .receipt-mark path[data-joined='true'] {
+    animation: joinSeal 220ms var(--ease-out) both;
+  }
+
+  .receipt-mark path + path[data-joined='true'] {
+    animation-delay: 120ms;
+  }
+
+  .receipt-mark-closed {
+    animation: reducedFade 160ms var(--ease-out) 320ms both;
+  }
+}
+
 @keyframes sealBreathe {
   0%,
   100% {

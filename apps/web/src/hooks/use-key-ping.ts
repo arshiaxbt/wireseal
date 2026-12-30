@@ -26,6 +26,7 @@ interface GatewayPingState {
   readonly requestSha256?: string;
   readonly responseSha256?: string;
   readonly modelRequested?: string;
+  readonly modelRequestedHeader?: string | null;
   readonly code?: string;
   readonly error?: string;
   readonly needsProvider?: boolean;
@@ -129,6 +130,7 @@ export function useKeyPing(options: {
           receiptId: data.receiptId,
           signature: data.signature ?? null,
           modelRequested: (isFirstRequest && testModel) || data.modelRequested,
+          modelRequestedHeader: data.modelRequestedHeader,
           modelServed: data.modelServed,
           upstreamProvider: data.upstreamProvider,
           requireZdr: strictTest || data.zdrEnforced === true,

@@ -799,6 +799,7 @@ export async function verifyGatewayExchangeInBrowser(
     readonly receiptId: string;
     readonly signature: string | null;
     readonly modelRequested: string;
+    readonly modelRequestedHeader?: string | null;
     readonly modelServed?: string | null;
     readonly upstreamProvider?: string | null;
     readonly requireZdr: boolean;
@@ -811,6 +812,7 @@ export async function verifyGatewayExchangeInBrowser(
   if (!check.ok) return check;
   if (receipt.receiptId !== exchange.receiptId || receipt.stream ||
       receipt.modelRequested !== exchange.modelRequested ||
+      (exchange.modelRequestedHeader != null && receipt.modelRequested !== exchange.modelRequestedHeader) ||
       (exchange.modelServed != null && receipt.modelServed !== exchange.modelServed) ||
       (exchange.upstreamProvider != null && receipt.upstreamProvider !== exchange.upstreamProvider) ||
       (exchange.signature !== null && receipt.signature !== exchange.signature)) {

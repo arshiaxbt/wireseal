@@ -1096,7 +1096,7 @@ describe('First key and test request', () => {
     expect(requests[0]?.zdrOnly).toBe(true);
   });
 
-  it.each(['valid', 'body', 'provider', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
+  it.each(['valid', 'body', 'provider', 'requested header', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
     const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
     const pair = await generateEd25519KeyPair();
     const publicKey = await exportPublicJwk(pair.publicKey, 'fixture');
@@ -1112,6 +1112,7 @@ describe('First key and test request', () => {
     const gateway = {
       connected: true, modelRequested: model, modelServed: receipt.modelServed, latencyMs: 123,
       upstreamProvider: mode === 'provider' ? 'other' : receipt.upstreamProvider,
+      modelRequestedHeader: mode === 'requested header' ? 'other' : model,
       signature: receipt.signature, receiptId: receipt.receiptId, zdrEnforced: true,
       requestSha256: receipt.requestSha256, responseSha256: mode === 'body' ? await sha256Hex('other') : receipt.responseSha256,
     };

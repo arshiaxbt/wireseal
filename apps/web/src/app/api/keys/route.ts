@@ -304,7 +304,8 @@ async function executeGatewayPingCall(options: {
   // Capture the exact bytes of this attempt, including provider whitespace.
   const [requestSha256, responseSha256] = await Promise.all([sha256Hex(body), sha256Hex(rawResponseBody)]);
   return { res, latencyMs, rawJson, exchange: {
-    modelRequested: options.model, signature: res.headers.get(WIRESEAL_HEADERS.SIGNATURE),
+    modelRequested: options.model, modelRequestedHeader: res.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED),
+    signature: res.headers.get(WIRESEAL_HEADERS.SIGNATURE),
     requestSha256, responseSha256,
   } };
 }

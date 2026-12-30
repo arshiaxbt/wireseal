@@ -2410,6 +2410,7 @@ export function ConnectGuide() {
         receiptId: reply.lookupId,
         signature: wireHeaders.signature,
         modelRequested: smokeModelId,
+        modelRequestedHeader: wireHeaders.modelRequested,
         modelServed: wireHeaders.modelServed,
         upstreamProvider: wireHeaders.upstreamProvider,
         requestBody,

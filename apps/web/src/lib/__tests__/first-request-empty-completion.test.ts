@@ -138,6 +138,7 @@ describe('First Verified Request empty-completion regression', () => {
       sent = String(init?.body);
       return new Response(reply, { headers: {
         [WIRESEAL_HEADERS.RECEIPT_ID]: id, [WIRESEAL_HEADERS.SIGNATURE]: 'fixture',
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: 'wireseal/fast',
       } });
     });
     vi.stubGlobal('fetch', gateway);
@@ -146,6 +147,7 @@ describe('First Verified Request empty-completion regression', () => {
     const body = await response.text();
     expect(JSON.parse(body)).toMatchObject({
       connected: true, receiptId: id, modelRequested: model, signature: 'fixture',
+      modelRequestedHeader: 'wireseal/fast',
       requestSha256: await sha256Hex(sent), responseSha256: await sha256Hex(reply),
     });
     expect(gateway).toHaveBeenCalledOnce();

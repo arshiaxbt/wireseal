@@ -345,7 +345,7 @@ it('requires a ZDR acknowledgement for a strict browser request', async () => {
   expect(successful()).toBe(false);
 });
 
-it.each(['none', 'id', 'signature', 'request', 'response', 'privacy', 'model', 'served', 'provider'])(
+it.each(['none', 'id', 'signature', 'request', 'response', 'privacy', 'model', 'requested header', 'served', 'provider'])(
   'checks a signed receipt against this call, including exact JSON bytes (mismatch %s)',
   async (mismatch) => {
     const pair = await generateEd25519KeyPair();
@@ -370,6 +370,7 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy', 'model', '
       return new Response(completion, { headers: {
         [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId,
         [WIRESEAL_HEADERS.SIGNATURE]: mismatch === 'signature' ? 'mismatch' : receipt.signature,
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: mismatch === 'requested header' ? 'other' : receipt.modelRequested,
         [WIRESEAL_HEADERS.MODEL_SERVED]: mismatch === 'served' ? 'other' : receipt.modelServed,
         [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: mismatch === 'provider' ? 'other' : receipt.upstreamProvider,
         [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true',

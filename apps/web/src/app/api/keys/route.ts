@@ -42,7 +42,7 @@ import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
 import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
-import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { gatewayRetrySeconds, parseGatewayTestReply } from '@/lib/gateway-test';
 import { selectCompatiblePingModel } from '@/lib/gateway-ping-model';
 import {
   API_KEY_SCOPE_PRESETS,
@@ -287,11 +287,7 @@ async function executeGatewayPingCall(options: {
         { status: 502, headers: { 'Content-Type': 'application/json' } },
       ),
       latencyMs: Math.max(1, Date.now() - startedAt),
-      rawJson: {
-        content: null,
-        hasEmptyChoice: false,
-        error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
-      },
+      rawJson: parseGatewayTestReply({ error: 'Gateway redirect blocked for key safety.' }),
     };
   }
   let payload: unknown;
@@ -300,7 +296,7 @@ async function executeGatewayPingCall(options: {
   } catch {
     // A non-JSON success is rejected by the same completion check as an empty reply.
   }
-  const rawJson = parseGatewayTestReply(payload);
+  const rawJson = parseGatewayTestReply(payload, res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY));
   const latencyMs = Math.max(1, Date.now() - startedAt);
   if (!res.ok || !rawJson.content || !res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)) {
     return { res, latencyMs, rawJson };
@@ -634,7 +630,7 @@ async function handlePost(request: Request) {
           connected: false,
           code: 'no_connected_providers',
           error: zdrOnly
-            ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider (or disable ZDR-Only) before running a live Gateway test ping.'
+            ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider before running a live Gateway test ping.'
             : 'All zero-signup pools are disabled and no free provider credentials are connected yet. Enable a zero-signup pool or connect a $0.00 provider below.',
         },
         { status: zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
@@ -764,7 +760,7 @@ async function handlePost(request: Request) {
       // reasoning model returned HTTP 200 with empty visible content, transparently retry
       // with a compatible alternate model and higher token headroom.
       const emptySuccess = isFirstRequest && attempt.res.ok && attempt.rawJson.hasEmptyChoice;
-      if (!selectedModel && (!attempt.res.ok || emptySuccess)) {
+      if (!selectedModel && attempt.rawJson.error?.code !== 'invalid_tool_arguments' && (!attempt.res.ok || emptySuccess)) {
         const errCode = attempt.rawJson.error?.code;
         const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
         if (emptySuccess) {
@@ -797,7 +793,7 @@ async function handlePost(request: Request) {
             // empty visible content on HTTP 200, retry once with 1024 tokens on an alternate model.
             if (
               (!attempt.res.ok && isOutputTokenLimitError(attempt.res.status, attempt.rawJson)) ||
-              (attempt.res.ok && !attempt.rawJson.content)
+              (attempt.res.ok && attempt.rawJson.hasEmptyChoice)
             ) {
               const altModel = selectCompatiblePingModel(
                 activeProviderIds,
@@ -817,7 +813,9 @@ async function handlePost(request: Request) {
         }
       }
 
-      if (!attempt.res.ok) {
+      const failure = attempt.rawJson.error;
+      if (!attempt.res.ok || failure?.code) {
+        const retry = gatewayRetrySeconds(attempt.res.headers, failure?.retryAfter);
         const rawErrMsg =
           attempt.rawJson.error?.message ?? `Gateway test ping failed (HTTP ${attempt.res.status}).`;
         const errMsg = scrubSecretFromText(rawErrMsg, bearerKey, parsed.data.apiKey);
@@ -825,9 +823,13 @@ async function handlePost(request: Request) {
           {
             connected: false,
             latencyMs: attempt.latencyMs,
+            code: failure?.code,
             error: errMsg,
           },
-          { status: attempt.res.status >= 400 && attempt.res.status < 600 ? attempt.res.status : 502, headers: { 'Cache-Control': 'no-store' } },
+          {
+            status: attempt.res.status >= 400 && attempt.res.status < 600 ? attempt.res.status : 502,
+            headers: { 'Cache-Control': 'no-store', ...(retry !== undefined && { 'Retry-After': String(retry) }) },
+          },
         );
       }
 
@@ -853,7 +855,7 @@ async function handlePost(request: Request) {
       // The first-call UI checks the receipt asynchronously once the reply is visible.
       if (!isFirstRequest && receiptId && !request.signal.aborted) {
         const lookup = new AbortController();
-        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - attempt.latencyMs);
+        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - Math.max(0, Date.now() - startedAt));
         if (remaining > 0) {
           try {
             persistedReceipt = await resolveWithTimeout(

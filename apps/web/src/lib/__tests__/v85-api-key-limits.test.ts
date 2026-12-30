@@ -424,9 +424,16 @@ describe('Virtual API Key Anti-Abuse Limits', () => {
     });
 
     it('keeps the successful response and verification link if receipt storage stalls', async () => {
-      mockReceiptRead.mockReturnValueOnce(new Promise<never>(() => {}));
+      const lookup = Promise.withResolvers<void>();
+      mockReceiptRead.mockImplementationOnce(() => {
+        lookup.resolve();
+        return new Promise<never>(() => {});
+      });
       const receiptId = crypto.randomUUID();
       const { result } = await start(async () => complete({ [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId }));
+      // Real Web Crypto digests may finish after advancing a fake clock.
+      await Promise.race([lookup.promise, result]);
+      expect(mockReceiptRead).toHaveBeenCalledWith(receiptId, expect.any(AbortSignal));
       await vi.advanceTimersByTimeAsync(1_000);
       const response = await settled(result);
       expect(response?.status).toBe(200);

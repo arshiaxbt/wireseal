@@ -88,6 +88,34 @@ describe('First Verified Request empty-completion regression', () => {
     const response = await firstCall({ model });
     expect(response.status).toBe(422);
     expect(calls).toEqual([{ model, strict: 'true', fallback: false }]);
+    expect(await response.json()).toMatchObject({ connected: false, code: 'zdr_route_unavailable' });
+  });
+
+  it.each([
+    [429, 'user_rpm_exceeded', '12', 3, '12', undefined],
+    [429, 'untrusted code', null, 8, '8', undefined],
+    [429, 'untrusted code', 'tomorrow', -2, null, undefined],
+    [503, 'quota_coordinator_unavailable', '1', null, '1', 'quota_coordinator_unavailable'],
+    [400, 'user_credential_required', null, null, null, 'user_credential_required'],
+  ] as const)('forwards only setup failure details (%s %s %s)', async (status, code, retry, seconds, expected, known) => {
+    vi.stubGlobal('fetch', async () => Response.json({ error: { code, retry_after: seconds } }, {
+      status, headers: retry ? { 'Retry-After': retry } : {},
+    }));
+    const response = await firstCall({ model: 'wireseal/auto-code' });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Retry-After')).toBe(expected);
+    expect((await response.json()).code).toBe(known);
+  });
+
+  it('does not retry or report a connection for a malformed tool call even with a text reply', async () => {
+    const gateway = vi.fn(async () => Response.json({ choices: [{ message: { content: 'Connected.' } }] }, {
+      headers: { [WIRESEAL_HEADERS.TOOL_SAFETY]: 'malformed-json' },
+    }));
+    vi.stubGlobal('fetch', gateway);
+    const response = await firstCall();
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ connected: false, code: 'invalid_tool_arguments' });
+    expect(gateway).toHaveBeenCalledOnce();
   });
 
   it('returns the final exchange hashes without echoing bodies or waiting for receipt storage', async () => {

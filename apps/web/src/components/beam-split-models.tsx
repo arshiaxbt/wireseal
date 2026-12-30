@@ -6,7 +6,7 @@ import { Accordion } from './animated-panels';
 import * as React from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -2639,7 +2639,7 @@ export function BeamSplitModels() {
     </>
   );
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <div className={cn(workspaceLayout, '@container/catalog space-y-0 pb-6')}>
         <div className="mb-6 space-y-3">
           <WorkspaceHeaderStrip
@@ -4014,6 +4014,6 @@ export function BeamSplitModels() {
           onClose={() => setChainOpen(false)}
         />
       )}
-    </>
+    </MotionConfig>
   );
 }

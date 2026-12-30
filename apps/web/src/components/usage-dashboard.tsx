@@ -593,7 +593,7 @@ export function UsageDashboard({
   const telemetry = matchesWindow(snapshot, days) ? snapshot : null;
   const hydrated = revision === 0 && refreshSignal === 0 && matchesWindow(initialTelemetry, days)
     ? initialTelemetry : null;
-  const [loading, setLoading] = React.useState(false);
+  const [loading, setLoading] = React.useState(() => !hydrated);
   const [loadError, setLoadError] = React.useState(false);
   const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
   const [focusedIdx, setFocusedIdx] = React.useState<number | null>(null);
@@ -615,13 +615,15 @@ export function UsageDashboard({
 
   const fetchKey = `${days}:${revision}:${refreshSignal}`;
   const [prevFetchKey, setPrevFetchKey] = React.useState(fetchKey);
-  if (prevFetchKey !== fetchKey) {
+  const [prevHydrated, setPrevHydrated] = React.useState(hydrated);
+  if (prevFetchKey !== fetchKey || prevHydrated !== hydrated) {
     setPrevFetchKey(fetchKey);
+    setPrevHydrated(hydrated);
     setLoadError(false);
     if (hydrated) {
       setSnapshot(hydrated);
       setLoading(false);
-    } else {
+    } else if (prevFetchKey !== fetchKey) {
       setLoading(true);
     }
   }

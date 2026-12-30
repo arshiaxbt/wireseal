@@ -1,13 +1,10 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Popover } from './animated-panels';
 import { pageWidth } from '@/lib/page-layout';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import * as React from 'react';
 import Link from 'next/link';
-import { LayoutGroup, MotionConfig, motion, useReducedMotion } from 'motion/react';
-import { SPRING_CONTROL } from '@/lib/motion';
 import {
   Activity,
   ChevronRight,
@@ -77,7 +74,6 @@ export function AppShellFrame({
 }) {
   const { githubRepoUrl, themePreference, cycleTheme, setPaletteOpen } = useWiresealCore();
   const { locale, setLocale, t } = useI18n();
-  const reduceMotion = useReducedMotion();
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
   const [mobileLangOpen, setMobileLangOpen] = React.useState(false);
@@ -298,7 +294,6 @@ export function AppShellFrame({
   );
 
   return (
-    <MotionConfig reducedMotion="user">
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
       {/* Desktop S3 Precision Rail (64px ↔ 228px Edge-Handle Expandable Dock, instant workspace geometry) */}
       <aside
@@ -389,21 +384,18 @@ export function AppShellFrame({
             )}
           </div>
 
-          <LayoutGroup id="desktop-rail">
-            <nav aria-label="Main routes" className="relative flex flex-col gap-1">
-              {navItems.map((item, idx) => {
-                const Icon = item.icon;
-                const isActive = idx === activeNavIndex;
-                return (
-                  <div key={item.href} className="rail-item relative flex items-center">
-                    {isActive && (
-                      <motion.span
-                        layoutId="desktop-rail-active"
-                        transition={reduceMotion ? { duration: 0 } : SPRING_CONTROL}
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified"
-                      />
-                    )}
+          <nav aria-label="Main routes" className="relative flex flex-col gap-1">
+            {navItems.map((item, idx) => {
+              const Icon = item.icon;
+              const isActive = idx === activeNavIndex;
+              return (
+                <div key={item.href} className="rail-item relative flex items-center">
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -start-[10px] top-2 bottom-2 w-[2.5px] rounded-e-full bg-verified transition-opacity duration-150 motion-reduce:transition-none"
+                    />
+                  )}
                     <Link
                       href={localizePath(item.href, locale)}
                       prefetch={false}
@@ -479,38 +471,38 @@ export function AppShellFrame({
                     {t.nav.more}
                   </span>
                 )}
-                <Popover
-                  open={moreMenuOpen}
-                  role="menu"
-                  aria-label={t.nav.more}
-                  className="absolute start-full top-0 z-50 ms-2 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
-                >
-                  {moreItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
-                    return (
-                      <Link
-                        key={item.href}
-                        href={localizePath(item.href, locale)}
-                        prefetch={false}
-                        role="menuitem"
-                        onClick={() => setMoreMenuOpen(false)}
-                        className={cn(
-                          'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
-                          active
-                            ? 'bg-surface font-semibold text-verified'
-                            : 'text-foreground hover:bg-surface-hover',
-                        )}
-                      >
-                        <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                        <span className="truncate">{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                </Popover>
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label={t.nav.more}
+                    className="ws-popover-in absolute start-full top-0 z-50 ms-2 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+                  >
+                    {moreItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
+                      return (
+                        <Link
+                          key={item.href}
+                          href={localizePath(item.href, locale)}
+                          prefetch={false}
+                          role="menuitem"
+                          onClick={() => setMoreMenuOpen(false)}
+                          className={cn(
+                            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                            active
+                              ? 'bg-surface font-semibold text-verified'
+                              : 'text-foreground hover:bg-surface-hover',
+                          )}
+                        >
+                          <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                          <span className="truncate">{item.label}</span>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </nav>
-          </LayoutGroup>
         </div>
 
         {/* Bottom Utility Stack */}
@@ -600,45 +592,46 @@ export function AppShellFrame({
                 {t.nav.language}: {LOCALE_META[locale].nativeName}
               </span>
             )}
-            <Popover
-              open={langMenuOpen}
-              role="menu"
-              aria-label={t.nav.language}
-              className="absolute bottom-0 start-full z-50 ms-2 grid w-64 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
-            >
-              {SUPPORTED_LOCALES.map((code, idx) => {
-                const meta = LOCALE_META[code];
-                const active = code === locale;
-                return (
-                  <button
-                    key={code}
-                    ref={(el) => {
-                      langOptionRefs.current[idx] = el;
-                    }}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onKeyDown={(e) => handleLangOptionKeyDown(e, idx)}
-                    onClick={() => {
-                      setLocale(code);
-                      setLangMenuOpen(false);
-                      langTriggerRef.current?.focus();
-                    }}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
-                      active
-                        ? 'bg-primary font-semibold text-primary-foreground'
-                        : 'text-foreground hover:bg-surface-hover',
-                    )}
-                  >
-                    <span className="truncate">{meta.nativeName}</span>
-                    <span className="shrink-0 font-mono text-[10px] opacity-80">
-                      {meta.shortLabel}
-                    </span>
-                  </button>
-                );
-              })}
-            </Popover>
+            {langMenuOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.language}
+                className="ws-popover-in absolute bottom-0 start-full z-50 ms-2 grid w-64 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+              >
+                {SUPPORTED_LOCALES.map((code, idx) => {
+                  const meta = LOCALE_META[code];
+                  const active = code === locale;
+                  return (
+                    <button
+                      key={code}
+                      ref={(el) => {
+                        langOptionRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onKeyDown={(e) => handleLangOptionKeyDown(e, idx)}
+                      onClick={() => {
+                        setLocale(code);
+                        setLangMenuOpen(false);
+                        langTriggerRef.current?.focus();
+                      }}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
+                        active
+                          ? 'bg-primary font-semibold text-primary-foreground'
+                          : 'text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-80">
+                        {meta.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="rail-item relative flex items-center">
@@ -707,51 +700,52 @@ export function AppShellFrame({
               <MoreHorizontal className="size-3.5 shrink-0" aria-hidden="true" />
               <span>{t.nav.more}</span>
             </button>
-            <Popover
-              open={mobileMoreOpen}
-              role="menu"
-              aria-label={t.nav.more}
-              className="absolute end-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
-            >
-              {moreItems.map((item) => {
-                const Icon = item.icon;
-                const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
-                return (
-                  <Link
-                    key={item.href}
-                    href={localizePath(item.href, locale)}
-                    prefetch={false}
-                    role="menuitem"
-                    onClick={() => setMobileMoreOpen(false)}
-                    className={cn(
-                      'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
-                      active
-                        ? 'bg-surface font-semibold text-verified'
-                        : 'text-foreground hover:bg-surface-hover',
-                    )}
-                  >
-                    <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                    <span className="truncate">{item.label}</span>
-                  </Link>
-                );
-              })}
-              <div className="my-1 border-t border-border/70" />
-              <Link
-                href={localizePath('/status', locale)}
-                prefetch={false}
-                role="menuitem"
-                onClick={() => setMobileMoreOpen(false)}
-                className={cn(
-                  'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
-                  isStatusActive
-                    ? 'bg-surface font-semibold text-verified'
-                    : 'text-foreground hover:bg-surface-hover',
-                )}
+            {mobileMoreOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.more}
+                className="ws-popover-in absolute end-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
               >
-                <Activity className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
-                <span className="truncate">{t.nav.status}</span>
-              </Link>
-            </Popover>
+                {moreItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = basePath === item.href || basePath.startsWith(`${item.href}/`);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={localizePath(item.href, locale)}
+                      prefetch={false}
+                      role="menuitem"
+                      onClick={() => setMobileMoreOpen(false)}
+                      className={cn(
+                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                        active
+                          ? 'bg-surface font-semibold text-verified'
+                          : 'text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      <Icon className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                      <span className="truncate">{item.label}</span>
+                    </Link>
+                  );
+                })}
+                <div className="my-1 border-t border-border/70" />
+                <Link
+                  href={localizePath('/status', locale)}
+                  prefetch={false}
+                  role="menuitem"
+                  onClick={() => setMobileMoreOpen(false)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    isStatusActive
+                      ? 'bg-surface font-semibold text-verified'
+                      : 'text-foreground hover:bg-surface-hover',
+                  )}
+                >
+                  <Activity className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                  <span className="truncate">{t.nav.status}</span>
+                </Link>
+              </div>
+            )}
           </div>
 
           <div ref={mobileLangRef} className="relative">
@@ -766,41 +760,42 @@ export function AppShellFrame({
             >
               {LOCALE_META[locale].shortLabel}
             </button>
-            <Popover
-              open={mobileLangOpen}
-              role="menu"
-              aria-label={t.nav.language}
-              className="absolute end-0 top-full z-50 mt-1.5 grid w-60 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
-            >
-              {SUPPORTED_LOCALES.map((code) => {
-                const meta = LOCALE_META[code];
-                const active = code === locale;
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => {
-                      setLocale(code);
-                      setMobileLangOpen(false);
-                      mobileLangTriggerRef.current?.focus();
-                    }}
-                    className={cn(
-                      'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
-                      active
-                        ? 'bg-primary font-semibold text-primary-foreground'
-                        : 'text-foreground hover:bg-surface-hover',
-                    )}
-                  >
-                    <span className="truncate">{meta.nativeName}</span>
-                    <span className="shrink-0 font-mono text-[10px] opacity-80">
-                      {meta.shortLabel}
-                    </span>
-                  </button>
-                );
-              })}
-            </Popover>
+            {mobileLangOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.language}
+                className="ws-popover-in absolute end-0 top-full z-50 mt-1.5 grid w-60 grid-cols-2 gap-1 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
+              >
+                {SUPPORTED_LOCALES.map((code) => {
+                  const meta = LOCALE_META[code];
+                  const active = code === locale;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setLocale(code);
+                        setMobileLangOpen(false);
+                        mobileLangTriggerRef.current?.focus();
+                      }}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2 py-1.5 text-start text-xs transition-colors',
+                        active
+                          ? 'bg-primary font-semibold text-primary-foreground'
+                          : 'text-foreground hover:bg-surface-hover',
+                      )}
+                    >
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-80">
+                        {meta.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <button
@@ -981,41 +976,36 @@ export function AppShellFrame({
         style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
         className="fixed inset-x-0 bottom-0 z-30 grid h-[var(--mobile-nav-height)] grid-cols-5 items-stretch border-t border-border bg-rail/95 backdrop-blur-2xl md:hidden"
       >
-        <LayoutGroup id="mobile-nav-indicator">
-          {navItems.map((item, idx) => {
-            const Icon = item.icon;
-            const isActive = idx === activeNavIndex;
-            return (
-              <Link
-                key={item.href}
-                href={localizePath(item.href, locale)}
-                prefetch={false}
-                aria-current={isActive ? 'page' : undefined}
-                className={cn(
-                  'relative flex min-h-[56px] w-full flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium leading-none whitespace-nowrap instrument-press',
-                  isActive ? 'text-foreground' : 'text-muted-foreground',
-                )}
-              >
-                {isActive && (
-                  <motion.span
-                    layoutId="mobile-nav-active-pill"
-                    aria-hidden="true"
-                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                    className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-verified"
-                  />
-                )}
-                <Icon
-                  className={cn('size-[18px] shrink-0', isActive && 'text-verified')}
+        {navItems.map((item, idx) => {
+          const Icon = item.icon;
+          const isActive = idx === activeNavIndex;
+          return (
+            <Link
+              key={item.href}
+              href={localizePath(item.href, locale)}
+              prefetch={false}
+              aria-current={isActive ? 'page' : undefined}
+              className={cn(
+                'relative flex min-h-[56px] w-full flex-col items-center justify-center gap-1 px-1 py-1.5 text-[11px] font-medium leading-none whitespace-nowrap instrument-press',
+                isActive ? 'text-foreground' : 'text-muted-foreground',
+              )}
+            >
+              {isActive && (
+                <span
                   aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-3 top-0 h-[2px] rounded-b-full bg-verified transition-opacity duration-150 motion-reduce:transition-none"
                 />
-                <span className="max-w-full truncate">{item.label}</span>
-              </Link>
-            );
-          })}
-        </LayoutGroup>
+              )}
+              <Icon
+                className={cn('size-[18px] shrink-0', isActive && 'text-verified')}
+                aria-hidden="true"
+              />
+              <span className="max-w-full truncate">{item.label}</span>
+            </Link>
+          );
+        })}
       </nav>
     </div>
-    </MotionConfig>
   );
 }
 

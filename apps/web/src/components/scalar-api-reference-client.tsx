@@ -15,6 +15,7 @@ interface JsonSchema {
   readonly description?: string;
   readonly enum?: readonly unknown[];
   readonly example?: unknown;
+  readonly examples?: readonly unknown[];
   readonly default?: unknown;
   readonly $ref?: string;
   readonly properties?: Readonly<Record<string, JsonSchema>>;
@@ -25,6 +26,15 @@ interface JsonSchema {
 }
 
 interface OpenApiParameter {
+  readonly $ref?: string;
+  readonly name?: string;
+  readonly in?: string;
+  readonly required?: boolean;
+  readonly description?: string;
+  readonly schema?: JsonSchema;
+}
+
+interface ResolvedOpenApiParameter {
   readonly name: string;
   readonly in: string;
   readonly required?: boolean;
@@ -32,49 +42,118 @@ interface OpenApiParameter {
   readonly schema?: JsonSchema;
 }
 
+interface OpenApiServer {
+  readonly url: string;
+  readonly description?: string;
+}
+
 interface OpenApiMediaType {
   readonly schema?: JsonSchema;
   readonly example?: unknown;
+  readonly examples?: Readonly<Record<string, { readonly value?: unknown }>>;
 }
 
-interface OpenApiOperation {
+interface OpenApiResponseObject {
+  readonly description?: string;
+  readonly content?: Readonly<Record<string, OpenApiMediaType>>;
+}
+
+export interface OpenApiOperation {
   readonly method: string;
   readonly path: string;
+  readonly baseUrl?: string;
   readonly summary?: string;
   readonly description?: string;
   readonly tags: readonly string[];
-  readonly parameters?: readonly OpenApiParameter[];
+  readonly parameters?: readonly ResolvedOpenApiParameter[];
   readonly requestBody?: {
     readonly required?: boolean;
     readonly content?: Readonly<Record<string, OpenApiMediaType>>;
   };
-  readonly responses?: Readonly<
-    Record<
-      string,
-      {
-        readonly description?: string;
-        readonly content?: Readonly<Record<string, OpenApiMediaType>>;
-      }
-    >
-  >;
+  readonly responses?: Readonly<Record<string, OpenApiResponseObject | null | undefined>>;
 }
 
-interface OpenApiSpec {
+export interface OpenApiSpec {
   readonly info?: { readonly title?: string; readonly version?: string; readonly description?: string };
-  readonly servers?: ReadonlyArray<{ readonly url: string; readonly description?: string }>;
+  readonly servers?: readonly OpenApiServer[];
   readonly paths?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
-  readonly components?: { readonly schemas?: Readonly<Record<string, JsonSchema>> };
+  readonly components?: {
+    readonly schemas?: Readonly<Record<string, JsonSchema>>;
+    readonly parameters?: Readonly<Record<string, OpenApiParameter>>;
+  };
 }
 
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options']);
+const DEFAULT_OPENAPI_BASE_URL = 'https://api.wireseal.dev';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function decodeJsonPointerToken(raw: string): string {
+  return raw.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function firstServerUrl(raw: unknown): string | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const first = raw[0] as { readonly url?: unknown } | undefined;
+  return first && typeof first.url === 'string' && first.url.trim().length > 0
+    ? first.url.trim()
+    : undefined;
+}
 
 function resolveRef(spec: OpenApiSpec, schema: JsonSchema | undefined, depth = 0): JsonSchema | undefined {
   if (!schema || depth > 5) return schema;
   if (!schema.$ref) return schema;
   const match = /^#\/components\/schemas\/(.+)$/.exec(schema.$ref);
   if (!match?.[1]) return schema;
-  const key = match[1].replace(/~1/g, '/').replace(/~0/g, '~');
-  return resolveRef(spec, spec.components?.schemas?.[key], depth + 1) ?? schema;
+  const schemas = spec.components?.schemas;
+  const key = decodeJsonPointerToken(match[1]);
+  if (!schemas || !Object.hasOwn(schemas, key)) return schema;
+  return resolveRef(spec, schemas[key], depth + 1) ?? schema;
+}
+
+export function resolveOpenApiParameter(
+  spec: OpenApiSpec,
+  raw: OpenApiParameter | undefined,
+  depth = 0,
+): ResolvedOpenApiParameter | null {
+  if (!raw || typeof raw !== 'object' || depth > 5) return null;
+  if (typeof raw.$ref === 'string') {
+    const match = /^#\/components\/parameters\/(.+)$/.exec(raw.$ref);
+    if (!match?.[1]) return null;
+    const params = spec.components?.parameters;
+    const key = decodeJsonPointerToken(match[1]);
+    if (!params || !Object.hasOwn(params, key)) return null;
+    return resolveOpenApiParameter(spec, params[key], depth + 1);
+  }
+  if (typeof raw.name !== 'string' || !raw.name || typeof raw.in !== 'string' || !raw.in) {
+    return null;
+  }
+  return {
+    name: raw.name,
+    in: raw.in,
+    required: raw.required,
+    description: raw.description,
+    schema: raw.schema,
+  };
+}
+
+function mergeParameters(
+  spec: OpenApiSpec,
+  pathLevel: unknown,
+  opLevel: unknown,
+): ResolvedOpenApiParameter[] {
+  const byKey = new Map<string, ResolvedOpenApiParameter>();
+  for (const list of [pathLevel, opLevel]) {
+    if (!Array.isArray(list)) continue;
+    for (const raw of list) {
+      const resolved = resolveOpenApiParameter(spec, raw as OpenApiParameter | undefined);
+      if (!resolved) continue;
+      byKey.set(`${resolved.in}:${resolved.name}`, resolved);
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 function summarizeSchema(spec: OpenApiSpec, raw: JsonSchema | undefined, depth = 0): string {
@@ -102,27 +181,30 @@ function summarizeSchema(spec: OpenApiSpec, raw: JsonSchema | undefined, depth =
   return type ? (schema.format ? `${type}(${schema.format})` : type) : 'object';
 }
 
-function buildSampleValue(spec: OpenApiSpec, raw: JsonSchema | undefined, depth = 0): unknown {
+export function buildOpenApiSampleValue(spec: OpenApiSpec, raw: JsonSchema | undefined, depth = 0): unknown {
   if (depth > 3) return null;
   const schema = resolveRef(spec, raw, depth);
   if (!schema) return {};
   if (schema.example !== undefined) return schema.example;
+  if (Array.isArray(schema.examples) && schema.examples.length > 0 && schema.examples[0] !== undefined) {
+    return schema.examples[0];
+  }
   if (schema.default !== undefined) return schema.default;
   if (schema.enum && schema.enum.length > 0) return schema.enum[0];
-  if (schema.oneOf?.[0]) return buildSampleValue(spec, schema.oneOf[0], depth + 1);
-  if (schema.anyOf?.[0]) return buildSampleValue(spec, schema.anyOf[0], depth + 1);
+  if (schema.oneOf?.[0]) return buildOpenApiSampleValue(spec, schema.oneOf[0], depth + 1);
+  if (schema.anyOf?.[0]) return buildOpenApiSampleValue(spec, schema.anyOf[0], depth + 1);
   const t = Array.isArray(schema.type) ? schema.type[0] : schema.type;
   if (t === 'string') return 'string';
   if (t === 'integer' || t === 'number') return 0;
   if (t === 'boolean') return true;
-  if (t === 'array') return [buildSampleValue(spec, schema.items, depth + 1)];
+  if (t === 'array') return [buildOpenApiSampleValue(spec, schema.items, depth + 1)];
   if (t === 'object' || schema.properties) {
     const out: Record<string, unknown> = {};
     const entries = Object.entries(schema.properties ?? {}).slice(0, 8);
     const req = new Set(schema.required ?? []);
     for (const [k, v] of entries) {
       if (req.size === 0 || req.has(k) || Object.keys(out).length < 4) {
-        out[k] = buildSampleValue(spec, v, depth + 1);
+        out[k] = buildOpenApiSampleValue(spec, v, depth + 1);
       }
     }
     return out;
@@ -130,17 +212,74 @@ function buildSampleValue(spec: OpenApiSpec, raw: JsonSchema | undefined, depth 
   return {};
 }
 
-function buildCurl(baseUrl: string, op: OpenApiOperation, spec: OpenApiSpec): string {
-  const url = `${baseUrl.replace(/\/+$/, '')}${op.path}`;
+export function buildOpenApiCurl(baseUrl: string, op: OpenApiOperation, spec: OpenApiSpec): string {
+  const effectiveBase = (op.baseUrl ?? baseUrl).replace(/\/+$/, '');
+  const url = `${effectiveBase}${op.path}`;
   const lines = [`curl -sS -X ${op.method} "${url}"`];
   const jsonBody = op.requestBody?.content?.['application/json'];
   if (jsonBody) {
     lines.push('  -H "Authorization: Bearer $WIRESEAL_API_KEY"');
     lines.push('  -H "Content-Type: application/json"');
-    const sample = jsonBody.example ?? buildSampleValue(spec, jsonBody.schema);
-    lines.push(`  -d '${JSON.stringify(sample, null, 2)}'`);
+    const firstMediaExample =
+      jsonBody.examples && isPlainObject(jsonBody.examples)
+        ? Object.values(jsonBody.examples).find((entry) => entry && 'value' in entry)?.value
+        : undefined;
+    const sample =
+      jsonBody.example !== undefined
+        ? jsonBody.example
+        : firstMediaExample !== undefined
+          ? firstMediaExample
+          : buildOpenApiSampleValue(spec, jsonBody.schema);
+    const escaped = JSON.stringify(sample, null, 2).replace(/'/g, "'\\''");
+    lines.push(`  -d '${escaped}'`);
   }
   return lines.join(' \\\n');
+}
+
+export function parseOpenApiSpec(spec: OpenApiSpec | null): {
+  readonly operations: OpenApiOperation[];
+  readonly tags: string[];
+  readonly baseUrl: string;
+} {
+  if (!spec?.paths || !isPlainObject(spec.paths)) {
+    return { operations: [], tags: [], baseUrl: DEFAULT_OPENAPI_BASE_URL };
+  }
+  const specBaseUrl = firstServerUrl(spec.servers) ?? DEFAULT_OPENAPI_BASE_URL;
+  const ops: OpenApiOperation[] = [];
+  const tagSet = new Set<string>();
+  for (const [path, pathItem] of Object.entries(spec.paths)) {
+    if (!isPlainObject(pathItem)) continue;
+    const pathServerUrl = firstServerUrl(pathItem.servers);
+    for (const [method, rawOp] of Object.entries(pathItem)) {
+      if (!HTTP_METHODS.has(method.toLowerCase()) || !isPlainObject(rawOp)) continue;
+      const opTags = Array.isArray(rawOp.tags) && rawOp.tags.length > 0
+        ? rawOp.tags.filter((t): t is string => typeof t === 'string')
+        : ['General'];
+      for (const t of opTags) tagSet.add(t);
+      const opServerUrl = firstServerUrl(rawOp.servers) ?? pathServerUrl ?? specBaseUrl;
+      const parameters = mergeParameters(spec, pathItem.parameters, rawOp.parameters);
+      ops.push({
+        method: method.toUpperCase(),
+        path,
+        baseUrl: opServerUrl,
+        summary: typeof rawOp.summary === 'string' ? rawOp.summary : undefined,
+        description: typeof rawOp.description === 'string' ? rawOp.description : undefined,
+        tags: opTags,
+        parameters: parameters.length > 0 ? parameters : undefined,
+        requestBody: isPlainObject(rawOp.requestBody)
+          ? (rawOp.requestBody as OpenApiOperation['requestBody'])
+          : undefined,
+        responses: isPlainObject(rawOp.responses)
+          ? (rawOp.responses as OpenApiOperation['responses'])
+          : undefined,
+      });
+    }
+  }
+  return {
+    operations: ops,
+    tags: Array.from(tagSet).sort(),
+    baseUrl: specBaseUrl,
+  };
 }
 
 function methodTone(method: string): string {
@@ -164,7 +303,11 @@ export default function ScalarApiReferenceClient({ specUrl }: OpenApiExplorerPro
         if (!res.ok || (res.status >= 300 && res.status < 400)) {
           throw new Error(`HTTP ${res.status}`);
         }
-        return (await res.json()) as OpenApiSpec;
+        const json: unknown = await res.json();
+        if (!isPlainObject(json)) {
+          throw new Error('Invalid OpenAPI document');
+        }
+        return json as OpenApiSpec;
       })
       .then((json) => {
         setSpec(json);
@@ -177,37 +320,7 @@ export default function ScalarApiReferenceClient({ specUrl }: OpenApiExplorerPro
     return () => controller.abort();
   }, [specUrl]);
 
-  const { operations, tags, baseUrl } = React.useMemo(() => {
-    if (!spec?.paths) return { operations: [] as OpenApiOperation[], tags: [] as string[], baseUrl: 'https://api.wireseal.dev' };
-    const ops: OpenApiOperation[] = [];
-    const tagSet = new Set<string>();
-    for (const [path, pathItem] of Object.entries(spec.paths)) {
-      if (!pathItem || typeof pathItem !== 'object') continue;
-      for (const [method, rawOp] of Object.entries(pathItem)) {
-        if (!HTTP_METHODS.has(method.toLowerCase()) || !rawOp || typeof rawOp !== 'object') continue;
-        const op = rawOp as Record<string, unknown>;
-        const opTags = Array.isArray(op.tags) && op.tags.length > 0
-          ? op.tags.filter((t): t is string => typeof t === 'string')
-          : ['General'];
-        for (const t of opTags) tagSet.add(t);
-        ops.push({
-          method: method.toUpperCase(),
-          path,
-          summary: typeof op.summary === 'string' ? op.summary : undefined,
-          description: typeof op.description === 'string' ? op.description : undefined,
-          tags: opTags,
-          parameters: Array.isArray(op.parameters) ? (op.parameters as OpenApiParameter[]) : undefined,
-          requestBody: op.requestBody as OpenApiOperation['requestBody'],
-          responses: op.responses as OpenApiOperation['responses'],
-        });
-      }
-    }
-    return {
-      operations: ops,
-      tags: Array.from(tagSet).sort(),
-      baseUrl: spec.servers?.[0]?.url || 'https://api.wireseal.dev',
-    };
-  }, [spec]);
+  const { operations, tags, baseUrl } = React.useMemo(() => parseOpenApiSpec(spec), [spec]);
 
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -303,7 +416,7 @@ export default function ScalarApiReferenceClient({ specUrl }: OpenApiExplorerPro
             const expanded = openKey === key;
             const jsonMedia = op.requestBody?.content?.['application/json'];
             const reqSchema = resolveRef(spec, jsonMedia?.schema);
-            const curlCmd = expanded ? buildCurl(baseUrl, op, spec) : '';
+            const curlCmd = expanded ? buildOpenApiCurl(baseUrl, op, spec) : '';
 
             return (
               <div key={key} className="min-w-0">
@@ -377,6 +490,7 @@ export default function ScalarApiReferenceClient({ specUrl }: OpenApiExplorerPro
                         <h3 className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">Responses</h3>
                         <div className="divide-y divide-border rounded-lg border border-border bg-background">
                           {Object.entries(op.responses).map(([code, resp]) => {
+                            if (!resp || typeof resp !== 'object') return null;
                             const statusTone = code.startsWith('2') ? 'text-verified' : code.startsWith('4') || code.startsWith('5') ? 'text-failed' : 'text-foreground';
                             const rSchema = resp.content?.['application/json']?.schema;
                             return (

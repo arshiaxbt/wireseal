@@ -46,13 +46,15 @@ export function CopyButton({
   const liveAnnouncement = copied ? copiedLabel : failed ? failedLabel : '';
   const extra = className ?? '';
 
-  const hasRounded = /\brounded-/.test(extra);
-  const hasBorderColor = /\bborder-(?!\d)/.test(extra);
-  const hasBg = /\bbg-/.test(extra);
-  const hasTextColor = /\btext-(?:foreground|muted-foreground|secondary-foreground|primary-foreground|verified|degraded|failed|current|white|black)\b/.test(extra);
-  const hasPadding = /\bp[xy]?-\d/.test(extra);
-  const hasSize = /\bsize-\d/.test(extra);
-  const hasTextSize = /\btext-\[|\btext-(?:xs|sm|base|lg)\b/.test(extra);
+  const hasRounded = /(?:^|\s)rounded-/.test(extra);
+  const hasBorderColor = /(?:^|\s)border-(?!(?:\d|t\b|b\b|l\b|r\b|s\b|e\b|x\b|y\b|solid\b|dashed\b|dotted\b|double\b|none\b|collapse\b|separate\b))/.test(extra);
+  const hasBg = /(?:^|\s)bg-/.test(extra);
+  const hasTextColor = /(?:^|\s)text-(?:foreground|muted-foreground|secondary-foreground|primary-foreground|verified|degraded|failed|current|white|black)\b/.test(extra);
+  const hasPadAll = /(?:^|\s)p-\d/.test(extra);
+  const hasPadX = hasPadAll || /(?:^|\s)px-\d/.test(extra);
+  const hasPadY = hasPadAll || /(?:^|\s)py-\d/.test(extra);
+  const hasSize = /(?:^|\s)size-\d/.test(extra);
+  const hasTextSize = /(?:^|\s)text-(?:\[|xs\b|sm\b|base\b|lg\b)/.test(extra);
 
   const toneClass = isPrimary
     ? cx(!hasBg && 'bg-primary hover:opacity-90', !hasBorderColor && 'border-transparent', !hasTextColor && 'text-primary-foreground')
@@ -72,7 +74,9 @@ export function CopyButton({
         'inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap border font-medium instrument-press',
         !hasRounded && 'rounded-md',
         !hasTextSize && 'text-[11px]',
-        iconOnly ? cx(!hasSize && 'size-7', 'p-0') : !hasPadding && 'px-2 py-1',
+        iconOnly
+          ? cx(!hasSize && 'size-7', 'p-0')
+          : cx(!hasPadX && 'px-2', !hasPadY && 'py-1'),
         toneClass,
         extra,
       )}

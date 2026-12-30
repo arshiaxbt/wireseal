@@ -60,7 +60,6 @@ export function KyotoLab() {
           className={workspaceAction}
           download="kyoto.json"
           href={download}
-          aria-label="Download Fixture (.json)"
         >
           <Download className="size-3.5" />
           <StripActionLabel short="Fixture">Download Fixture (.json)</StripActionLabel>

@@ -15,6 +15,7 @@ import {
   AnimatePresence,
   LayoutGroup,
   motion,
+  MotionConfig,
   useIsPresent,
 } from 'motion/react';
 import { prefersReducedMotion, useReducedMotion } from '@/hooks/use-reduced-motion';
@@ -1962,8 +1963,14 @@ export function ConnectGuide() {
   const [flight, setFlight] = React.useState<ConnectTarget | null>(null);
   const [panel, setPanel] = React.useState<'mcp' | 'tester' | null>(null);
   const [requestedOnlineConflict, setZdrOnlineConflict] = React.useState(false);
+  const { data: authSession } = useSession();
+  const signedInUserId = authSession?.user?.id ?? null;
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
-  const selectedCombo = userCombos.find(
+  const visibleUserCombos = React.useMemo(
+    () => (signedInUserId ? userCombos : []),
+    [signedInUserId, userCombos],
+  );
+  const selectedCombo = visibleUserCombos.find(
     (c) => `${COMBO_MODEL_PREFIX}${c.slug}` === selectedModelId,
   );
   const comboZdr = sharedComboTemplate?.zdrOnly || selectedCombo?.zdrOnly;
@@ -2075,8 +2082,6 @@ export function ConnectGuide() {
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Quietly load authenticated user's saved combos into Target Model picker (gated behind Better Auth useSession so unauth visitors emit 0 console 401s)
-  const { data: authSession } = useSession();
-  const signedInUserId = authSession?.user?.id ?? null;
   React.useEffect(() => {
     if (!signedInUserId) return;
     let cancelled = false;
@@ -2197,7 +2202,7 @@ export function ConnectGuide() {
         a.endpoint.toLowerCase().includes(q) ||
         a.description.toLowerCase().includes(q),
     );
-    const combos = userCombos.filter(
+    const combos = visibleUserCombos.filter(
       (c) =>
         !q ||
         c.name.toLowerCase().includes(q) ||
@@ -2224,7 +2229,7 @@ export function ConnectGuide() {
     directory.eliteModels,
     directory.optionalByokModels,
     pickerQuery,
-    userCombos,
+    visibleUserCombos,
   ]);
 
   const offlineProviderSet = React.useMemo(
@@ -3193,6 +3198,7 @@ export function ConnectGuide() {
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <LayoutGroup id="connect-app-studio">
       <div className={workspaceLayout}>
         <WorkspaceHeaderStrip title={t.connect.title} seed={studioSeed(effectiveModelId, target)}>
@@ -3661,6 +3667,7 @@ export function ConnectGuide() {
         </div>
       </div>
     </LayoutGroup>
+    </MotionConfig>
   );
 }
 

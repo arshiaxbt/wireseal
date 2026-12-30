@@ -45,7 +45,7 @@ async function mount(query = '') {
   await probe.render();
 }
 async function submitKey() {
-  await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+  await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
   await act(async () => {
     await probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} });
   });
@@ -486,8 +486,11 @@ describe('vault actions', () => {
 
   function ledgerRow(provider: string) {
     return probe.all().find((el) => (el.props.providerMeta as { id?: string })?.id === provider)!.props as {
-      onInputChange(value: string): void; onKeyLabelChange(value: string): void; onAttestChange(value: boolean): void;
-      onTest(): void; onSave(): void;
+      onInputChange(provider: string, value: string): void;
+      onKeyLabelChange(provider: string, value: string): void;
+      onAttestChange(provider: string, value: boolean): void;
+      onTest(provider: string): void;
+      onSave(provider: string): void;
       feedback?: { status: string }; inputValue: string; keyLabelValue: string; attested: boolean; suggestedLabel: string;
     };
   }
@@ -498,13 +501,13 @@ describe('vault actions', () => {
       ? Response.json({ valid: true }, { status: code }) : respond(url, init));
     await mount('tab=sources&provider=groq');
     const row = () => ledgerRow('groq');
-    await act(async () => row().onInputChange(crypto.randomUUID()));
-    await act(async () => row().onTest());
+    await act(async () => row().onInputChange('groq', crypto.randomUUID()));
+    await act(async () => row().onTest('groq'));
     expect(row().feedback?.status).toBe('error');
     code = 200;
-    await act(async () => row().onTest());
+    await act(async () => row().onTest('groq'));
     expect(row().feedback?.status).toBe('valid');
-    await act(async () => row().onInputChange(crypto.randomUUID()));
+    await act(async () => row().onInputChange('groq', crypto.randomUUID()));
     expect(Boolean(row().feedback)).toBe(false);
   });
 
@@ -521,15 +524,15 @@ describe('vault actions', () => {
     await mount('tab=sources&provider=groq');
     const row = () => ledgerRow('groq');
     await act(async () => {
-      row().onInputChange(crypto.randomUUID());
-      row().onKeyLabelChange(row().suggestedLabel);
+      row().onInputChange('groq', crypto.randomUUID());
+      row().onKeyLabelChange('groq', row().suggestedLabel);
     });
-    await act(async () => row().onSave());
+    await act(async () => row().onSave('groq'));
     expect(attempts).toEqual([true]);
     expect(Boolean(row().inputValue)).toBe(true);
     expect(row().feedback?.status).toBe('error');
-    await act(async () => row().onKeyLabelChange('Primary'));
-    await act(async () => row().onSave());
+    await act(async () => row().onKeyLabelChange('groq', 'Primary'));
+    await act(async () => row().onSave('groq'));
     expect(attempts).toEqual([true, false]);
   });
 
@@ -573,8 +576,8 @@ describe('vault actions', () => {
     await mount('tab=sources&provider=groq');
     const row = () => ledgerRow('groq');
     await act(async () => {
-      row().onKeyLabelChange('backup');
-      row().onAttestChange(true);
+      row().onKeyLabelChange('groq', 'backup');
+      row().onAttestChange('groq', true);
     });
     state.session = { user: { id: 'b' } };
     await probe.render();
@@ -738,7 +741,7 @@ describe('key revocation', () => {
     });
     await mount();
     const revoke = button()!.props.onClick!;
-    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     await act(async () => { void probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} }); });
     try {
       await act(async () => { revoke(); });
@@ -872,7 +875,7 @@ describe('First key and test request', () => {
   it('discards the previous mint challenge when switching accounts', async () => {
     state.context.turnstileSiteKey = 'configured';
     await mount();
-    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     const callback = probe.all().find(el => typeof el.props.onToken === 'function')!.props.onToken;
     await act(async () => { (callback as (answer: string) => void)(crypto.randomUUID()); });
     state.session = { user: { id: 'b' } };
@@ -884,7 +887,7 @@ describe('First key and test request', () => {
   it('resets the mint form for a newly selected account', async () => {
     await mount();
     const open = async () => {
-      await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+      await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     };
     await open();
     const input = () => probe.find('placeholder', ui.keyLabelPlaceholder)!.props;
@@ -902,12 +905,12 @@ describe('First key and test request', () => {
     fetcher.mockImplementation((url, init) =>
       init?.body && JSON.parse(String(init.body)).action === 'create' ? late.promise : respond(url, init));
     await mount();
-    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     await act(async () => { void probe.find('id', 'new-key-form')!.props.onSubmit!({ preventDefault() {} }); });
     state.session = { user: { id: 'b' } };
     await probe.render();
     await act(async () => { late.resolve(Response.json({ error: 'prior account' }, { status: 403 })); });
-    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     expect(probe.find('children', 'prior account')).toBeUndefined();
   });
 
@@ -1141,7 +1144,7 @@ describe('First key and test request', () => {
 
   it('only submits one creation if the form fires twice in the same frame', async () => {
     await mount();
-    await act(async () => { probe.find('aria-label', ui.newApiKey)!.props.onClick!(); });
+    await act(async () => { probe.find('aria-controls', 'new-key-form')!.props.onClick!(); });
     const submit = probe.find('id', 'new-key-form')!.props.onSubmit!;
     const event = { preventDefault() {} };
     await act(async () => { await Promise.all([submit(event), submit(event)]); });

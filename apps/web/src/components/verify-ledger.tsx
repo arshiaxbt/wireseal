@@ -9,7 +9,7 @@ import { incidentBadge, workspaceLayout, workspaceAction, pageSubtitle } from '@
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -701,6 +701,7 @@ export function VerifyLedger({
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className={workspaceLayout}>
       <WorkspaceHeaderStrip
         title={t.verify.title}
@@ -1810,5 +1811,6 @@ export function VerifyLedger({
         </AnimatePresence>
       </section>
     </div>
+    </MotionConfig>
   );
 }

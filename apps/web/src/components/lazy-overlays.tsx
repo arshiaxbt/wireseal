@@ -5,6 +5,11 @@ import * as React from 'react';
 import dynamic from 'next/dynamic';
 import { useWireseal, useWiresealCore } from './app-providers';
 
+const LazyMotionBoundary = dynamic(
+  () => import('./motion-boundary').then((mod) => ({ default: mod.MotionBoundary })),
+  { ssr: false },
+);
+
 const LazyDirectoryProvider = dynamic(
   () => import('./directory-provider').then((mod) => ({ default: mod.DirectoryProvider })),
   { ssr: false },
@@ -65,12 +70,12 @@ export function LazyOverlays() {
   }
 
   const overlays = (
-    <>
+    <LazyMotionBoundary>
       {showKeyModal && <LazyGetKeyModal onPresenceChange={setRetainKeyModal} />}
       {showProofDrawer && <LazyProofDrawer onPresenceChange={setRetainProofDrawer} />}
       {showPalette && <LazyCommandPalette onPresenceChange={setRetainPalette} />}
       {showCalculator && <LazyQuotaCalculatorModal onPresenceChange={setRetainCalculator} />}
-    </>
+    </LazyMotionBoundary>
   );
 
   if (!needsFallback) {

@@ -3,8 +3,6 @@
 
 import { isObservatorySnapshot, type ObservatorySnapshot } from '@/lib/observatory-snapshot';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { motion } from 'motion/react';
-import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
 import * as React from 'react';
 import Link from 'next/link';
@@ -270,10 +268,8 @@ export function ObservatoryView({
   const [failed, setFailed] = React.useState(false);
   const error = failed ? t.workspace.feedError : null;
   const [filter, setFilter] = React.useState<FilterMode>('all');
-  const reduced = useReducedMotion();
   const [sortBy, setSortBy] = React.useState<SortKey>('ttft');
   const [reverse, setReverse] = React.useState(false);
-  const defaultTable = filter === 'all' && sortBy === 'ttft' && !reverse;
   function sort(key: SortKey) {
     setReverse(key === sortBy && !reverse);
     setSortBy(key);
@@ -539,19 +535,12 @@ export function ObservatoryView({
               aria-pressed={filter === id}
               onClick={() => setFilter(id)}
               className={cn(
-                'instrument-press relative isolate cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
+                'instrument-press cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors',
                 filter === id
-                  ? 'border-foreground text-background'
+                  ? 'border-foreground bg-foreground text-background'
                   : 'border-border bg-surface text-muted-foreground hover:text-foreground',
               )}
             >
-              {filter === id && (
-                <motion.span
-                  className="absolute -inset-px -z-10 rounded-md bg-foreground"
-                  layoutId="observatory-filter"
-                  transition={SPRING_CONTROL}
-                />
-              )}
               {label}
             </button>
           ))}
@@ -621,20 +610,19 @@ export function ObservatoryView({
                   className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground instrument-press"
                 >
                   <Clock className="size-3" /> p50 / p95 TTFT{' '}
-                  <motion.span
+                  <span
                     aria-hidden="true"
-                    animate={{
-                      transform:
-                        direction('ttft') === 'descending' ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    transition={reduced ? { duration: 0 } : SPRING_CONTROL}
+                    className={cn(
+                      'inline-flex transition-transform duration-150 motion-reduce:transition-none',
+                      direction('ttft') === 'descending' && 'rotate-180',
+                    )}
                   >
                     {sortBy === 'ttft' ? (
                       <ArrowUp className="size-3 text-foreground" />
                     ) : (
                       <ArrowUpDown className="size-2.5" />
                     )}
-                  </motion.span>
+                  </span>
                 </button>
               </th>
               <th className="px-3 py-2.5 text-start font-medium">{t.common.tokensPerSecond}</th>
@@ -645,20 +633,19 @@ export function ObservatoryView({
                   className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground instrument-press"
                 >
                   {t.workspace.success}{' '}
-                  <motion.span
+                  <span
                     aria-hidden="true"
-                    animate={{
-                      transform:
-                        direction('success') === 'descending' ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    transition={reduced ? { duration: 0 } : SPRING_CONTROL}
+                    className={cn(
+                      'inline-flex transition-transform duration-150 motion-reduce:transition-none',
+                      direction('success') === 'descending' && 'rotate-180',
+                    )}
                   >
                     {sortBy === 'success' ? (
                       <ArrowUp className="size-3 text-foreground" />
                     ) : (
                       <ArrowUpDown className="size-2.5" />
                     )}
-                  </motion.span>
+                  </span>
                 </button>
               </th>
               <th aria-sort={direction('rl429')} className="px-3 py-2.5 text-start font-medium">
@@ -668,20 +655,19 @@ export function ObservatoryView({
                   className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground instrument-press"
                 >
                   429 %{' '}
-                  <motion.span
+                  <span
                     aria-hidden="true"
-                    animate={{
-                      transform:
-                        direction('rl429') === 'descending' ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    transition={reduced ? { duration: 0 } : SPRING_CONTROL}
+                    className={cn(
+                      'inline-flex transition-transform duration-150 motion-reduce:transition-none',
+                      direction('rl429') === 'descending' && 'rotate-180',
+                    )}
                   >
                     {sortBy === 'rl429' ? (
                       <ArrowUp className="size-3 text-foreground" />
                     ) : (
                       <ArrowUpDown className="size-2.5" />
                     )}
-                  </motion.span>
+                  </span>
                 </button>
               </th>
               <th aria-sort={direction('calls')} className="px-3 py-2.5 text-start font-medium">
@@ -691,20 +677,19 @@ export function ObservatoryView({
                   className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground instrument-press"
                 >
                   {t.status.observedCalls}{' '}
-                  <motion.span
+                  <span
                     aria-hidden="true"
-                    animate={{
-                      transform:
-                        direction('calls') === 'descending' ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    transition={reduced ? { duration: 0 } : SPRING_CONTROL}
+                    className={cn(
+                      'inline-flex transition-transform duration-150 motion-reduce:transition-none',
+                      direction('calls') === 'descending' && 'rotate-180',
+                    )}
                   >
                     {sortBy === 'calls' ? (
                       <ArrowUp className="size-3 text-foreground" />
                     ) : (
                       <ArrowUpDown className="size-2.5" />
                     )}
-                  </motion.span>
+                  </span>
                 </button>
               </th>
               <th aria-sort={direction('models')} className="px-3 py-2.5 text-end font-medium">
@@ -714,29 +699,24 @@ export function ObservatoryView({
                   className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground instrument-press"
                 >
                   {t.workspace.routes}{' '}
-                  <motion.span
+                  <span
                     aria-hidden="true"
-                    animate={{
-                      transform:
-                        direction('models') === 'descending' ? 'rotate(180deg)' : 'rotate(0deg)',
-                    }}
-                    transition={reduced ? { duration: 0 } : SPRING_CONTROL}
+                    className={cn(
+                      'inline-flex transition-transform duration-150 motion-reduce:transition-none',
+                      direction('models') === 'descending' && 'rotate-180',
+                    )}
                   >
                     {sortBy === 'models' ? (
                       <ArrowUp className="size-3 text-foreground" />
                     ) : (
                       <ArrowUpDown className="size-2.5" />
                     )}
-                  </motion.span>
+                  </span>
                 </button>
               </th>
             </tr>
           </thead>
-          <motion.tbody
-            key={`${filter}-${sortBy}-${reverse}`}
-            {...(defaultTable || reduced ? {} : fadeMotion(false))}
-            className="divide-y divide-border/70"
-          >
+          <tbody className="divide-y divide-border/70">
             {/* Reserve space for the retry action while the snapshot is pending. */}
             {offlineDemo && !data && revision === 0 ? (
               <tr>
@@ -863,7 +843,7 @@ export function ObservatoryView({
                 </tr>
               ))
             )}
-          </motion.tbody>
+          </tbody>
         </table>
       </div>
 

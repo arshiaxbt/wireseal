@@ -457,27 +457,12 @@ export function DirectoryProvider({
     [slimDirectory],
   );
 
-  const [baseDirectory, setBaseDirectory] = React.useState<WiresealDirectoryPayload>(() => {
-    if (slimDirectory && slimDirectory.source !== 'static-catalog') {
-      return initialDirectory;
-    }
-    if (cachedLiveDirectory && Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS) {
-      return cachedLiveDirectory;
-    }
-    return initialDirectory;
-  });
+  const [baseDirectory, setBaseDirectory] = React.useState<WiresealDirectoryPayload>(initialDirectory);
   const [liveFetchedAt, setLiveFetchedAt] = React.useState<string | null>(() =>
-    baseDirectory.source !== 'static-catalog' ? baseDirectory.generatedAt || null : null,
+    initialDirectory.source !== 'static-catalog' ? initialDirectory.generatedAt || null : null,
   );
   const [liveError, setLiveError] = React.useState<string | null>(null);
-  const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(() => {
-    if (typeof fetch !== 'function') return false;
-    if (slimDirectory && slimDirectory.source !== 'static-catalog') {
-      const age = Date.parse(slimDirectory.generatedAt);
-      return !Number.isFinite(age) || Date.now() - age > LIVE_CACHE_TTL_MS;
-    }
-    return !(cachedLiveDirectory && Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS);
-  });
+  const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(false);
   const [fetchNonce, setFetchNonce] = React.useState<number>(0);
   const manualRetryRef = React.useRef<boolean>(false);
   const lastSnapshot = React.useRef(liveFetchedAt);
@@ -506,25 +491,63 @@ export function DirectoryProvider({
   }, [slimDirectory]);
 
   React.useEffect(() => {
+    const now = Date.now();
     const cacheFresh =
-      cachedLiveDirectory !== null &&
-      Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS;
-    const snapshotAgeMs = slimDirectory?.generatedAt
-      ? Date.now() - Date.parse(slimDirectory.generatedAt)
-      : Number.POSITIVE_INFINITY;
-    const shouldAutoFetch =
-      fetchNonce > 0 ||
-      (!cacheFresh &&
-        (!slimDirectory ||
-          slimDirectory.source === 'static-catalog' ||
-          !Number.isFinite(snapshotAgeMs) ||
-          snapshotAgeMs > LIVE_CACHE_TTL_MS));
-    if (!shouldAutoFetch) return;
-    if (typeof fetch !== 'function') return;
+      cachedLiveDirectory !== null && now - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS;
+    const slimTime =
+      slimDirectory && slimDirectory.source !== 'static-catalog'
+        ? Date.parse(slimDirectory.generatedAt)
+        : Number.NaN;
+    const snapshotAgeMs = Number.isFinite(slimTime) ? now - slimTime : Number.POSITIVE_INFINITY;
+    const slimFresh = Number.isFinite(snapshotAgeMs) && snapshotAgeMs <= LIVE_CACHE_TTL_MS;
+
+    let cancelled = false;
+    if (fetchNonce === 0 && (cacheFresh || slimFresh)) {
+      if (cacheFresh && cachedLiveDirectory) {
+        const cachedTime = Date.parse(cachedLiveDirectory.generatedAt);
+        const useCached =
+          !Number.isFinite(slimTime) || (Number.isFinite(cachedTime) && cachedTime >= slimTime);
+        if (useCached && lastSnapshot.current !== cachedLiveDirectory.generatedAt) {
+          const picked = cachedLiveDirectory;
+          lastSnapshot.current = picked.generatedAt;
+          queueMicrotask(() => {
+            if (cancelled) return;
+            setBaseDirectory(picked);
+            setLiveFetchedAt(picked.generatedAt);
+            setLiveError(null);
+            setIsLiveLoading(false);
+          });
+          return () => {
+            cancelled = true;
+          };
+        }
+      }
+      queueMicrotask(() => {
+        if (!cancelled) setIsLiveLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (typeof fetch !== 'function') {
+      queueMicrotask(() => {
+        if (!cancelled) setIsLiveLoading(false);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const controller = new AbortController();
     const forceFresh = manualRetryRef.current;
     manualRetryRef.current = false;
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) {
+        setIsLiveLoading(true);
+        setLiveError(null);
+      }
+    });
 
     const timeout = setTimeout(() => {
       controller.abort();

@@ -5,7 +5,7 @@ import { FloatingPanel } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -587,6 +587,8 @@ export function ChatWorkspace() {
     ],
   );
 
+  const sessionKeyHydratedRef = React.useRef(false);
+
   // Hydrate threads from IndexedDB & optional tab-only sessionStorage key on mount
   React.useEffect(() => {
     let cancelled = false;
@@ -595,22 +597,27 @@ export function ChatWorkspace() {
       setThreads(loaded);
     });
 
-    queueMicrotask(() => {
-      if (cancelled) return;
-      try {
-        const savedTabKey = window.sessionStorage.getItem(SESSION_KEY_STORAGE);
+    try {
+      const savedTabKey = window.sessionStorage.getItem(SESSION_KEY_STORAGE);
+      queueMicrotask(() => {
+        if (cancelled) return;
+        sessionKeyHydratedRef.current = true;
         if (savedTabKey && savedTabKey.trim()) {
           setLocalApiKey(savedTabKey.trim());
           setRememberInTab(true);
         } else if (lastMintedKey) {
           setLocalApiKey(lastMintedKey);
         }
-      } catch {
+      });
+    } catch {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        sessionKeyHydratedRef.current = true;
         if (lastMintedKey) {
           setLocalApiKey(lastMintedKey);
         }
-      }
-    });
+      });
+    }
 
     return () => {
       cancelled = true;
@@ -639,8 +646,9 @@ export function ChatWorkspace() {
     };
   }, [lastMintedKey]);
 
-  // Persist tab-only key when opt-in toggle is enabled
+  // Persist tab-only key when opt-in toggle is enabled (wait until initial hydration completes)
   React.useEffect(() => {
+    if (!sessionKeyHydratedRef.current) return;
     try {
       if (rememberInTab && effectiveApiKey) {
         window.sessionStorage.setItem(SESSION_KEY_STORAGE, effectiveApiKey);
@@ -1781,6 +1789,7 @@ export function ChatWorkspace() {
   ] as const;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground">
       {/* Left Local Thread Rail */}
       <ChatThreadRail
@@ -2714,5 +2723,6 @@ export function ChatWorkspace() {
         />
       </div>
     </div>
+    </MotionConfig>
   );
 }

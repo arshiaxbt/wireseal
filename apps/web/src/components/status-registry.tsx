@@ -7,7 +7,7 @@ import { WorkspaceHeaderStrip } from './workspace-header-strip';
 import { ViewModeTabs } from './view-mode-tabs';
 import * as React from 'react';
 import Link from 'next/link';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import {
   ArrowRight,
   ChevronDown,
@@ -275,6 +275,7 @@ export function StatusRegistry() {
   }, [directory.models, filter, deferredSearchQuery, offlineProviderSet]);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className={workspaceLayout}>
       {/* Header */}
       <WorkspaceHeaderStrip title={t.status.title} seed={3.1}>
@@ -924,5 +925,6 @@ export function StatusRegistry() {
         </AnimatePresence>
       </section>
     </div>
+    </MotionConfig>
   );
 }

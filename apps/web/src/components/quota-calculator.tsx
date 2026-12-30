@@ -116,6 +116,7 @@ export function QuotaCalculator({
     React.useState<UpstreamProviderId[]>(initialProviders);
   const [keysPerProvider, setKeysPerProvider] = React.useState<number>(1);
   const presetGroup = React.useId();
+  const reduceMotion = useReducedMotion();
   const [presetId, setPresetId] = React.useState<WorkloadPresetId>('cursor');
   const { status: copyStatus, copy } = useClipboardFeedback(
     `${selectedProviders.join(',')}:${keysPerProvider}:${presetId}`,
@@ -350,7 +351,7 @@ export function QuotaCalculator({
                 {active && (
                   <motion.span
                     layoutId={presetGroup}
-                    transition={SPRING_CONTROL}
+                    transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
                     className="absolute -inset-px -z-10 rounded-xl bg-primary"
                   />
                 )}

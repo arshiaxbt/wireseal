@@ -8,7 +8,7 @@ import * as React from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -1811,6 +1811,34 @@ export function KeysConsole({
     setProviderLabels((prev) => ({ ...prev, [id]: label }));
   }
 
+  const handleToggleProviderRow = React.useCallback((id: UpstreamProviderId) => {
+    setExpandedProviderId((prev) => (prev === id ? null : id));
+  }, []);
+  const handleProviderInputChange = React.useCallback((id: UpstreamProviderId, val: string) => {
+    editProviderInput(id, val);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleProviderLabelChange = React.useCallback((id: UpstreamProviderId, val: string) => {
+    editProviderLabel(id, val);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleProviderAttestChange = React.useCallback(
+    (id: UpstreamProviderId, checked: boolean) => {
+      setProviderAttested((prev) => ({ ...prev, [id]: checked }));
+    },
+    [],
+  );
+  const testProviderRef = React.useRef(handleTestProviderKey);
+  const saveProviderRef = React.useRef(handleSaveProviderKey);
+  React.useEffect(() => {
+    testProviderRef.current = handleTestProviderKey;
+    saveProviderRef.current = handleSaveProviderKey;
+  });
+  const handleProviderTestCb = React.useCallback((id: UpstreamProviderId) => {
+    void testProviderRef.current(id);
+  }, []);
+  const handleProviderSaveCb = React.useCallback((id: UpstreamProviderId) => {
+    void saveProviderRef.current(id);
+  }, []);
+
   async function handleTestProviderKey(provider: UpstreamProviderId, quick = false) {
     const rawKey = (quick ? quickKey : providerInputs[provider] ?? '').trim();
     if (!rawKey) return;
@@ -2279,6 +2307,7 @@ export function KeysConsole({
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className={workspaceLayout}>
       <WorkspaceHeaderStrip
         seed={2.4}
@@ -2302,7 +2331,6 @@ export function KeysConsole({
             aria-controls="new-key-form"
             aria-expanded={consoleTab === 'keys' && createBarOpen}
             className={workspaceAction}
-            aria-label={ui.newApiKey}
           >
             <Plus className="size-3.5 shrink-0" aria-hidden="true" />
             <StripActionLabel short={t.workspace.newKey}>{ui.newApiKey}</StripActionLabel>
@@ -5722,31 +5750,12 @@ export function KeysConsole({
                                                       ? '/api/oauth/kado/start'
                                                       : undefined
                                                 }
-                                                onToggle={() =>
-                                                  setExpandedProviderId((prev) =>
-                                                    prev === providerMeta.id
-                                                      ? null
-                                                      : providerMeta.id,
-                                                  )
-                                                }
-                                                onInputChange={(val) =>
-                                                  editProviderInput(providerMeta.id, val)
-                                                }
-                                                onKeyLabelChange={(val) =>
-                                                  editProviderLabel(providerMeta.id, val)
-                                                }
-                                                onAttestChange={(checked) =>
-                                                  setProviderAttested((prev) => ({
-                                                    ...prev,
-                                                    [providerMeta.id]: checked,
-                                                  }))
-                                                }
-                                                onTest={() =>
-                                                  void handleTestProviderKey(providerMeta.id)
-                                                }
-                                                onSave={() =>
-                                                  void handleSaveProviderKey(providerMeta.id)
-                                                }
+                                                onToggle={handleToggleProviderRow}
+                                                onInputChange={handleProviderInputChange}
+                                                onKeyLabelChange={handleProviderLabelChange}
+                                                onAttestChange={handleProviderAttestChange}
+                                                onTest={handleProviderTestCb}
+                                                onSave={handleProviderSaveCb}
                                               />
                                             );
                                           })}
@@ -5806,25 +5815,12 @@ export function KeysConsole({
                                           ? '/api/oauth/kado/start'
                                           : undefined
                                     }
-                                    onToggle={() =>
-                                      setExpandedProviderId((prev) =>
-                                        prev === providerMeta.id ? null : providerMeta.id,
-                                      )
-                                    }
-                                    onInputChange={(val) =>
-                                      editProviderInput(providerMeta.id, val)
-                                    }
-                                    onKeyLabelChange={(val) =>
-                                      editProviderLabel(providerMeta.id, val)
-                                    }
-                                    onAttestChange={(checked) =>
-                                      setProviderAttested((prev) => ({
-                                        ...prev,
-                                        [providerMeta.id]: checked,
-                                      }))
-                                    }
-                                    onTest={() => void handleTestProviderKey(providerMeta.id)}
-                                    onSave={() => void handleSaveProviderKey(providerMeta.id)}
+                                    onToggle={handleToggleProviderRow}
+                                    onInputChange={handleProviderInputChange}
+                                    onKeyLabelChange={handleProviderLabelChange}
+                                    onAttestChange={handleProviderAttestChange}
+                                    onTest={handleProviderTestCb}
+                                    onSave={handleProviderSaveCb}
                                   />
                                 );
                               })}
@@ -5964,6 +5960,7 @@ export function KeysConsole({
         )}
       </AnimatePresence>
     </div>
+    </MotionConfig>
   );
 }
 
@@ -6075,12 +6072,12 @@ interface ProviderLedgerRowProps {
   readonly renderRemove: (slot: StoredCredentialItem) => React.ReactNode;
   readonly reduceMotion: boolean | null;
   readonly inlineOAuthHref?: string;
-  readonly onToggle: () => void;
-  readonly onInputChange: (val: string) => void;
-  readonly onKeyLabelChange: (val: string) => void;
-  readonly onAttestChange: (checked: boolean) => void;
-  readonly onTest: () => void;
-  readonly onSave: () => void;
+  readonly onToggle: (providerId: UpstreamProviderId) => void;
+  readonly onInputChange: (providerId: UpstreamProviderId, val: string) => void;
+  readonly onKeyLabelChange: (providerId: UpstreamProviderId, val: string) => void;
+  readonly onAttestChange: (providerId: UpstreamProviderId, checked: boolean) => void;
+  readonly onTest: (providerId: UpstreamProviderId) => void;
+  readonly onSave: (providerId: UpstreamProviderId) => void;
 }
 
 const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
@@ -6135,7 +6132,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
         <button
           type="button"
           aria-expanded={isOpen}
-          onClick={onToggle}
+          onClick={() => onToggle(providerMeta.id)}
           className="group flex min-h-[52px] w-full cursor-pointer items-center justify-between gap-3 px-3 py-3 text-start sm:gap-4 sm:px-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
@@ -6305,7 +6302,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onKeyLabelChange(suggestedLabel)}
+                      onClick={() => onKeyLabelChange(providerMeta.id, suggestedLabel)}
                       className="cursor-pointer font-mono text-verified hover:underline instrument-press"
                     >
                       + {suggestedLabel}
@@ -6364,7 +6361,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (hasInput && !saving && !testing && (!needsCompliance || attested)) {
-                    onSave();
+                    onSave(providerMeta.id);
                   }
                 }}
                 className="space-y-3"
@@ -6374,7 +6371,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                     type="text"
                     dir="ltr"
                     value={keyLabelValue}
-                    onChange={(e) => onKeyLabelChange(e.target.value)}
+                    onChange={(e) => onKeyLabelChange(providerMeta.id, e.target.value)}
                     placeholder={suggestedLabel}
                     aria-label={`${providerMeta.name} key slot label`}
                     className="h-8 w-24 shrink-0 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
@@ -6384,7 +6381,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                     dir="ltr"
                     data-provider-connect={providerMeta.id}
                     value={inputValue}
-                    onChange={(e) => onInputChange(e.target.value)}
+                    onChange={(e) => onInputChange(providerMeta.id, e.target.value)}
                     placeholder={
                       providerMeta.id === 'cloudflare-workers-ai'
                         ? ui.cfTokenPlaceholder
@@ -6402,7 +6399,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                   <div className="flex shrink-0 items-center gap-3">
                     <button
                       type="button"
-                      onClick={onTest}
+                      onClick={() => onTest(providerMeta.id)}
                       disabled={!hasInput || testing || saving}
                       className="inline-flex h-8 cursor-pointer items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 instrument-press"
                     >
@@ -6438,7 +6435,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                       <input
                         type="checkbox"
                         checked={attested}
-                        onChange={(e) => onAttestChange(e.target.checked)}
+                        onChange={(e) => onAttestChange(providerMeta.id, e.target.checked)}
                         className="mt-0.5 size-3.5 shrink-0 accent-current"
                       />
                       <span className="leading-snug">{compliance.checkbox}</span>

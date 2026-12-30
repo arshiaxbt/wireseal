@@ -53,23 +53,6 @@ export function PresencePanel(props: React.ComponentPropsWithRef<typeof motion.d
   return <motion.div {...props} inert={!present} />;
 }
 
-export function Popover({
-  open,
-  children,
-  ...props
-}: React.ComponentPropsWithRef<typeof motion.div> & { open: boolean }) {
-  const reduced = useReducedMotion();
-  return (
-    <AnimatePresence initial={false}>
-      {open && (
-        <PresencePanel {...panelMotion(reduced)} {...props}>
-          {children}
-        </PresencePanel>
-      )}
-    </AnimatePresence>
-  );
-}
-
 type Anchor = React.RefObject<HTMLElement | null>;
 
 // Keep fixed positioning separate from the animated surface. Recompute on nested

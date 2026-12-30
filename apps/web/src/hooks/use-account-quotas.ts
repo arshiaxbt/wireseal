@@ -636,10 +636,18 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
       let timerId: ReturnType<typeof setTimeout> | null = null;
       const schedule = () => {
         if (document.hidden || timerId !== null) return;
-        const delayMs = Math.max(50, Math.min(120_000, earliestExpiryMs - Date.now() + 50));
+        const remainingMs = earliestExpiryMs - Date.now();
+        if (remainingMs <= 0) {
+          setNowMs(Date.now());
+          return;
+        }
+        const delayMs = Math.max(50, Math.min(120_000, remainingMs + 50));
         timerId = setTimeout(() => {
           timerId = null;
-          if (!document.hidden) setNowMs(Date.now());
+          if (document.hidden) return;
+          const now = Date.now();
+          setNowMs(now);
+          if (now < earliestExpiryMs) schedule();
         }, delayMs);
       };
       const cancel = () => {
@@ -651,8 +659,9 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
       const onVisibilityChange = () => {
         if (document.hidden) cancel();
         else {
-          setNowMs(Date.now());
-          schedule();
+          const now = Date.now();
+          setNowMs(now);
+          if (now < earliestExpiryMs) schedule();
         }
       };
       schedule();

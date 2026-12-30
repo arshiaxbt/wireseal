@@ -166,14 +166,7 @@ export interface WiresealContextValue {
   readonly setLastMintedKey: (key: string | null) => void;
 }
 
-const WiresealConfigContext = React.createContext<WiresealConfigContextValue | null>(null);
 const WiresealThemeContext = React.createContext<WiresealThemeContextValue | null>(null);
-const WiresealRoutingContext = React.createContext<WiresealRoutingContextValue | null>(null);
-const WiresealOverlayActionsContext =
-  React.createContext<WiresealOverlayActionsContextValue | null>(null);
-const WiresealOverlayStateContext = React.createContext<WiresealOverlayStateContextValue | null>(
-  null,
-);
 const WiresealCoreContext = React.createContext<WiresealCoreContextValue | null>(null);
 export const DirectorySliceContext = React.createContext<ResolvedDirectorySlice | null>(null);
 
@@ -587,18 +580,10 @@ export function AppProviders({
   return (
     <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
       <WiresealCoreContext.Provider value={coreValue}>
-        <WiresealConfigContext.Provider value={configValue}>
-          <WiresealThemeContext.Provider value={themeValue}>
-            <WiresealRoutingContext.Provider value={routingValue}>
-              <WiresealOverlayActionsContext.Provider value={overlayActionsValue}>
-                <WiresealOverlayStateContext.Provider value={overlayStateValue}>
-                  {children}
-                  <ClipboardNotice />
-                </WiresealOverlayStateContext.Provider>
-              </WiresealOverlayActionsContext.Provider>
-            </WiresealRoutingContext.Provider>
-          </WiresealThemeContext.Provider>
-        </WiresealConfigContext.Provider>
+        <WiresealThemeContext.Provider value={themeValue}>
+          {children}
+          <ClipboardNotice />
+        </WiresealThemeContext.Provider>
       </WiresealCoreContext.Provider>
     </I18nProvider>
   );

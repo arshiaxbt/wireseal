@@ -335,7 +335,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     strip.addEventListener('pointermove', onPointerMove, { passive: true });
     strip.addEventListener('pointerleave', onPointerLeave);
     strip.addEventListener('pointercancel', onPointerLeave);
-    window.addEventListener('scroll', invalidateRect, { passive: true });
+    window.addEventListener('scroll', invalidateRect, { passive: true, capture: true });
     window.addEventListener('resize', invalidateRect, { passive: true });
     document.addEventListener('visibilitychange', onVisChange);
     motionMq.addEventListener?.('change', onMotionChange);
@@ -352,7 +352,7 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       strip.removeEventListener('pointermove', onPointerMove);
       strip.removeEventListener('pointerleave', onPointerLeave);
       strip.removeEventListener('pointercancel', onPointerLeave);
-      window.removeEventListener('scroll', invalidateRect);
+      window.removeEventListener('scroll', invalidateRect, { capture: true });
       window.removeEventListener('resize', invalidateRect);
       document.removeEventListener('visibilitychange', onVisChange);
       motionMq.removeEventListener?.('change', onMotionChange);

@@ -121,6 +121,9 @@ export function MinimalDisclosure({
       className="ms-auto size-4 shrink-0 text-muted-foreground transition-transform duration-[180ms] group-open/row:rotate-45 motion-reduce:transition-none"
     />
   );
+  const extraSummary = summaryClassName ?? '';
+  const hasSummaryText = /(?:^|\s)text-(?:foreground|muted-foreground|secondary-foreground|primary-foreground|verified|degraded|failed|current|white|black)\b/.test(extraSummary);
+  const hasSummaryHoverText = /(?:^|\s)hover:text-/.test(extraSummary);
   return (
     <details
       ref={rootRef}
@@ -135,7 +138,9 @@ export function MinimalDisclosure({
       <summary
         onClick={toggle}
         className={cx(
-          'cursor-pointer list-none rounded-lg text-foreground transition-colors hover:text-verified focus-visible:outline-2 focus-visible:outline-offset-2',
+          'cursor-pointer list-none rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
+          !hasSummaryText && 'text-foreground',
+          !hasSummaryHoverText && 'hover:text-verified',
           summaryClassName,
         )}
       >

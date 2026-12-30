@@ -747,7 +747,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
     const descriptions: Record<string, { title: string; summary: string }> = {
       '/developers/reference': {
         title: 'Wireseal Interactive OpenAPI 3.1 API Reference',
-        summary: `Interactive Scalar OpenAPI 3.1 playground for all Wireseal REST and MCP endpoints (/v1/chat/completions, /v1/messages, /v1/responses, /v1/decisions, /v1/embeddings, /v1/ocr, /v1/images/generations, /v1/audio/*, /mcp, /docs/mcp), backed directly by ${APP_URL}/openapi.json.`,
+        summary: `Interactive OpenAPI 3.1 explorer for all Wireseal REST and MCP endpoints (/v1/chat/completions, /v1/messages, /v1/responses, /v1/decisions, /v1/embeddings, /v1/ocr, /v1/images/generations, /v1/audio/*, /mcp, /docs/mcp), backed directly by ${APP_URL}/openapi.json.`,
       },
       '/sandbox': {
         title: 'Wireseal Zero-Spend API Sandbox',

@@ -8,25 +8,27 @@ import {
   type UserRoutingPreset,
   type WiresealJwks,
   type WiresealReceipt,
+  extractLiveModelScopeIds,
+  extractLiveOpenAiCompatFreeIds,
+  extractLiveRequestyFreeIds,
 } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { DurableObjectNamespaceLike, DurableObjectStubLike } from '../env.js';
 import { createGatewayApp } from '../index.js';
 import { inferProviderFromKeyPrefix, resetAuthCachesForTests } from '../lib/auth.js';
 import {
-  CLOD_MODELS_API_URL,
-  extractLiveModelScopeIds,
-  extractLiveOpenAiCompatFreeIds,
-  extractLiveRequestyFreeIds,
   fetchLiveMultiProviderCatalogSync,
   KV_CATALOG_LIVE_KEY,
+  resetCatalogSyncCacheForTests,
+  type ConsolidatedCatalogCacheV2,
+} from '../lib/catalog-sync.js';
+import {
+  CLOD_MODELS_API_URL,
   MODELSCOPE_MODELS_API_URL,
   ORCAROUTER_MODELS_API_URL,
   REQUESTY_MODELS_API_URL,
-  resetCatalogSyncCacheForTests,
   VAAYA_MODELS_API_URL,
-  type ConsolidatedCatalogCacheV2,
-} from '../lib/catalog-sync.js';
+} from './catalog-fixtures.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
 import {
   BALANCE_EXHAUSTED_COOLDOWN_REASON,

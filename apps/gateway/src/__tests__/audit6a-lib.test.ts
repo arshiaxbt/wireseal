@@ -4,11 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CATALOG_SYNC_MAX_STALE_MS,
   CATALOG_SYNC_TTL_MS,
-  COARENA_MODELS_API_URL,
   fetchLiveMultiProviderCatalogSync,
   KV_CATALOG_LIVE_KEY,
   KV_PROVIDER_OUTAGES_KEY,
-  NVIDIA_NIM_MODELS_API_URL,
   OPENROUTER_MODELS_API_URL,
   readActiveProviderOutages,
   readCachedCatalogSyncV2,
@@ -16,6 +14,7 @@ import {
   resetCatalogSyncCacheForTests,
   SYNCED_CATALOG_PROVIDERS,
 } from '../lib/catalog-sync.js';
+import { COARENA_MODELS_API_URL, NVIDIA_NIM_MODELS_API_URL } from './catalog-fixtures.js';
 import { compactNormalizedMessages } from '../lib/context-compactor.js';
 import {
   buildSyntheticOpenAiSseFromCachedCompletion,

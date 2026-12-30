@@ -12,21 +12,21 @@ import {
   type ModelStatusSnapshot,
   type WiresealJwks,
   type WiresealReceipt,
-} from '@wireseal/shared';
-import { beforeEach, describe, expect, it } from 'vitest';
-import { createGatewayApp } from '../index.js';
-import {
   extractLiveKiloGatewayFreeIds,
   extractLiveNvidiaNimIds,
   extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
+} from '@wireseal/shared';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { createGatewayApp } from '../index.js';
+import {
   fetchLiveMultiProviderCatalogSync,
   fetchLiveProviderCatalogIds,
   KV_CATALOG_LIVE_KEY,
-  KV_OPENROUTER_FREE_SYNC_KEY,
   OPENROUTER_MODELS_API_URL,
   resetCatalogSyncCacheForTests,
 } from '../lib/catalog-sync.js';
+import { KV_OPENROUTER_FREE_SYNC_KEY } from './catalog-fixtures.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';

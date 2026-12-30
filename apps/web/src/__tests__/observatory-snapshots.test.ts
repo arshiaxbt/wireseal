@@ -212,6 +212,17 @@ describe('observatory snapshots', () => {
     expect(probe.button('Refresh')?.props.disabled).toBe(false);
   });
 
+  it('reports observed zero only after receiving a valid snapshot', async () => {
+    const summary = { ...snapshot.summary, observed_providers_24h: 0, total_observed_calls_24h: 0,
+      global_success_rate_pct: null };
+    const providers = [{ ...snapshot.providers[0], observedCalls24h: 0, successRatePct: null, lastObservedAt: null }];
+    fetcher.mockResolvedValue(Response.json({ ...snapshot, summary, providers }));
+    probe = componentProbe(() => ObservatoryView({ initialData: null }));
+    await probe.render();
+    expect(probe.find('children', '0/1 providers observed')).toBeDefined();
+    expect(probe.find('children', '0/10 min samples')).toBeDefined();
+  });
+
   it.each(['server error', 'older snapshot', 'invalid integrity'])('retains the last good rows and reports %s', async (mode) => {
     fetcher.mockResolvedValue(mode === 'server error' ? Response.json({ error: 'failure' }, { status: 502 })
       : Response.json(mode === 'older snapshot'

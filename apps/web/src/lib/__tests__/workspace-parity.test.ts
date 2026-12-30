@@ -225,6 +225,17 @@ describe('Server workspace parity', () => {
     expect(body).toContain(':fast');
   });
 
+  it.each([false, true])('withholds Observatory denominators without a snapshot (offline=%s)', offlineDemo => {
+    const html = render(React.createElement(ObservatoryView, { initialData: null, offlineDemo }));
+    const kpis = html.split('Observed Calls (24h)')[1]!.split('</section>')[0]!;
+    expect(kpis.includes('Provider Coverage')).toBe(true);
+    expect(kpis.includes('0/0')).toBe(false);
+    expect(kpis.includes('Below threshold')).toBe(false);
+    expect(kpis.includes('min samples')).toBe(false);
+    expect(kpis).toContain('Unknown');
+    expect(html.includes('motion-safe:animate-spin')).toBe(!offlineDemo);
+  });
+
   it('distinguishes live checks from receipt lookup in every locale', () => {
     for (const locale of SUPPORTED_LOCALES) {
       const { verify, proofDrawer } = getServerMessages(locale);

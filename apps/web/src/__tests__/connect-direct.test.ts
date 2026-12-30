@@ -100,6 +100,17 @@ it('offers only live setup providers and ZDR-capable alternatives after a route 
   expect(probe.button('Standard alternative')).toBeUndefined();
 });
 
+it('carries the editor when using a direct provider login', async () => {
+  const model = ALL_MODELS.find(m => m.accessMode === 'openrouter-free' && m.routes.some(r => r.provider === 'openrouter'))!;
+  state.context.directory.models = [{ model, offlineRouteKeys: [] }];
+  state.params = new URLSearchParams({ client: 'cursor', model: model.id + ':redact' });
+  await probe.render();
+  const link = probe.all().find(el => String(el.props.href).startsWith('/api/oauth/openrouter/start'))!;
+  const params = new URL(String(link.props.href), 'https://wireseal.test').searchParams;
+  expect(params.get('model')).toBe(model.id + ':redact');
+  expect(params.get('client')).toBe('cursor');
+});
+
 it('keeps the reply and a separate proof lookup when receipt storage is still pending', async () => {
   const receiptId = generateReceiptId();
   gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId } }));

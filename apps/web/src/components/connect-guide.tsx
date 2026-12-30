@@ -2289,8 +2289,8 @@ export function ConnectGuide() {
         ? '@wireseal/sdk'
         : (activeTargetDef?.hint ?? '');
 
-  const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`;
-  const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}${target ? `&client=${target}` : ''}`;
+  const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}${target ? `&client=${target}` : ''}`;
+  const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}`;
 
   function openSelectedKeyModal() {
     openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId, {

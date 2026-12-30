@@ -85,6 +85,16 @@ it('carries a strict handoff through creation and blocks it when the live pool d
   expect(state.event.mock.calls.length).toBe(1);
 });
 
+it('keeps the editor on provider setup links before sign-in', async () => {
+  state.owner = '';
+  state.route = model.id + ':redact';
+  await probe.render();
+  const link = probe.all().find(el => String(el.props.href).startsWith('/api/oauth/kilo/start'))!;
+  const params = new URL(String(link.props.href), 'https://wireseal.test').searchParams;
+  expect(params.get('model')).toBe(state.route);
+  expect(params.get('client')).toBe('cursor');
+});
+
 it('lets the user run an explicit model-scoped first call from a new key without leaving the dialog', async () => {
   state.strict = true;
   create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({

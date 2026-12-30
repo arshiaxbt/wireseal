@@ -48,6 +48,7 @@ export async function GET(request: Request) {
     state,
     codeVerifier,
     returnModel,
+    returnClient: requestUrl.searchParams.get('client'),
     returnTo,
     zdrOnly,
   });

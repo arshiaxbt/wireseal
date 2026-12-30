@@ -493,6 +493,7 @@ describe('vault actions', () => {
 
   function ledgerRow(provider: string) {
     return probe.all().find((el) => (el.props.providerMeta as { id?: string })?.id === provider)!.props as {
+      inlineOAuthHref?: string;
       onInputChange(provider: string, value: string): void;
       onKeyLabelChange(provider: string, value: string): void;
       onAttestChange(provider: string, value: boolean): void;
@@ -501,6 +502,17 @@ describe('vault actions', () => {
       feedback?: { status: string }; inputValue: string; keyLabelValue: string; attested: boolean; suggestedLabel: string;
     };
   }
+
+  it.each(['kado', 'cloudflare-workers-ai'])('retains the editor and policies on the inline %s login', async provider => {
+    fetcher.mockImplementation(async (url, init) => url === '/api/credentials'
+      ? Response.json({ credentials: [], oauthAvailability: { kado: true, cloudflare: true } })
+      : respond(url, init));
+    await mount('tab=sources&provider=' + provider + '&client=cursor&zdr=1&model=wireseal%2Fauto%3Aredact');
+    const target = new URL(ledgerRow(provider).inlineOAuthHref!, 'https://wireseal.test');
+    expect(target.searchParams.get('model')).toBe('wireseal/auto:redact');
+    expect(target.searchParams.get('zdr')).toBe('1');
+    expect(target.searchParams.get('client')).toBe('cursor');
+  });
 
   it('requires a valid result for the visible row and resets its status after editing', async () => {
     let code = 500;

@@ -647,6 +647,11 @@ function isByokProviderId(id: string | null): id is UpstreamProviderId {
   return Boolean(id && ALL_BYOK_ID_SET.has(id));
 }
 
+function inlineOAuthHref(providerId: string, available: OAuthAvailability, query: string) {
+  const card = ENV_GATED_OAUTH_CARDS.find(item => item.providerId === providerId);
+  return card && available[card.availabilityKey] ? card.startPath + query : undefined;
+}
+
 function setupQuery(model: string | null, zdrOnly: boolean, source: Pick<URLSearchParams, 'get'>): string {
   const client = resolveConnectTarget(source);
   const params = new URLSearchParams();
@@ -5637,15 +5642,7 @@ export function KeysConsole({
                                                 ui={ui}
                                                 renderRemove={renderRemove}
                                                 reduceMotion={reduceMotion}
-                                                inlineOAuthHref={
-                                                  providerMeta.id === 'cloudflare-workers-ai' &&
-                                                  oauthAvailability.cloudflare
-                                                    ? '/api/oauth/cloudflare/start'
-                                                    : providerMeta.id === 'kado' &&
-                                                        oauthAvailability.kado
-                                                      ? '/api/oauth/kado/start'
-                                                      : undefined
-                                                }
+                                                inlineOAuthHref={inlineOAuthHref(providerMeta.id, oauthAvailability, modelQuerySuffix)}
                                                 onToggle={handleToggleProviderRow}
                                                 onInputChange={handleProviderInputChange}
                                                 onKeyLabelChange={handleProviderLabelChange}
@@ -5703,14 +5700,7 @@ export function KeysConsole({
                                     ui={ui}
                                     renderRemove={renderRemove}
                                     reduceMotion={reduceMotion}
-                                    inlineOAuthHref={
-                                      providerMeta.id === 'cloudflare-workers-ai' &&
-                                      oauthAvailability.cloudflare
-                                        ? '/api/oauth/cloudflare/start'
-                                        : providerMeta.id === 'kado' && oauthAvailability.kado
-                                          ? '/api/oauth/kado/start'
-                                          : undefined
-                                    }
+                                    inlineOAuthHref={inlineOAuthHref(providerMeta.id, oauthAvailability, modelQuerySuffix)}
                                     onToggle={handleToggleProviderRow}
                                     onInputChange={handleProviderInputChange}
                                     onKeyLabelChange={handleProviderLabelChange}

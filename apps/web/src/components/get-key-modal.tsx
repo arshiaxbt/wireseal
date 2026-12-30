@@ -253,7 +253,6 @@ function GetKeyModalDialog({
   // Direct OAuth options strictly filtered through LIVE routes so offline OAuth providers are never offered
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
-    const zdrSuffix = zdrOnly ? '&zdr=1' : '';
     const encoded = encodeURIComponent(requestedModelId);
     const list: Array<{
       readonly provider: 'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter';
@@ -283,12 +282,12 @@ function GetKeyModalDialog({
           provider: key,
           shortName: meta.shortName,
           label: formatMessage(copy.continueOAuthCta, { provider: meta.shortName }),
-          startPath: `${meta.pathPrefix}?model=${encoded}${zdrSuffix}`,
+          startPath: `${meta.pathPrefix}?model=${encoded}${setupSuffix}`,
         });
       }
     }
     return list;
-  }, [copy, liveRoutes, requestedModelId, zdrOnly]);
+  }, [copy, liveRoutes, requestedModelId, setupSuffix, zdrOnly]);
 
   const unlinkedServingOAuth = React.useMemo(
     () => servingOAuthProviders.filter((opt) => !activeVaultProviders.has(opt.provider)),

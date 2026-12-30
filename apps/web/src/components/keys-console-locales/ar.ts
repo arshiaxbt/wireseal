@@ -336,13 +336,8 @@ export const AR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'توكن Cloudflare API (أو accountId:apiToken)',
   coarenaPreSelectWarning:
     'غير ZDR: تسجل CoArena الطلبات وترخصها للتدريب. تجنب الأسرار · محظورة في :zdr.',
-  firstRequestConnected: 'تم الاتصال. ✓',
-  firstRequestReceiptVerified: '✓ تم التحقق من توقيع الإيصال',
-  firstRequestConnectApp: 'اربط تطبيقك',
-  firstRequestViewProof: 'عرض الإثبات',
   firstRequestRunning: 'جارٍ تنفيذ فحص سريع بمفتاحك...',
   firstRequestHint: 'أرسل فحصاً سريعاً بمفتاحك الجديد للتحقق من التوجيه والإيصال الموقّع.',
-  firstRequestRunBtn: 'تشغيل أول طلب',
   focusedProviderTitle: 'إعداد {provider}',
   focusedProviderSignInHint:
     'سجّل الدخول بنقرة واحدة (أو عبر OpenRouter) لحفظ مفتاح {provider} في خزنتك المشفرة.',

@@ -336,13 +336,8 @@ export const JA_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token（または accountId:apiToken）',
   coarenaPreSelectWarning:
     '非 ZDR: CoArena は学習用にプロンプトを記録・ライセンスします。秘密情報は避け、:zdr では自動ブロックされます。',
-  firstRequestConnected: '接続完了。✓',
-  firstRequestReceiptVerified: '✓ レシート署名を検証済み',
-  firstRequestConnectApp: 'アプリを接続',
-  firstRequestViewProof: '証明を見る',
   firstRequestRunning: 'キーで高速チェックを実行中...',
   firstRequestHint: '新しいキーで高速チェックを 1 回送信し、ルーティングと署名付きレシートを確認します。',
-  firstRequestRunBtn: '初回リクエストを実行',
   focusedProviderTitle: '{provider} をセットアップ中',
   focusedProviderSignInHint:
     '右側からワンクリック（またはOpenRouter）でサインインすると、{provider} キーを暗号化Vaultに保存できます。',

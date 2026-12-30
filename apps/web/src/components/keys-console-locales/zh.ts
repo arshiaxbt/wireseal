@@ -336,13 +336,8 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token（或 accountId:apiToken）',
   coarenaPreSelectWarning:
     '非 ZDR：CoArena 会记录并授权提示词用于训练。勿传机密 · :zdr 自动拦截。',
-  firstRequestConnected: '已连接。✓',
-  firstRequestReceiptVerified: '✓ 收据签名已验证',
-  firstRequestConnectApp: '连接应用',
-  firstRequestViewProof: '查看证明',
   firstRequestRunning: '正在使用你的密钥进行快速检测...',
   firstRequestHint: '用新密钥发送一次快速检测，以验证路由和签名收据。',
-  firstRequestRunBtn: '运行首次请求',
   focusedProviderTitle: '正在配置 {provider}',
   focusedProviderSignInHint:
     '请在右侧一键登录（或通过 OpenRouter 登录），将 {provider} 密钥安全保存至加密保险库。',

@@ -617,6 +617,19 @@ export const de: Messages = {
     ch4Subtitle: 'Eine Base-URL tauschen. Jede Antwort ist kryptografisch signiert.',
   },
   extras: {
+    activation: {
+      received: 'Erste Antwort erhalten',
+      route: 'Angeforderte Route bestätigt',
+      pending: 'Beleg steht aus',
+      unavailable: 'Beleg nicht verfügbar',
+      logPending: 'Protokolleintrag ausstehend',
+      included: 'Im Transparenzprotokoll enthalten',
+      unverified: 'Eintrag nicht bestätigt',
+      connect: 'Connect öffnen',
+      inspect: 'Nachweis prüfen',
+      signature: 'Belegsignatur verifiziert',
+      run: 'Erste Anfrage starten',
+    },
     commandPalette: {
       title: 'Wireseal-Befehle',
       groupNavigate: 'Navigation',

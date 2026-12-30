@@ -608,6 +608,19 @@ export const zh: Messages = {
     ch4Subtitle: '替换一个基础地址，每条回复均带密码学签名。',
   },
   extras: {
+    activation: {
+      received: '已收到首次响应',
+      route: '已确认请求的路由',
+      pending: '等待回执',
+      unavailable: '回执不可用',
+      logPending: '等待写入透明度日志',
+      included: '已验证透明度日志收录',
+      unverified: '尚未验证收录',
+      connect: '打开连接设置',
+      inspect: '检查证明',
+      signature: '收据签名已验证',
+      run: '运行首次请求',
+    },
     commandPalette: {
       title: 'Wireseal 快捷命令',
       groupNavigate: '导航',

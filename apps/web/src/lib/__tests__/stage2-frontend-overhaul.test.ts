@@ -31,22 +31,21 @@ describe('Stage 2 frontend overhaul', () => {
 
   it('implements tool-neutral First Verified Request with no Claude Code button', () => {
     const src = readFileSync(resolve(WEB_ROOT, 'src/components/keys-console.tsx'), 'utf8');
-    const enKeys = readFileSync(resolve(WEB_ROOT, 'src/components/keys-console-locales/en.ts'), 'utf8');
     const enMain = readFileSync(resolve(WEB_ROOT, 'src/lib/i18n/locales/en.ts'), 'utf8');
     const panelStart = src.indexOf('data-first-verified-request="true"');
     expect(panelStart).toBeGreaterThan(-1);
     const panel = src.slice(panelStart, src.indexOf('</section>', panelStart));
-    expect(panel).toContain('ui.firstRequestRunBtn');
-    expect(panel).toContain('ui.firstRequestConnectApp');
-    expect(panel).toContain('ui.firstRequestViewProof');
-    expect(panel).toContain('ui.firstRequestReceiptVerified');
+    expect(panel).toContain('activation.run');
+    expect(panel).toContain('activation.connect');
+    expect(panel).toContain('activation.inspect');
+    expect(panel).toContain('<ActivationEvidence');
     expect(panel).toContain('t.common.starOnGithub');
     expect(panel).toContain('rel="noopener noreferrer"');
     expect(panel).not.toMatch(/Use in Claude Code/i);
-    expect(enKeys).toContain("firstRequestRunBtn: 'Run my first request'");
-    expect(enKeys).toContain("firstRequestConnectApp: 'Connect your app'");
-    expect(enKeys).toContain("firstRequestViewProof: 'View proof'");
-    expect(enKeys).toContain("firstRequestReceiptVerified: '✓ Receipt signature verified'");
+    expect(enMain).toContain("run: 'Run my first request'");
+    expect(enMain).toContain("connect: 'Open Connect'");
+    expect(enMain).toContain("inspect: 'Inspect proof'");
+    expect(enMain).toContain("signature: 'Receipt signature verified'");
     expect(enMain).toContain("starOnGithub: 'Useful? Star Wireseal on GitHub.'");
   });
 

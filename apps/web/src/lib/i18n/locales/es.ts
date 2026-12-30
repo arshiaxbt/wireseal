@@ -619,6 +619,19 @@ export const es: Messages = {
     ch4Subtitle: 'Cambia una sola URL base. Cada respuesta viene firmada.',
   },
   extras: {
+    activation: {
+      received: 'Primera respuesta recibida',
+      route: 'Ruta solicitada confirmada',
+      pending: 'Recibo pendiente',
+      unavailable: 'Recibo no disponible',
+      logPending: 'Registro de transparencia pendiente',
+      included: 'Incluido en el registro de transparencia',
+      unverified: 'Inclusión sin verificar',
+      connect: 'Abrir Conexión',
+      inspect: 'Examinar prueba',
+      signature: 'Firma del recibo verificada',
+      run: 'Ejecutar mi primera solicitud',
+    },
     commandPalette: {
       title: 'Comandos de Wireseal',
       groupNavigate: 'Navegar',

@@ -69,7 +69,7 @@ import { useI18n } from '@/lib/i18n/context';
 import { formatMessage } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { WiresealLogo } from './wireseal-logo';
+import { ActivationEvidence } from './activation-evidence';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { localizePath } from '@/lib/i18n/routing';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
@@ -1816,7 +1816,7 @@ interface DirectTestResult {
     readonly webSearch: string | null;
     readonly structuredOutput: string | null;
   };
-  readonly verifiedReceipt?: Extract<ActivationProof, { state: 'verified' }>;
+  readonly proof?: ActivationProof;
 }
 
 // The outer provider can restore a local preference while this Suspense boundary is hydrating.
@@ -2084,6 +2084,7 @@ export function ConnectGuide() {
   const [testPrompt, setTestPrompt] = React.useState(DEFAULT_TEST_PROMPT);
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
+  const checkedReceipt = testResult?.proof?.state === 'verified' ? testResult.proof.receipt : null;
   const testController = React.useRef<AbortController | null>(null);
   const [viewOwner, setViewOwner] = React.useState(sessionPending ? undefined : signedInUserId);
   if (!sessionPending && viewOwner !== signedInUserId) {
@@ -2453,38 +2454,19 @@ export function ConnectGuide() {
         ok: true, httpStatus: res.status, durationMs, replyText: reply.content, headers: wireHeaders,
       };
       setTestResult(received);
-      let verifiedReceipt: DirectTestResult['verifiedReceipt'];
-      let errorText: string | undefined;
-      if (wireHeaders.receiptId) {
-        const proof = await inspectActivation({
-          receiptId: wireHeaders.receiptId,
-          signature: wireHeaders.signature,
-          modelRequested: smokeModelId,
-          modelServed: wireHeaders.modelServed,
-          upstreamProvider: wireHeaders.upstreamProvider,
-          requestBody,
-          responseBody,
-          requireZdr: zdrEnforcedInSnippet || wireHeaders.zdrEnforced === 'true',
-        }, directory.jwks, apiBase, controller.signal);
-        if (proof.state === 'verified') verifiedReceipt = proof;
-        else if (proof.state === 'failed') {
-          switch (proof.code) {
-            case 'missingZdr':
-              errorText = t.extras.connect.missingZdr;
-              break;
-            case 'invalidReceipt':
-            case 'invalidSignature':
-            case 'missingJwk':
-              errorText = t.proofDrawer[proof.code];
-              break;
-            default:
-              errorText = t.extras.connect.receiptMismatch;
-          }
-        }
-      }
-      if (testController.current !== controller) return;
-      controller.signal.throwIfAborted();
-      setTestResult({ ...received, ok: !errorText, errorText, verifiedReceipt });
+      if (!wireHeaders.receiptId) return;
+      const proof = await inspectActivation({
+        receiptId: wireHeaders.receiptId,
+        signature: wireHeaders.signature,
+        modelRequested: smokeModelId,
+        modelServed: wireHeaders.modelServed,
+        upstreamProvider: wireHeaders.upstreamProvider,
+        requestBody,
+        responseBody,
+        requireZdr: zdrEnforcedInSnippet || wireHeaders.zdrEnforced === 'true',
+      }, directory.jwks, apiBase, controller.signal);
+      if (testController.current !== controller || controller.signal.aborted) return;
+      setTestResult({ ...received, ok: proof.state !== 'failed', proof });
     } catch {
       if (testController.current !== controller) return;
       setTestResult({
@@ -3406,67 +3388,32 @@ export function ConnectGuide() {
                               </button>
                             </div>
 
-                            <AnimatePresence initial={false}>
                               {testResult && (
-                                <motion.div
-                                  key="connect-test-result"
-                                  initial={
-                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                  }
-                                  animate={
-                                    reduceMotion
-                                      ? { opacity: 1, transition: { duration: 0.1 } }
-                                      : {
-                                          height: 'auto',
-                                          opacity: 1,
-                                          transition: { duration: 0.22, ease: EASE_OUT },
-                                        }
-                                  }
-                                  exit={
-                                    reduceMotion
-                                      ? { opacity: 0, transition: { duration: 0.08 } }
-                                      : {
-                                          height: 0,
-                                          opacity: 0,
-                                          transition: { duration: 0.16, ease: EASE_OUT },
-                                        }
-                                  }
-                                  className="overflow-hidden"
-                                >
+                                <div className="panel-enter min-w-0">
                                   <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
-                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2.5">
-                                        <span
-                                          dir="ltr"
-                                          className={cn(
-                                            'font-mono font-semibold',
-                                            testResult.ok ? 'text-verified' : 'text-failed',
-                                          )}
-                                        >
-                                          {testResult.httpStatus
-                                            ? `HTTP ${testResult.httpStatus}`
-                                            : copy.networkError}
-                                        </span>
-                                        <span
-                                          dir="ltr"
-                                          className="font-mono text-[11px] text-muted-foreground tabular-nums"
-                                        >
-                                          {testResult.durationMs}ms
-                                        </span>
-                                      </div>
-
-                                      {testResult.verifiedReceipt ? (
-                                        <span dir="ltr" className="inline-flex items-center gap-1 font-mono text-[11px] text-verified">
-                                          <WiresealLogo size={24} verifiedPulse />
-                                          {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
-                                        </span>
-                                      ) : testResult.ok && !testingCall && testResult.headers.receiptId ? (
-                                        <span className="text-degraded">{t.workspace.lookupError}</span>
-                                      ) : null}
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                      {testResult.replyText && (
+                                        <ActivationEvidence
+                                          latencyMs={testResult.durationMs}
+                                          receiptId={testResult.headers.receiptId}
+                                          proof={testResult.proof}
+                                          jwks={directory.jwks}
+                                          apiBaseUrl={apiBase}
+                                        />
+                                      )}
+                                      <span
+                                        dir="ltr"
+                                        className={cn(
+                                          'font-mono text-[11px] tabular-nums',
+                                          testResult.ok ? 'text-verified' : 'text-failed',
+                                        )}
+                                      >
+                                        {testResult.httpStatus ? `HTTP ${testResult.httpStatus}` : copy.networkError}
+                                      </span>
                                     </div>
 
                                     {testResult.replyText && (
-                                      <div className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground">
+                                      <div data-clarity-mask="true" className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
                                         {testResult.replyText}
                                       </div>
                                     )}
@@ -3618,25 +3565,25 @@ export function ConnectGuide() {
                                       </AnimatePresence>
                                     </div>
 
-                                    {testResult.verifiedReceipt?.receipt && (
+                                    {checkedReceipt && (
                                       <button
                                         type="button"
                                         onClick={() =>
                                           openProofForModel(
-                                            testResult.verifiedReceipt!.receipt.modelServed,
-                                            testResult.verifiedReceipt!.receipt,
+                                            checkedReceipt.modelServed,
+                                            checkedReceipt,
+                                            checkedReceipt.receiptId,
                                           )
                                         }
                                         className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
                                       >
                                         <ShieldCheck className="size-3.5" />
-                                        {t.connect.inspectReceiptDrawer}
+                                        {t.extras.activation.inspect}
                                       </button>
                                     )}
                                   </div>
-                                </motion.div>
+                                </div>
                               )}
-                            </AnimatePresence>
                           </form>
                         </div>
                       )}

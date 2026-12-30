@@ -616,6 +616,19 @@ export const tr: Messages = {
     ch4Subtitle: 'Tek bir Base URL değiştirin. Her yanıt kriptografik olarak imzalanır.',
   },
   extras: {
+    activation: {
+      received: 'İlk yanıt alındı',
+      route: 'İstenen rota doğrulandı',
+      pending: 'Makbuz bekleniyor',
+      unavailable: 'Makbuza ulaşılamıyor',
+      logPending: 'Şeffaflık kaydı bekleniyor',
+      included: 'Şeffaflık kaydı doğrulandı',
+      unverified: 'Kayda eklenme doğrulanmadı',
+      connect: 'Bağlantıyı aç',
+      inspect: 'Kanıtı incele',
+      signature: 'Makbuz imzası doğrulandı',
+      run: 'İlk isteğimi çalıştır',
+    },
     commandPalette: {
       title: 'Wireseal Komutları',
       groupNavigate: 'Gezinme',

@@ -615,6 +615,19 @@ export const ar: Messages = {
     ch4Subtitle: 'بدّل عنوان Base URL واحداً فقط. كل رد موقَّع تشفيرياً.',
   },
   extras: {
+    activation: {
+      received: 'تم استلام أول رد',
+      route: 'تم تأكيد المسار المطلوب',
+      pending: 'الإيصال قيد الانتظار',
+      unavailable: 'الإيصال غير متاح',
+      logPending: 'بانتظار الإدراج في سجل الشفافية',
+      included: 'تم الإدراج في سجل الشفافية',
+      unverified: 'لم يُتحقّق من الإدراج',
+      connect: 'فتح صفحة الربط',
+      inspect: 'فحص الإثبات',
+      signature: 'تم التحقق من توقيع الإيصال',
+      run: 'تشغيل أول طلب',
+    },
     commandPalette: {
       title: 'أوامر Wireseal',
       groupNavigate: 'التنقل',

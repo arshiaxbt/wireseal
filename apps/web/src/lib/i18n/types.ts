@@ -663,6 +663,19 @@ export interface Messages {
 }
 
 export interface MessagesExtras {
+  readonly activation: {
+    readonly received: string;
+    readonly route: string;
+    readonly pending: string;
+    readonly unavailable: string;
+    readonly logPending: string;
+    readonly included: string;
+    readonly unverified: string;
+    readonly connect: string;
+    readonly inspect: string;
+    readonly signature: string;
+    readonly run: string;
+  };
   readonly commandPalette: {
     readonly title: string;
     readonly groupNavigate: string;

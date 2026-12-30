@@ -336,13 +336,8 @@ export const EN_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token (or accountId:apiToken)',
   coarenaPreSelectWarning:
     'Non-ZDR: CoArena logs & licenses prompts for training. Avoid secrets · blocked on :zdr.',
-  firstRequestConnected: 'Connected. ✓',
-  firstRequestReceiptVerified: '✓ Receipt signature verified',
-  firstRequestConnectApp: 'Connect your app',
-  firstRequestViewProof: 'View proof',
   firstRequestRunning: 'Running a fast check with your key...',
   firstRequestHint: 'Send one fast check with your new key to verify routing and its signed receipt.',
-  firstRequestRunBtn: 'Run my first request',
   focusedProviderTitle: 'Setting up {provider}',
   focusedProviderSignInHint:
     'Sign in with 1 click on the right (or OpenRouter) to save your {provider} key in your encrypted vault.',

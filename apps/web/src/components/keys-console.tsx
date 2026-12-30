@@ -54,6 +54,7 @@ import {
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { ActivationEvidence } from './activation-evidence';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -252,10 +253,6 @@ interface GatewayPingState {
   readonly responseSha256?: string;
   readonly modelRequested?: string;
   readonly error?: string;
-}
-
-function formatPingLatency(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 
 export interface KeysConsoleProps {
@@ -3240,44 +3237,20 @@ export function KeysConsole({
                           >
                             {pingState.connected ? (
                               <>
-                                <div
-                                  role="status"
-                                  aria-atomic="true"
-                                  className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
-                                >
-                                  <span className="inline-flex items-center gap-1.5 font-semibold text-verified">
-                                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                                    <span>{ui.firstRequestConnected}</span>
-                                  </span>
-                                  {pingState.latencyMs !== undefined && (
-                                    <span
-                                      dir="ltr"
-                                      className="font-mono text-[11px] text-secondary-foreground tabular-nums"
-                                    >
-                                      {formatPingLatency(pingState.latencyMs)}
-                                    </span>
-                                  )}
-                                  {pingState.upstreamProvider && (
-                                    <span
-                                      dir="ltr"
-                                      className="font-mono text-[11px] text-muted-foreground"
-                                    >
-                                      {formatProviderShort(pingState.upstreamProvider)}
-                                    </span>
-                                  )}
-                                  {pingState.proof?.state === 'verified' && (
-                                    <span className="inline-flex items-center gap-1 font-medium text-verified text-[11px]">
-                                      <span>{ui.firstRequestReceiptVerified}</span>
-                                    </span>
-                                  )}
-                                </div>
+                                <ActivationEvidence
+                                  latencyMs={pingState.latencyMs}
+                                  receiptId={pingState.receiptId}
+                                  proof={pingState.proof}
+                                  jwks={directory.jwks}
+                                  apiBaseUrl={apiBaseUrl}
+                                />
                                 <div className="flex flex-wrap items-center gap-3 text-[11px]">
                                   <Link
                                     href={connectGuideHref}
                                     prefetch={false}
                                     className="font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    {ui.firstRequestConnectApp}
+                                    {t.extras.activation.connect}
                                   </Link>
                                   <Link
                                     href={localizePath(
@@ -3289,7 +3262,7 @@ export function KeysConsole({
                                     prefetch={false}
                                     className="font-medium text-verified hover:underline underline-offset-4"
                                   >
-                                    {ui.firstRequestViewProof}
+                                    {t.extras.activation.inspect}
                                   </Link>
                                   <a
                                     href={WIRESEAL_GITHUB_URL}
@@ -3334,14 +3307,14 @@ export function KeysConsole({
                                     ) : (
                                       <Zap className="size-3.5" aria-hidden="true" />
                                     )}
-                                    <span>{pinging ? ui.testingBtn : ui.firstRequestRunBtn}</span>
+                                    <span>{pinging ? ui.testingBtn : t.extras.activation.run}</span>
                                   </button>
                                   <Link
                                     href={connectGuideHref}
                                     prefetch={false}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    <span>{ui.firstRequestConnectApp}</span>
+                                    <span>{t.extras.activation.connect}</span>
                                     <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                                   </Link>
                                 </div>

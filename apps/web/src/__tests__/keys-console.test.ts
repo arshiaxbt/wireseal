@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ActivationEvidence } from '@/components/activation-evidence';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
 import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
@@ -979,10 +981,10 @@ describe('First key and test request', () => {
     expect(requests[0]?.zdrOnly).toBe(true);
     expect(requests[0]?.firstRequest).toBe(true);
     expect(Boolean(requests[0]?.apiKey)).toBe(true);
-    expect(probe.find('children', 'View proof')).toBeDefined();
+    expect(probe.find('children', 'Inspect proof')).toBeDefined();
     expect(probe.find('children', ui.verifiedBadge)).toBeUndefined();
     await submitKey();
-    expect(probe.find('children', 'View proof')).toBeUndefined();
+    expect(probe.find('children', 'Inspect proof')).toBeUndefined();
   });
 
   it('sends the selected model and its privacy modifiers on the first request', async () => {
@@ -994,6 +996,7 @@ describe('First key and test request', () => {
   });
 
   it.each(['valid', 'body', 'provider', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
+    const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
     const pair = await generateEd25519KeyPair();
     const publicKey = await exportPublicJwk(pair.publicKey, 'fixture');
     const model = 'wireseal/auto-code:zdr';
@@ -1020,12 +1023,13 @@ describe('First key and test request', () => {
     });
     await mount('auto_key=1&model=' + encodeURIComponent(model));
     let task: unknown;
-    await act(async () => { task = probe.button(ui.firstRequestRunBtn)!.props.onClick!(); });
-    expect(probe.find('children', ui.firstRequestConnected)).toBeDefined();
-    expect(probe.find('children', ui.firstRequestReceiptVerified)).toBeUndefined();
+    await act(async () => { task = probe.button('Run my first request')!.props.onClick!(); });
+    expect(evidence()).toContain('First response received');
+    expect(evidence()).toContain('Receipt pending');
     await act(async () => { lookup.resolve(Response.json(receipt)); await task; });
-    expect(Boolean(probe.find('children', ui.firstRequestReceiptVerified))).toBe(mode === 'valid');
-    expect(probe.find('children', ui.firstRequestConnected)).toBeDefined();
+    expect(evidence().includes('Receipt signature verified')).toBe(mode === 'valid');
+    expect(evidence().includes('Requested route confirmed')).toBe(mode === 'valid');
+    expect(evidence()).toContain('First response received');
   });
 
   it('discards a late result while minting and cancels the previous request', async () => {
@@ -1045,7 +1049,7 @@ describe('First key and test request', () => {
     await submitKey();
     expect(ping?.signal?.aborted).toBe(true);
     await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
-    expect(probe.find('children', 'View proof')).toBeUndefined();
+    expect(probe.find('children', 'Inspect proof')).toBeUndefined();
   });
 
   it('does not send an account test while key settings are still loading', async () => {

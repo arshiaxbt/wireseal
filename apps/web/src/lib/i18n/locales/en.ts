@@ -617,6 +617,19 @@ export const en: Messages = {
     ch4Subtitle: 'Swap one base URL. Every reply is cryptographically signed.',
   },
   extras: {
+    activation: {
+      received: 'First response received',
+      route: 'Requested route confirmed',
+      pending: 'Receipt pending',
+      unavailable: 'Receipt unavailable',
+      logPending: 'Transparency pending',
+      included: 'Transparency included',
+      unverified: 'Inclusion unverified',
+      connect: 'Open Connect',
+      inspect: 'Inspect proof',
+      signature: 'Receipt signature verified',
+      run: 'Run my first request',
+    },
     commandPalette: {
       title: 'Wireseal Command',
       groupNavigate: 'Navigate',

@@ -619,6 +619,19 @@ export const fa: Messages = {
     ch4Subtitle: 'فقط آدرس API را عوض کنید. همه پاسخ‌ها با امضای رمزنگاری تأیید می‌شوند.',
   },
   extras: {
+    activation: {
+      received: 'اولین پاسخ دریافت شد',
+      route: 'مسیر درخواستی تأیید شد',
+      pending: 'در انتظار رسید',
+      unavailable: 'رسید در دسترس نیست',
+      logPending: 'در انتظار ثبت در گزارش شفافیت',
+      included: 'در گزارش شفافیت ثبت شد',
+      unverified: 'ثبت هنوز تأیید نشده است',
+      connect: 'باز کردن اتصال',
+      inspect: 'بررسی مدرک',
+      signature: 'امضای رسید تأیید شد',
+      run: 'اجرای اولین درخواست',
+    },
     commandPalette: {
       title: 'فرمان سریع Wireseal',
       groupNavigate: 'مسیرها',

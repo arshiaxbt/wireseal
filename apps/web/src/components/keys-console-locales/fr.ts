@@ -336,13 +336,8 @@ export const FR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Jeton API Cloudflare (ou accountId:apiToken)',
   coarenaPreSelectWarning:
     'Hors ZDR : CoArena journalise et licencie les prompts pour l’entraînement. Sans secrets · bloqué sur :zdr.',
-  firstRequestConnected: 'Connecté. ✓',
-  firstRequestReceiptVerified: '✓ Signature du reçu vérifiée',
-  firstRequestConnectApp: 'Connecter votre app',
-  firstRequestViewProof: 'Voir la preuve',
   firstRequestRunning: 'Vérification rapide avec votre clé...',
   firstRequestHint: 'Envoyez une vérification rapide avec votre nouvelle clé pour valider le routage et le reçu signé.',
-  firstRequestRunBtn: 'Lancer ma première requête',
   focusedProviderTitle: 'Configuration de {provider}',
   focusedProviderSignInHint:
     'Connectez-vous en 1 clic à droite (ou via OpenRouter) pour enregistrer votre clé {provider} dans votre coffre chiffré.',

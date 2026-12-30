@@ -617,6 +617,19 @@ export const ko: Messages = {
     ch4Subtitle: 'Base URL 하나만 교체하세요. 모든 응답에 암호화 서명이 포함됩니다.',
   },
   extras: {
+    activation: {
+      received: '첫 응답 수신',
+      route: '요청한 경로 확인 완료',
+      pending: '영수증 대기 중',
+      unavailable: '영수증을 가져올 수 없음',
+      logPending: '투명성 로그 등록 대기 중',
+      included: '투명성 로그 등록 확인',
+      unverified: '포함 여부 미검증',
+      connect: '연결 설정 열기',
+      inspect: '증명 살펴보기',
+      signature: '영수증 서명 검증됨',
+      run: '첫 요청 실행',
+    },
     commandPalette: {
       title: 'Wireseal 커맨드',
       groupNavigate: '이동',

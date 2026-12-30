@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { act } from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { canonicalReceiptPayload, exportPublicJwk, generateEd25519KeyPair, generateReceiptId, signReceipt } from '@wireseal/shared/crypto/receipt';
+import { hashLeaf, signCheckpoint } from '@wireseal/shared/crypto/merkle';
+import { ActivationEvidence } from '@/components/activation-evidence';
+import { getDefaultMessages, loadLocaleMessages, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { componentProbe } from './component-probe';
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each(['included', 'unavailable'])('keeps signature evidence visible as the log becomes %s', async mode => {
+  const key = await generateEd25519KeyPair();
+  const jwk = await exportPublicJwk(key.publicKey, 'local');
+  const jwks = { keys: [jwk] };
+  const core = {
+    version: '1', receiptId: generateReceiptId(), issuedAt: new Date().toISOString(), keyId: jwk.kid,
+    modelRequested: 'wireseal/auto', modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq',
+    upstreamRequestId: null, proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
+    requestSha256: 'a'.repeat(64), responseSha256: 'b'.repeat(64), promptTokens: 7, completionTokens: 2,
+    latencyMs: 1200, ttftMs: 10,
+  } as const;
+  const receipt = { ...await signReceipt(core, key.privateKey), merkleIndex: 0 };
+  const leaf = await hashLeaf(canonicalReceiptPayload(core));
+  const cp = await signCheckpoint({ origin: 'wireseal.dev/transparency/v1', treeSize: 1, rootHash: leaf },
+    key.privateKey, jwk.kid);
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/checkpoint')) return pending.promise;
+    if (url === '/api/jwks') return Response.json(jwks);
+    return new Response(leaf);
+  });
+  const probe = componentProbe(() => ActivationEvidence({
+    latencyMs: 1200, receiptId: receipt.receiptId, apiBaseUrl: 'https://gateway.test', jwks,
+    proof: { state: 'verified', receipt, webCryptoMs: 1 },
+  }));
+  const shown = (text: string) => Boolean(probe.find('children', text));
+  try {
+    await probe.render();
+    expect(shown('First response received')).toBe(true);
+    expect(shown('1.2s')).toBe(true);
+    expect(shown('Requested route confirmed')).toBe(true);
+    expect(shown('Receipt signature verified')).toBe(true);
+    expect(shown('Transparency pending')).toBe(true);
+    await act(async () => {
+      pending.resolve(new Response(mode === 'included' ? cp.note : 'invalid'));
+    });
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+      expect(shown(mode === 'included' ? 'Transparency included' : 'Inclusion unverified')).toBe(true);
+    });
+    expect(shown('Receipt signature verified')).toBe(true);
+    expect(shown('Transparency included')).toBe(mode === 'included');
+  } finally { await probe.unmount(); }
+});
+
+it('provides local completion copy and editor-neutral actions in every locale', async () => {
+  const english = getDefaultMessages().extras.activation;
+  for (const locale of SUPPORTED_LOCALES) {
+    const copy = (await loadLocaleMessages(locale)).extras.activation;
+    for (const key of Object.keys(english) as Array<keyof typeof english>) {
+      expect(copy[key].trim().length, locale + '/' + key).toBeGreaterThan(0);
+      if (locale !== 'en') expect(copy[key], locale + '/' + key).not.toBe(english[key]);
+    }
+    expect(Object.values(copy).join(' ')).not.toMatch(/Claude Code/i);
+  }
+});

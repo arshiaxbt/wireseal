@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ActivationEvidence } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
@@ -35,7 +37,8 @@ const gateway = vi.fn<(options: RequestInit) => Promise<Response>>();
 const receipts = vi.fn<(path: string) => Promise<Response>>();
 const keys = vi.fn<() => Promise<Response>>();
 let probe: ReturnType<typeof componentProbe>;
-const verified = () => Boolean(probe.find('verifiedPulse', true));
+const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence) ?? null);
+const verified = () => evidence().includes('Receipt signature verified');
 const successful = () => probe.all().some(({ props }) =>
   props.children === 'HTTP 200' && String(props.className).includes('text-verified'));
 
@@ -106,7 +109,7 @@ it('retains the chat reply but explicitly reports an unavailable receipt', async
     `https://gateway.test/v1/receipts/${receiptId}`, `/api/receipts/${receiptId}`,
   ]);
   expect(probe.find('children', 'hello back')).toBeDefined();
-  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+  expect(evidence()).toContain('Receipt pending');
   expect(verified()).toBe(false);
 });
 

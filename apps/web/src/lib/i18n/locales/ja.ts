@@ -617,6 +617,19 @@ export const ja: Messages = {
     ch4Subtitle: 'Base URLを1つ差し替えるだけ。すべての応答に暗号学的署名が付きます。',
   },
   extras: {
+    activation: {
+      received: '最初の応答を受信',
+      route: '指定した経路を確認済み',
+      pending: 'レシートを待機中',
+      unavailable: 'レシートを取得できません',
+      logPending: '透明性ログへの登録待ち',
+      included: '透明性ログへの登録を確認済み',
+      unverified: '登録を検証できません',
+      connect: '接続設定を開く',
+      inspect: '証明を確認',
+      signature: 'レシート署名を検証済み',
+      run: '初回リクエストを実行',
+    },
     commandPalette: {
       title: 'Wiresealコマンド',
       groupNavigate: '移動',

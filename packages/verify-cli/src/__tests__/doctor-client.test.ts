@@ -351,6 +351,8 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     ['opencode', ['{"choices":[]}', '[DONE]']],
     ['grok-build', ['{"type":"response.created"}', '[DONE]']],
     ['grok-build', ['{"type":"response.incomplete"}']],
+    ['grok-build', ['{"type":"response.incomplete"}', '{"type":"response.completed"}']],
+    ['grok-build', ['{"type":"response.cancelled"}', '{"type":"response.completed"}']],
     ['claude-code', ['{"type":"message_start"}', '[DONE]']],
   ] as const)('rejects a partial %s stream without a matching terminal event', async (client, frames) => {
     const result = await runClientDoctor({ client, live: true, apiKey: FAKE_KEY, fetchFn: async (_, init) => {
@@ -363,7 +365,23 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
   });
 
   it.each([
+    ['opencode', { choices: [{ message: 'invalid' }] }],
+    ['opencode', { choices: [{ message: {} }] }],
+    ['claude-code', { type: 'message', content: [null] }],
+    ['grok-build', { object: 'response', status: 'in_progress', output: [] }],
+    ['grok-build', { object: 'response', status: 'incomplete', output: [] }],
+    ['grok-build', { object: 'response', status: 'cancelled', output: [] }],
+  ] as const)('does not count a malformed or unfinished %s reply as a completion', async (client, body) => {
+    const result = await runClientDoctor({ client, live: true, apiKey: FAKE_KEY, fetchFn: async (_url, init) =>
+      init?.body && !JSON.parse(String(init.body)).stream ? Response.json(body) : new Response(null, { status: 503 }),
+    });
+    expect(result.checks.find(c => c.id === 'live-protocol')?.status).toBe('fail');
+  });
+
+  it.each([
     ['opencode', { choices: [{ message: { content: 'ok' } }] }, ['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']],
+    ['cline', { choices: [{ message: { content: null, tool_calls: [{ type: 'function', function: { name: 'ping', arguments: '{}' } }] } }] },
+      ['{"choices":[{"delta":{"role":"assistant"}}]}', '[DONE]']],
     ['grok-build', { object: 'response', status: 'completed', output: [] }, ['{"type":"response.completed"}']],
     ['claude-code', reply, ['{"type":"message_start"}', '{"type":"ping"}', '{"type":"message_stop"}']],
   ] as const)('recognizes %s terminal SSE without waiting for EOF or claiming a tool invocation', async (client, body, frames) => {

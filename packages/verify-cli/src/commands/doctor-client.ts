@@ -174,11 +174,17 @@ function protocolFrame(frame: Record<string, unknown>, protocol: DoctorProtocol,
   if (!frame || typeof frame !== 'object' || extractMidStreamError(frame)) return false;
   if (protocol === 'messages') return stream
     ? typeof frame.type === 'string' && /^(?:message|content_block)_(?:start|delta|stop)$/.test(frame.type)
-    : frame.type === 'message' && Array.isArray(frame.content);
+    : frame.type === 'message' && Array.isArray(frame.content) &&
+      frame.content.every(block => typeof block?.type === 'string');
   if (protocol === 'responses') return stream
-    ? typeof frame.type === 'string' && frame.type.startsWith('response.')
-    : frame.object === 'response' && frame.status !== 'failed' && Array.isArray(frame.output);
-  return Array.isArray(frame.choices) && (stream || !!frame.choices[0]?.message);
+    ? typeof frame.type === 'string' && frame.type.startsWith('response.') &&
+      frame.type !== 'response.incomplete' && frame.type !== 'response.cancelled'
+    : frame.object === 'response' && frame.status === 'completed' && Array.isArray(frame.output);
+  if (!Array.isArray(frame.choices)) return false;
+  if (stream) return true;
+  const message = frame.choices[0]?.message;
+  return typeof message?.content === 'string' || Array.isArray(message?.content) ||
+    (Array.isArray(message?.tool_calls) && message.tool_calls.length > 0) || typeof message?.refusal === 'string';
 }
 
 async function validStream(response: Response, protocol: DoctorProtocol, signal: AbortSignal): Promise<boolean> {

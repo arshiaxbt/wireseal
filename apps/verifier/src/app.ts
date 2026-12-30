@@ -301,15 +301,20 @@ export function createVerifierApp(deps: VerifierAppDependencies = {}) {
       return c.json({ error: 'Invalid agent card payload', issues: parsed.error.issues }, 400);
     }
 
-    const canonicalPayload = canonicalizeAgentCardPayload(parsed.data.card);
-    if (canonicalPayload.length > 65_536) {
+    let canonicalPayload: Uint8Array;
+    try {
+      canonicalPayload = utf8ToBytes(canonicalizeAgentCardPayload(parsed.data.card));
+    } catch {
+      return c.json({ error: 'Invalid agent card payload' }, 400);
+    }
+    if (canonicalPayload.byteLength > 65_536) {
       return c.json({ error: 'Agent card payload too large' }, 413);
     }
 
     const keyMaterial = await resolveSigningKeyMaterial(c.env);
     const protectedHeader = JSON.stringify({ alg: 'EdDSA', kid: keyMaterial.keyId });
     const protectedB64u = bytesToBase64Url(utf8ToBytes(protectedHeader));
-    const payloadB64u = bytesToBase64Url(utf8ToBytes(canonicalPayload));
+    const payloadB64u = bytesToBase64Url(canonicalPayload);
     const signingInput = utf8ToBytes(`${protectedB64u}.${payloadB64u}`);
     const sigBuffer = await crypto.subtle.sign(
       { name: 'Ed25519' },

@@ -162,10 +162,27 @@ function canonicalizeValue(value: unknown): unknown {
   return sorted;
 }
 
+// RFC 8785 sorts raw UTF-16 keys. Stringifying a rebuilt object would enumerate
+// integer-like extension keys numerically again. Keep the receipt format unchanged.
+function cardJson(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(cardJson).join(',') + ']';
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const pairs = Object.keys(obj).sort().filter(key => obj[key] !== undefined)
+      .map(key => cardJson(key) + ':' + cardJson(obj[key]));
+    return '{' + pairs.join(',') + '}';
+  }
+  if ((typeof value === 'string' && /[\ud800-\udfff]/u.test(value)) ||
+      (typeof value === 'number' && !Number.isFinite(value))) {
+    throw new TypeError('Invalid Agent Card JSON value');
+  }
+  return JSON.stringify(value);
+}
+
 /** Both Agent Card signers and the detached JWS verifier must use the same unsigned payload. */
 export function canonicalizeAgentCardPayload(card: Record<string, unknown>): string {
   const { signatures: _signatures, ...unsigned } = card;
-  return JSON.stringify(canonicalizeValue(unsigned));
+  return cardJson(unsigned);
 }
 
 function serializeCanonicalReceiptCore(validatedCore: WiresealReceiptPayload): string {
@@ -233,9 +250,11 @@ function parseAdditionalPublicJwks(raw: string | undefined): Ed25519PublicJwk[] 
   if (!raw?.trim()) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
+    const keys = parsed && typeof parsed === 'object' && !Array.isArray(parsed) && 'keys' in parsed
+      ? parsed.keys : parsed;
+    if (!Array.isArray(keys)) return [];
     const result: Ed25519PublicJwk[] = [];
-    for (const item of parsed) {
+    for (const item of keys) {
       if (
         item &&
         typeof item === 'object' &&

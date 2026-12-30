@@ -2132,7 +2132,8 @@ describe('Gateway usage accounting', () => {
           'data: ' + JSON.stringify({
             model: primary, choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }],
           }) + '\n\n',
-          'data: ' + JSON.stringify({ choices: [], usage }) + '\n\n',
+          ...(Array.isArray(usage) ? usage : [usage]).map(part =>
+            'data: ' + JSON.stringify({ choices: [], usage: part }) + '\n\n'),
           'data: [DONE]\n\n',
         ]), { headers: { 'Content-Type': 'text/event-stream' } });
         const base = await completion(primary, 'done').json() as object;
@@ -2177,8 +2178,36 @@ describe('Gateway usage accounting', () => {
   });
 
   it.each(cases)('settles total-only stream usage on %s', async (path, body) => {
-    const { settlement } = await exchange(path, body, { total_tokens: 701 }, true);
+    const { settlement, wire } = await exchange(path, body, { total_tokens: 701 }, true);
     expect(settlement.actualTokens).toBe(701);
+    if (path === '/v1/responses') expect(wire).toContain('"total_tokens":701');
+  });
+
+  it.each(cases)('keeps canonical usage over competing aliases on %s', async (path, body) => {
+    for (const stream of [false, true]) {
+      const { settlement, receipt } = await exchange(path, body, {
+        prompt_tokens: 17, completion_tokens: 6, input_tokens: 8, output_tokens: 4,
+      }, stream);
+      expect(settlement).toMatchObject({ actualTokens: 23, promptTokens: 17, completionTokens: 6 });
+      expect(receipt).toMatchObject({ promptTokens: 17, completionTokens: 6 });
+    }
+  });
+
+  it.each(cases)('keeps positive stream counters across partial zero-filled frames on %s', async (path, body) => {
+    const { settlement, receipt } = await exchange(path, body, [
+      { prompt_tokens: 17, completion_tokens: 0 },
+      { prompt_tokens: 0, completion_tokens: 6 },
+    ], true);
+    expect(settlement).toMatchObject({ actualTokens: 23, promptTokens: 17, completionTokens: 6 });
+    expect(receipt).toMatchObject({ promptTokens: 17, completionTokens: 6 });
+  });
+
+  it.each(cases)('never charges less than a valid partial count when total is smaller on %s', async (path, body) => {
+    for (const stream of [false, true]) {
+      const { settlement, wire } = await exchange(path, body, { prompt_tokens: 17, total_tokens: 6 }, stream);
+      expect(settlement.actualTokens).toBe(17);
+      if (path === '/v1/responses') expect(wire).toContain('"total_tokens":17');
+    }
   });
 
   it('settles a total-only delegated task without inventing token splits', async () => {

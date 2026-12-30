@@ -253,13 +253,11 @@ export function createReceiptHashingStream(options: {
   function recordUsage(usage: unknown): void {
     if (!usage || typeof usage !== 'object') return;
     const u = usage as Record<string, unknown>;
-    // Zero placeholders should never suppress byte-estimate fallback.
-    for (const n of [u.prompt_tokens, u.input_tokens]) {
-      if (isTokenCount(n) && n > 0) promptTokens = n;
-    }
-    for (const n of [u.completion_tokens, u.output_tokens]) {
-      if (isTokenCount(n) && n > 0) completionTokens = n;
-    }
+    // Match normalizeOpenAiUsage precedence. Zero placeholders never erase an earlier count.
+    const prompt = isTokenCount(u.prompt_tokens) ? u.prompt_tokens : u.input_tokens;
+    const completion = isTokenCount(u.completion_tokens) ? u.completion_tokens : u.output_tokens;
+    if (isTokenCount(prompt) && prompt > 0) promptTokens = prompt;
+    if (isTokenCount(completion) && completion > 0) completionTokens = completion;
     cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(u));
   }
 

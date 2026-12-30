@@ -5,6 +5,7 @@ import type { ToolChatRequest } from './tool-safety.js';
 import { getLocalStopSequence } from './upstreams/stop-sequences.js';
 import {
   extractCachedReadTokens,
+  isTokenCount,
   isToolSearchToolType,
   type NormalizedCacheControl,
   type NormalizedContentPart,
@@ -1345,12 +1346,9 @@ export function createOpenAiToAnthropicSseStream(
 
     if (chunk.usage) {
       cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(chunk.usage));
-      if (typeof chunk.usage.prompt_tokens === 'number') {
-        inputTokens = chunk.usage.prompt_tokens;
-      }
-      if (typeof chunk.usage.completion_tokens === 'number') {
-        outputTokens = chunk.usage.completion_tokens;
-      }
+      const { prompt_tokens, completion_tokens } = chunk.usage;
+      if (isTokenCount(prompt_tokens) && prompt_tokens) inputTokens = prompt_tokens;
+      if (isTokenCount(completion_tokens) && completion_tokens) outputTokens = completion_tokens;
     }
 
     ensureStarted(controller, chunk.id);

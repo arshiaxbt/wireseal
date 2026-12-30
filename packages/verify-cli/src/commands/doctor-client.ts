@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { z } from 'zod';
 import {
   fetchBoundedText,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
+  sha256Hex,
   verifyCheckpoint,
   verifyReceipt,
   WiresealReceiptSchema,
 } from '@wireseal/shared';
+import { extractMidStreamError } from '../lib/completion.js';
+import { readSseData } from '../lib/sse.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import {
   DEFAULT_API_BASE_URL,
@@ -151,6 +154,32 @@ function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
 }
 
+function zdrRefusal(response: Response, body: string): boolean {
+  return response.status === 422 && JSON.parse(body)?.error?.code === 'zdr_route_unavailable';
+}
+
+function protocolFrame(text: string, protocol: DoctorProtocol, stream: boolean): boolean {
+  const frame = JSON.parse(text);
+  if (!frame || typeof frame !== 'object' || extractMidStreamError(frame)) return false;
+  if (protocol === 'messages') return stream
+    ? /^(?:message|content_block)_(?:start|delta|stop)$/.test(frame.type)
+    : frame.type === 'message' && Array.isArray(frame.content);
+  if (protocol === 'responses') return stream
+    ? typeof frame.type === 'string' && frame.type.startsWith('response.')
+    : frame.object === 'response' && frame.status !== 'failed' && Array.isArray(frame.output);
+  return Array.isArray(frame.choices) && (stream || !!frame.choices[0]?.message);
+}
+
+async function validStream(text: string, protocol: DoctorProtocol): Promise<boolean> {
+  let seen = false;
+  for await (const event of readSseData(new Response(text).body!)) {
+    if (event.trim() === '[DONE]') break;
+    if (!protocolFrame(event, protocol, true)) return false;
+    seen = true;
+  }
+  return seen;
+}
+
 function buildProtocolFixtures(profile: DoctorClientProfile): {
   readonly ok: boolean;
   readonly detail: string;
@@ -192,10 +221,11 @@ function buildShareableSummary(result: Omit<ClientDoctorResult, 'shareableSummar
     warn: result.checks.filter((c) => c.status === 'warn').length,
     fail: result.checks.filter((c) => c.status === 'fail').length,
   };
+  const unchecked = result.mode === 'offline' ? 'fixture' : 'unverified';
   return [
     `Wireseal Doctor (${result.mode}) · client=${result.client} · origin=${result.gatewayOrigin}`,
     `Result: ${result.ok ? 'PASS' : 'FAIL'} (${counts.pass} pass, ${counts.warn} warn, ${counts.fail} fail)`,
-    `Protocols: ${result.protocolsRequired.join(', ')} · Models: ${result.modelCount ?? 'n/a'} · Tree: ${result.treeSize ?? 'n/a'} · ZDR: ${result.zdrPreserved === true ? 'verified' : result.zdrPreserved === false ? 'failed' : 'fixture'} · Receipt: ${result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'invalid' : 'fixture'}`,
+    `Protocols: ${result.protocolsRequired.join(', ')} · Models: ${result.modelCount ?? 'n/a'} · Tree: ${result.treeSize ?? 'n/a'} · ZDR: ${result.zdrPreserved === true ? 'verified' : result.zdrPreserved === false ? 'failed' : unchecked} · Receipt: ${result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'invalid' : unchecked}`,
     `MCP: ${result.mcpTransportNote}`,
   ].join('\n');
 }
@@ -212,8 +242,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
   const mode: ClientDoctorResult['mode'] = live ? 'live' : 'offline';
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DOCTOR_TIMEOUT_MS;
-  const request = (url: string, init: RequestInit = {}, maxBytes = MAX_BODY_BYTES) =>
-    fetchBoundedText(fetchFn, url, { ...init, credentials: 'omit' }, { timeoutMs, maxBytes });
+  const request = (url: string, init: RequestInit = {}) =>
+    fetchBoundedText(fetchFn, url, { ...init, credentials: 'omit' }, {
+      timeoutMs, maxBytes: MAX_BODY_BYTES, readErrorBody: true,
+      skipBody: res => !res.ok && res.status !== 422,
+    });
   const checks: ClientDoctorCheckItem[] = [];
 
   const target = sanitizeGatewayUrl(options.url ?? options.apiBaseUrl);
@@ -313,8 +346,8 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         );
         if (isRedirect(cpRes.status)) {
           checks.push({
-            id: 'receipt-verification',
-            name: 'Ed25519 Receipt Verification',
+            id: 'checkpoint-verification',
+            name: 'Ed25519 Checkpoint Verification',
             status: 'fail',
             detail: `Checkpoint HTTP ${cpRes.status} redirect refused`,
           });
@@ -332,42 +365,40 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             }
           }
           if (treeSize !== null) {
-            receiptVerified = true;
             checks.push({
-              id: 'receipt-verification',
-              name: 'Ed25519 Receipt Verification',
+              id: 'checkpoint-verification',
+              name: 'Ed25519 Checkpoint Verification',
               status: 'pass',
               detail: `${resolvedKeys.length} Ed25519 key(s) loaded; C2SP checkpoint verified (treeSize=${treeSize})`,
             });
           } else {
-            receiptVerified = false;
             checks.push({
-              id: 'receipt-verification',
-              name: 'Ed25519 Receipt Verification',
+              id: 'checkpoint-verification',
+              name: 'Ed25519 Checkpoint Verification',
               status: 'fail',
               detail: 'C2SP checkpoint signature verification failed',
             });
           }
         } else {
           checks.push({
-            id: 'receipt-verification',
-            name: 'Ed25519 Receipt Verification',
+            id: 'checkpoint-verification',
+            name: 'Ed25519 Checkpoint Verification',
             status: 'warn',
             detail: `${resolvedKeys.length} Ed25519 key(s) loaded; checkpoint returned HTTP ${cpRes.status}`,
           });
         }
       } else {
         checks.push({
-          id: 'receipt-verification',
-          name: 'Ed25519 Receipt Verification',
+          id: 'checkpoint-verification',
+          name: 'Ed25519 Checkpoint Verification',
           status: 'fail',
           detail: 'No usable Ed25519 keys published in JWKS',
         });
       }
     } catch {
       checks.push({
-        id: 'receipt-verification',
-        name: 'Ed25519 Receipt Verification',
+        id: 'checkpoint-verification',
+        name: 'Ed25519 Checkpoint Verification',
         status: 'fail',
         detail: 'Could not retrieve or verify JWKS signing keys',
       });
@@ -427,19 +458,19 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     detail: fixtureCheck.detail,
   });
 
-  // 3. Streaming, Tool-call round trip, Receipt verification (offline fixture), ZDR preservation
+  // 3. Separate offline request fixtures from evidence gathered by a live probe.
   if (!live) {
     checks.push({
       id: 'streaming',
       name: 'SSE Streaming',
       status: 'pass',
-      detail: 'Offline fixture verified (text/event-stream framing supported across Chat/Responses/Messages)',
+      detail: 'Offline request fixture includes stream=true',
     });
     checks.push({
       id: 'tool-call',
-      name: 'Tool-Call Round Trip',
+      name: 'Tool Definition',
       status: 'pass',
-      detail: 'Offline fixture verified (wireseal_doctor_ping schema valid)',
+      detail: 'Chat fixture includes the wireseal_doctor_ping tool',
     });
     checks.push({
       id: 'receipt-verification',
@@ -451,7 +482,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       id: 'zdr-privacy',
       name: ':zdr Privacy Preservation',
       status: 'pass',
-      detail: 'Offline check verified (:zdr suffix and X-Wireseal-Zdr-Only: true enforced; fail-closed HTTP 422)',
+      detail: 'Offline fixture requests :zdr. Use --live to check enforcement.',
     });
   } else {
     const apiKey = options.apiKey?.trim();
@@ -507,149 +538,90 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
                 stream: false,
               };
 
+      const url = target.base + endpointPath;
+      const requestText = JSON.stringify(reqBody);
+      const protocol = { id: 'live-protocol', name: `Live ${primaryProto} Probe` };
+      const privacy = { id: 'zdr-privacy', name: ':zdr Privacy Preservation' };
+      const proof = { id: 'live-receipt', name: 'Live Ed25519 Receipt' };
       try {
-        const { response: res } = await request(
-          `${target.base}${endpointPath}`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify(reqBody),
-          },
-          0,
-        );
-        if (isRedirect(res.status)) {
+        const { response: res, rawResponseBody: text } = await request(url, {
+          method: 'POST', headers: authHeaders, body: requestText,
+        });
+        if (zdrRefusal(res, text)) {
+          zdrPreserved = true;
+          checks.push({ ...privacy, status: 'pass', detail: 'Fail-closed HTTP 422 confirmed (zdr_route_unavailable)' });
+        } else if (!res.ok || !protocolFrame(text, primaryProto, false)) {
           checks.push({
-            id: 'live-protocol',
-            name: `Live ${primaryProto} Probe`,
-            status: 'fail',
-            detail: `HTTP ${res.status} redirect refused`,
+            ...protocol, status: 'fail',
+            detail: `HTTP ${res.status} ${isRedirect(res.status) ? 'redirect refused' : 'without a valid completion'}`,
           });
-        } else if (res.ok) {
-          const zdrHeader = res.headers.get(HEADER_WIRESEAL_ZDR_ONLY);
-          zdrPreserved = zdrHeader === 'true';
-          checks.push({
-            id: 'zdr-privacy',
-            name: ':zdr Privacy Preservation',
-            status: zdrPreserved ? 'pass' : 'warn',
-            detail: zdrPreserved
-              ? 'X-Wireseal-Zdr-Only: true preserved on live response'
-              : 'Live response lacked X-Wireseal-Zdr-Only: true confirmation header',
-          });
-          checks.push({
-            id: 'tool-call',
-            name: 'Tool-Call Round Trip',
-            status: 'pass',
-            detail: `Live ${primaryProto} probe accepted (HTTP ${res.status})`,
-          });
-
+        } else {
+          checks.push({ ...protocol, status: 'pass', detail: `Received a ${primaryProto} completion` });
+          const enforced = res.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED);
+          zdrPreserved = enforced === 'true' ? true : enforced === 'false' ? false : null;
           const rcptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
-          if (rcptId && resolvedKeys.length > 0) {
-            const { response: rcptRes, rawResponseBody: rcptText } = await request(
+          if (!rcptId || !resolvedKeys.length) {
+            checks.push({ ...proof, status: 'warn', detail: 'Missing receipt ID or signing keys' });
+          } else {
+            const { response: lookup, rawResponseBody } = await request(
               `${target.base}/v1/receipts/${encodeURIComponent(rcptId)}`,
-              { method: 'GET', headers: { Accept: 'application/json' } },
+              { headers: { Accept: 'application/json' } },
             );
-            if (rcptRes.ok) {
-              const rawJson: unknown = rcptText ? JSON.parse(rcptText) : null;
-              const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
-              const candidate = wrapped.success
-                ? wrapped.data.receipt
-                : WiresealReceiptSchema.safeParse(rawJson).data;
-              if (candidate) {
-                let valid = false;
-                for (const k of resolvedKeys.filter((entry) => entry.kid === candidate.keyId)) {
-                  if (await verifyReceipt(candidate, k.key)) {
-                    valid = true;
-                    break;
-                  }
-                }
-                receiptVerified = valid;
-                if (candidate.zdrEnforced === false) {
-                  zdrPreserved = false;
-                }
-                checks.push({
-                  id: 'live-receipt',
-                  name: 'Live Ed25519 Receipt',
-                  status: valid ? 'pass' : 'fail',
-                  detail: valid
-                    ? 'Fresh signed Ed25519 receipt verified offline'
-                    : 'Fresh receipt signature verification failed',
-                });
-              }
+            if (!lookup.ok) {
+              checks.push({ ...proof, status: 'warn', detail: `Receipt lookup returned HTTP ${lookup.status}` });
             } else {
+              receiptVerified = false;
+              const raw = JSON.parse(rawResponseBody);
+              const candidate = WiresealReceiptSchema.safeParse(raw?.receipt ?? raw).data;
+              if (candidate && candidate.receiptId === rcptId && !candidate.stream &&
+                  candidate.requestSha256 === await sha256Hex(requestText) &&
+                  candidate.responseSha256 === await sha256Hex(text)) {
+                for (const { kid, key } of resolvedKeys) {
+                  if (kid !== candidate.keyId || !await verifyReceipt(candidate, key)) continue;
+                  receiptVerified = true;
+                  if (candidate.zdrEnforced === false) zdrPreserved = false;
+                  else if (zdrPreserved === null && candidate.zdrEnforced === true) zdrPreserved = true;
+                  break;
+                }
+              }
               checks.push({
-                id: 'live-receipt',
-                name: 'Live Ed25519 Receipt',
-                status: 'warn',
-                detail: `Receipt lookup returned HTTP ${rcptRes.status}`,
+                ...proof, status: receiptVerified ? 'pass' : 'fail',
+                detail: receiptVerified ? 'Verified receipt ID, signature and both body hashes'
+                  : 'Receipt did not verify against this request and response',
               });
             }
           }
-        } else if (res.status === 422) {
-          zdrPreserved = true;
           checks.push({
-            id: 'zdr-privacy',
-            name: ':zdr Privacy Preservation',
-            status: 'pass',
-            detail: 'Fail-closed HTTP 422 confirmed (no non-ZDR downgrade)',
-          });
-        } else {
-          checks.push({
-            id: 'live-protocol',
-            name: `Live ${primaryProto} Probe`,
-            status: 'fail',
-            detail: `Live ${primaryProto} probe returned HTTP ${res.status}`,
+            ...privacy, status: zdrPreserved === null ? 'warn' : zdrPreserved ? 'pass' : 'fail',
+            detail: zdrPreserved === null ? 'Missing enforcement evidence'
+              : zdrPreserved ? 'Gateway confirmed ZDR enforcement' : 'Gateway reported ZDR was not enforced',
           });
         }
       } catch {
-        checks.push({
-          id: 'live-protocol',
-          name: `Live ${primaryProto} Probe`,
-          status: 'fail',
-          detail: `Live ${primaryProto} probe failed or timed out`,
-        });
+        checks.push({ ...protocol, status: 'fail', detail: 'Live protocol or receipt probe failed or timed out' });
       }
 
-      // Live SSE streaming probe
+      const streaming = { id: 'streaming', name: 'SSE Streaming' };
       try {
-        const { response: streamRes } = await request(
-          `${target.base}${endpointPath}`,
-          {
-            method: 'POST',
-            headers: { ...authHeaders, Accept: 'text/event-stream' },
-            body: JSON.stringify({ ...reqBody, stream: true }),
-          },
-          0,
-        );
-        const ct = (streamRes.headers.get('content-type') ?? '').toLowerCase();
-        if (streamRes.ok && ct.includes('text/event-stream')) {
-          checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'pass',
-            detail: `HTTP ${streamRes.status} text/event-stream confirmed`,
-          });
-        } else if (streamRes.status === 422) {
-          checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'pass',
-            detail: 'Fail-closed HTTP 422 confirmed on streaming :zdr request',
-          });
+        const { response, rawResponseBody } = await request(url, {
+          method: 'POST', headers: { ...authHeaders, Accept: 'text/event-stream' },
+          body: JSON.stringify({ ...reqBody, stream: true }),
+        });
+        if (zdrRefusal(response, rawResponseBody)) {
+          checks.push({ ...streaming, status: 'pass', detail: 'Streaming request failed closed (zdr_route_unavailable)' });
+        } else if (response.ok && response.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED) === 'false') {
+          zdrPreserved = false;
+          checks.push({ ...streaming, status: 'fail', detail: 'Streaming response reported ZDR was not enforced' });
         } else {
+          const sse = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
+          const ok = response.ok && sse && await validStream(rawResponseBody, primaryProto);
           checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'warn',
-            detail: `Streaming probe returned HTTP ${streamRes.status}`,
+            ...streaming, status: ok ? 'pass' : 'fail',
+            detail: ok ? 'Received protocol events' : `HTTP ${response.status} without a valid stream`,
           });
         }
       } catch {
-        checks.push({
-          id: 'streaming',
-          name: 'SSE Streaming',
-          status: 'warn',
-          detail: 'Streaming probe timed out or failed',
-        });
+        checks.push({ ...streaming, status: 'fail', detail: 'Streaming probe timed out or failed' });
       }
     }
   }

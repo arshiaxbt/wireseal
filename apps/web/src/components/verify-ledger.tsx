@@ -327,7 +327,8 @@ export function VerifyLedger({
   const sampleState = React.useRef<'preview' | 'settled' | null>(null);
 
   // Live Cryptographic Drift, Quantization & Tool-Hijack Radar
-  const { incidentsLoaded, incidentFeedFailed } = useDirectory();
+  const { incidentsLoaded, incidentFeedFailed, liveError } = useDirectory();
+  const availabilityKnown = directory.source !== 'static-catalog' && !liveError;
   // A manual response takes precedence over an older, still in-flight directory request.
   const [radar, setRadar] = React.useState<readonly IncidentRecord[] | 'error' | null>(null);
   const incidents = radar && radar !== 'error' ? radar : directory.incidents;
@@ -1129,9 +1130,11 @@ export function VerifyLedger({
               check?.proof &&
                 (!check.proof.signature.ok || check.proof.merkle.status === 'failed'),
             );
-            const liveRoutes = getLiveModelRoutes(entry, offlineProviderSet);
-            const isOnline = liveRoutes.length > 0;
-            const hasLiveZdrRoute = liveRoutes.some((r) => r.privacyPolicy === 'zdr');
+            const liveRoutes = availabilityKnown ? getLiveModelRoutes(entry, offlineProviderSet) : null;
+            const isOnline = liveRoutes && liveRoutes.length > 0;
+            const routeStatus = isOnline === null ? t.extras.publication.unknown
+              : isOnline ? t.common.online : t.common.offline;
+            const hasLiveZdrRoute = liveRoutes?.some((r) => r.privacyPolicy === 'zdr');
             return (
               <div
                 key={entry.model.id}
@@ -1142,9 +1145,11 @@ export function VerifyLedger({
                     <span
                       className={cn(
                         'size-1.5 shrink-0 rounded-full',
-                        isOnline ? 'bg-verified' : 'bg-failed',
+                        isOnline === null ? 'bg-muted-foreground/50' : isOnline ? 'bg-verified' : 'bg-failed',
                       )}
-                      aria-hidden="true"
+                      role="img"
+                      aria-label={routeStatus}
+                      title={routeStatus}
                     />
                     <span className="text-[14px] font-medium tracking-[-0.01em] text-foreground">
                       {entry.model.name}
@@ -1159,7 +1164,7 @@ export function VerifyLedger({
                       <span>ZDR</span>
                     </span>
                   )}
-                  {!isOnline ? (
+                  {isOnline === false ? (
                     <span className="font-mono text-[11px] text-failed">{t.common.offline}</span>
                   ) : receipt ? (
                     <span

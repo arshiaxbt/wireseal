@@ -95,6 +95,12 @@ describe('Server workspace parity', () => {
     },
   );
 
+  it('does not present static Verify rows as live or as confirmed ZDR routes', () => {
+    const html = render(React.createElement(ServerDirectoryProvider, null, React.createElement(VerifyLedger)));
+    expect(html.match(/role="img" aria-label="Unknown"/g)?.length ?? 0).toBe(ALL_MODELS.length);
+    expect(html.includes('<span>ZDR</span>')).toBe(false);
+  });
+
   it('prerenders the public log observation as unknown on all three workspaces', () => {
     for (const component of [
       React.createElement(VerifyLedger),

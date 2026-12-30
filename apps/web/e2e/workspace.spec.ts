@@ -299,10 +299,19 @@ test('Verify waits for the incident feed, handles failure and recovers on refres
   await expect(health.getByText(/0 swaps/)).toHaveCount(0);
   release();
   await expect(health).toHaveAttribute('data-incident-state', 'error');
+  const unknown = page.getByRole('img', { name: 'Unknown', exact: true });
+  await expect(unknown).toHaveCount(ALL_MODELS.length);
   await expect(health.getByText(/0 swaps/)).toHaveCount(0);
   await health.getByRole('button').click();
   await expect(health).toHaveAttribute('data-incident-state', 'ready');
   await expect(health.getByText(/0 swaps/)).toBeVisible();
+  await expect(unknown).toHaveCount(ALL_MODELS.length);
+});
+
+test('Verify labels availability only after loading a live directory', async ({ page }) => {
+  await page.route('**/api/models?**', route => route.fulfill({ json: liveDirectory() }));
+  await page.goto('/verify');
+  await expect(page.getByRole('img', { name: 'Online', exact: true })).toHaveCount(ALL_MODELS.length);
 });
 
 function liveDirectory() {

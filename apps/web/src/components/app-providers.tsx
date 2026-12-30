@@ -89,6 +89,8 @@ interface WiresealRoutingContextValue {
   readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
 }
 
+type SetMintedKey = (...args: [key: null] | [key: string, owner: string | null]) => void;
+
 interface WiresealOverlayActionsContextValue {
   readonly openKeyModal: OpenKeyModal;
   readonly closeKeyModal: () => void;
@@ -102,7 +104,7 @@ interface WiresealOverlayActionsContextValue {
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
   readonly openCalculator: () => void;
   readonly closeCalculator: () => void;
-  readonly setLastMintedKey: (key: string | null) => void;
+  readonly setLastMintedKey: SetMintedKey;
   readonly registerDirectorySlice: (slice: ResolvedDirectorySlice | null) => void;
 }
 
@@ -163,7 +165,7 @@ export interface WiresealContextValue {
   readonly closeCalculator: () => void;
   /** Strictly RAM-only plaintext key from the current session (NEVER stored in localStorage). */
   readonly lastMintedKey: string | null;
-  readonly setLastMintedKey: (key: string | null) => void;
+  readonly setLastMintedKey: SetMintedKey;
 }
 
 const WiresealThemeContext = React.createContext<WiresealThemeContextValue | null>(null);
@@ -319,7 +321,27 @@ export function AppProviders({
     () => false,
   );
   const calculatorOpen = calculatorOverride ?? urlWantsCalculator;
-  const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
+  const [mint, setMint] = React.useState<{ key: string; owner: string | null } | null>(null);
+  const setLastMintedKey = React.useCallback<SetMintedKey>((...args) => {
+    setMint(args[0] === null ? null : { key: args[0], owner: args[1] });
+  }, []);
+  const lastMintedKey = mint?.key ?? null;
+
+  // Keep the Better Auth tab listener alive after leaving Keys, only while a
+  // plaintext key exists. Public pages without a key never load the auth client.
+  React.useEffect(() => {
+    if (!mint) return;
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
+    const clear = () => setMint(current => current === mint ? null : current);
+    void import('@/lib/auth-client').then(({ authClient }) => {
+      if (cancelled) return;
+      unsubscribe = authClient.$store.atoms.session!.subscribe(({ data, isPending }) => {
+        if (!isPending && (data?.user?.id ?? null) !== mint.owner) clear();
+      });
+    }).catch(clear);
+    return () => { cancelled = true; unsubscribe?.(); };
+  }, [mint]);
   const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
     Record<string, WiresealReceipt>
   >({});
@@ -542,6 +564,7 @@ export function AppProviders({
       onReceiptMinted,
       openCalculator,
       closeCalculator,
+      setLastMintedKey,
     ],
   );
 

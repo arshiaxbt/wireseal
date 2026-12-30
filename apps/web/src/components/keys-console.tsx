@@ -1120,11 +1120,11 @@ export function KeysConsole({
     if (!effectiveQuotaUserId || activeAccount.current !== effectiveQuotaUserId) return;
     resetPing();
     setRevealedKey(key);
-    setLastMintedKey(key);
+    setLastMintedKey(key, session?.user?.id ?? null);
     setAutoMintedBanner(true);
     setAutoMintedModel(model ?? null);
     setConsoleTab('keys');
-  }, [effectiveQuotaUserId, resetPing, setLastMintedKey, setRevealedKey]);
+  }, [effectiveQuotaUserId, resetPing, session?.user?.id, setLastMintedKey, setRevealedKey]);
 
   const loadPoolSettings = React.useCallback(async () => {
     const signal = refreshRef.current?.signal;
@@ -1589,7 +1589,7 @@ export function KeysConsole({
         resetPing();
         setAutoMintedBanner(false);
         setRevealedKey(created.plaintextKey);
-        setLastMintedKey(created.plaintextKey);
+        setLastMintedKey(created.plaintextKey, session?.user?.id ?? null);
         void trackFunnelEvent('wireseal_key_minted', {
           source: 'keys-console',
           zdrOnly: Boolean(created.zdrOnly ?? effectiveZdrOnly),
@@ -5973,7 +5973,7 @@ export function KeysConsole({
                 setRevealedKey((current) =>
                   current?.startsWith(editingKey.start) ? null : current,
                 );
-                setLastMintedKey(newPlaintextKey);
+                setLastMintedKey(newPlaintextKey, session?.user?.id ?? null);
               }
               await loadConsoleData();
             }}

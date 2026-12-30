@@ -376,7 +376,7 @@ function GetKeyModalDialog({
       const { id, name, start, plaintextKey } = created;
       setMintedKey(plaintextKey);
       setMintIntent(false);
-      setLastMintedKey(plaintextKey);
+      setLastMintedKey(plaintextKey, owner);
       setExistingKeys((prev) => [{ id, name, start }, ...prev]);
       void trackFunnelEvent('wireseal_key_minted', { source: 'get-key-modal', zdrOnly });
     } catch {

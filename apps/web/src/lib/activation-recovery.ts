@@ -17,8 +17,10 @@ export function activationRecovery(
   switch (code) {
     case 'no_connected_providers':
       return { message: response.status === 422 ? copy.zdr : copy.credential, needsProvider: true };
+    case 'zdr_unavailable':
     case 'zdr_route_unavailable':
       return { message: copy.zdr, needsProvider: true };
+    case 'no_eligible_models':
     case 'user_credential_required':
     case 'missing_provider_credential':
       return { message: copy.credential, needsProvider: true };

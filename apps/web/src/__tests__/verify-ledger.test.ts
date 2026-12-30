@@ -4,7 +4,7 @@ import { ALL_MODELS } from '@wireseal/shared/models';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VerifyLedger } from '@/components/verify-ledger';
 import { ActivationWait } from '@/components/activation-evidence';
-import { getDefaultMessages } from '@/lib/i18n';
+import { formatMessage, getDefaultMessages } from '@/lib/i18n';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
@@ -309,6 +309,71 @@ it('bounds a live challenge that stalls after returning its headers', async () =
   expect(liveButton()?.props.disabled).toBe(false);
   expect(cancel).toHaveBeenCalledOnce();
   expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
+});
+
+const messages = getDefaultMessages();
+const checkResult = {
+  ok: true, modelId: original.modelServed, receiptId: original.receiptId, passed: true, trustScore: 92,
+};
+
+it.each([
+  { ok: true, results: [{ ...checkResult, passed: 'false' }] },
+  { ok: true, results: [{ ...checkResult, receiptId: 'missing' }] },
+  { ok: true, results: [{ ...checkResult, trustScore: 101 }] },
+  { ok: true, results: [{ ...checkResult, ok: 'false' }] },
+  { ok: true, results: [] },
+  { ok: true, results: {} },
+  { ok: true, results: [null] },
+  { ok: true, results: Array(4).fill(checkResult) },
+  { ok: false, results: [checkResult] },
+])('withholds the verdict for a malformed live result %#', async (body) => {
+  lookup.mockResolvedValueOnce(Response.json(body));
+  await probe.render();
+  await startChallenge();
+  expect(probe.find('children', messages.proofDrawer.challengeFailed)).toBeDefined();
+  expect(probe.find('children', '92/100')).toBeUndefined();
+});
+
+it('keeps strict provider recovery in Keys on an unavailable live route', async () => {
+  lookup.mockResolvedValueOnce(Response.json({ code: 'zdr_unavailable' }, { status: 422 }));
+  await probe.render();
+  await startChallenge();
+  expect(probe.find('children', messages.extras.recovery.zdr)).toBeDefined();
+  const link = probe.find('children', messages.status.connectInKeys);
+  expect(link?.props.href).toBe('/keys?zdr=1&tab=sources');
+});
+
+it.each([
+  [401, 'auth_required', messages.extras.mcpConsent.signInTitle],
+  [400, 'no_eligible_models', messages.extras.recovery.credential],
+  [400, 'no_connected_providers', messages.extras.recovery.credential],
+] as const)('guides provider setup for live %s %s', async (status, code, message) => {
+  state.strict = false;
+  lookup.mockResolvedValueOnce(Response.json({ code, error: {} }, { status }));
+  await probe.render();
+  await startChallenge();
+  expect(probe.find('children', message)).toBeDefined();
+  expect(probe.find('children', messages.status.connectInKeys)?.props.href).toBe('/keys?tab=sources');
+});
+
+it('uses the live retry header even for a non-JSON intermediate response', async () => {
+  lookup.mockResolvedValueOnce(new Response('slow down', { status: 429, headers: { 'Retry-After': '23' } }));
+  await probe.render();
+  await startChallenge();
+  expect(probe.find('children', formatMessage(messages.extras.recovery.delay, { seconds: 23 }))).toBeDefined();
+});
+
+it('keeps valid live results including a failed probe, without echoing raw upstream errors', async () => {
+  lookup.mockResolvedValueOnce(Response.json({ ok: true, results: [
+    checkResult,
+    { modelId: 'other', ok: false, error: 'raw transport failure' },
+  ] }));
+  await probe.render();
+  await startChallenge();
+  expect(probe.find('children', '92/100')).toBeDefined();
+  expect(probe.find('children', 'other')).toBeDefined();
+  expect(probe.find('children', 'raw transport failure')).toBeUndefined();
+  expect(probe.find('children', messages.proofDrawer.challengeFailed)).toBeDefined();
 });
 
 it('sends the portal ZDR preference on opt-in pool challenges', async () => {

@@ -5,6 +5,7 @@ import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { ActivationWait } from './activation-evidence';
+import { activationRecovery } from '@/lib/activation-recovery';
 import { useDirectory } from './directory-provider';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
 import { incidentBadge, workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
@@ -54,6 +55,21 @@ import { cn, formatModelMaker, formatRelativeTime, truncateMiddle } from '@/lib/
 import { formatProviderShort } from '@/lib/catalog-utils';
 
 type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
+
+type PoolResult =
+  | { modelId: string; ok: false }
+  | { modelId: string; ok: true; passed: boolean; receiptId: string; trustScore?: number | null };
+
+function validPoolResults(items: unknown): items is PoolResult[] {
+  return Array.isArray(items) && items.length > 0 && items.length <= 3 && items.every(item => {
+    if (typeof item?.modelId !== 'string' || !item.modelId.trim() || item.modelId.length > 160) return false;
+    if (item.ok === false) return true;
+    const score = item.trustScore;
+    return item.ok === true && typeof item.passed === 'boolean' &&
+      typeof item.receiptId === 'string' && isValidReceiptPermalinkId(item.receiptId) &&
+      (score == null || (typeof score === 'number' && score >= 0 && score <= 100));
+  });
+}
 
 interface RowCheckState {
   readonly status: 'checking' | 'complete' | 'error';
@@ -407,18 +423,8 @@ export function VerifyLedger({
   const [poolProbeRunning, setPoolProbeRunning] = React.useState(false);
   const [poolProbeOutcome, setPoolProbeOutcome] = React.useState<{
     readonly error?: string;
-    readonly code?: string;
-    readonly status?: number;
-    readonly results?: ReadonlyArray<{
-      readonly modelId: string;
-      readonly ok: boolean;
-      readonly passed?: boolean;
-      readonly provider?: string;
-      readonly receiptId?: string;
-      readonly trustScore?: number | null;
-      readonly latencyMs?: number;
-      readonly error?: string;
-    }>;
+    readonly needsProvider?: boolean;
+    readonly results?: readonly PoolResult[];
   } | null>(null);
 
   const poolRequest = React.useRef<AbortController | null>(null);
@@ -449,19 +455,20 @@ export function VerifyLedger({
         body: JSON.stringify({ maxModels: 3, zdrOnly }),
       }, { timeoutMs: 75_000, maxBytes: 64 * 1024, readErrorBody: true });
       if (signal.aborted) return;
-      const json = (rawResponseBody ? JSON.parse(rawResponseBody) : {}) as {
-        error?: string;
-        code?: string;
-        results?: NonNullable<typeof poolProbeOutcome>['results'];
-      };
+      let json: { ok?: unknown; results?: unknown; code?: unknown } | null = null;
+      try { json = JSON.parse(rawResponseBody); } catch { /* HTTP status and Retry-After still apply. */ }
       if (!res.ok) {
+        const recovery = activationRecovery(t.extras, res, json?.code);
+        const signIn = res.status === 401 || json?.code === 'auth_required';
         setPoolProbeOutcome({
-          error: json.error ?? `HTTP ${res.status}`,
-          code: json.code,
-          status: res.status,
+          error: signIn ? t.extras.mcpConsent.signInTitle
+            : recovery?.message ?? formatMessage(t.proofDrawer.liveFailed, { status: res.status }),
+          needsProvider: signIn || recovery?.needsProvider,
         });
+      } else if (json?.ok === true && validPoolResults(json.results)) {
+        setPoolProbeOutcome({ results: json.results });
       } else {
-        setPoolProbeOutcome({ results: json.results ?? [] });
+        setPoolProbeOutcome({ error: t.proofDrawer.challengeFailed });
       }
     } catch (error) {
       if (!signal.aborted) {
@@ -793,6 +800,7 @@ export function VerifyLedger({
 
       {poolProbeOutcome && (
         <section
+          role="status"
           className={cn(
             'rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs',
             !reduceMotion && 'panel-enter',
@@ -814,11 +822,9 @@ export function VerifyLedger({
           {poolProbeOutcome.error ? (
             <p className="mt-1 text-degraded">
               <span>{poolProbeOutcome.error}</span>
-              {(poolProbeOutcome.status === 401 ||
-                poolProbeOutcome.code === 'auth_required' ||
-                poolProbeOutcome.code === 'no_connected_providers') && (
+              {poolProbeOutcome.needsProvider && (
                 <Link
-                  href={localizePath('/keys', locale)}
+                  href={localizePath(zdrOnly ? '/keys?zdr=1&tab=sources' : '/keys?tab=sources', locale)}
                   className="ms-1.5 font-medium text-foreground underline underline-offset-2 hover:text-verified"
                 >
                   {t.status.connectInKeys}
@@ -830,32 +836,21 @@ export function VerifyLedger({
               {(poolProbeOutcome.results ?? []).map((item) => (
                 <div
                   key={item.modelId}
-                  className="inline-flex items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono text-[11px]"
+                  className="inline-flex min-w-0 flex-wrap items-center gap-2 rounded-md border border-border bg-background/60 px-2.5 py-1 font-mono text-[11px]"
                 >
-                  <span
-                    className={
-                      item.ok ? (item.passed ? 'text-verified' : 'text-degraded') : 'text-failed'
-                    }
-                  >
-                    {item.ok
-                      ? typeof item.trustScore === 'number' && Number.isFinite(item.trustScore)
-                        ? `${item.trustScore}/100`
-                        : item.passed
-                          ? 'PASS'
-                          : 'FAIL'
-                      : 'ERR'}
+                  <span className={item.ok ? (item.passed ? 'text-verified' : 'text-degraded') : 'text-failed'}>
+                    {item.ok && item.passed ? t.proofDrawer.challengePassed : t.proofDrawer.challengeFailed}
                   </span>
-                  <span className="text-foreground">{item.modelId}</span>
-                  {item.receiptId ? (
+                  {item.ok && item.trustScore != null && <span>{`${item.trustScore}/100`}</span>}
+                  <span className="break-all text-foreground">{item.modelId}</span>
+                  {item.ok && (
                     <button
                       type="button"
-                      onClick={() => void runReceiptLookup(item.receiptId!)}
+                      onClick={() => void runReceiptLookup(item.receiptId)}
                       className="cursor-pointer text-muted-foreground underline hover:text-foreground instrument-press"
                     >
                       {truncateMiddle(item.receiptId, 8, 4)}
                     </button>
-                  ) : (
-                    <span className="text-muted-foreground">{item.error}</span>
                   )}
                 </div>
               ))}

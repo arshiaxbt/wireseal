@@ -70,7 +70,7 @@ wireseal doctor --report --client opencode
 wireseal doctor --report --client opencode --live
 ```
 
-`--report` emits one `wireseal.doctor/v1` JSON object. The first command checks local request fixtures and counts matching client settings. It makes no requests. The default profile is OpenCode. Configuration counts are available for OpenCode, Claude Code and Cline. A null count means that check was skipped.
+`--report` emits one `wireseal.doctor/v1` JSON object. The first command builds local requests, replays completion and streaming fixtures through the CLI parsers, and counts matching client settings. It makes no requests. The default profile is OpenCode. Configuration counts are available for OpenCode, Claude Code and Cline. A null count means that check was skipped.
 
 Only add `--live` when you intend to use your configured key. It checks public discovery, sends a short non-streaming request and a streaming request for the profile’s primary protocol, and requests strict ZDR. A `zdr_refused` outcome means the gateway declined the request. It gives no evidence that inference worked. Check `live` for each outcome and `verification.receipt` for a signed match to the non-streaming exchange. `ok` alone does not establish verification.
 

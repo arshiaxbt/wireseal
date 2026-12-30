@@ -124,6 +124,23 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     }
   });
 
+  it('fails the offline fixtures when the local runtime cannot decode SSE', async () => {
+    const output: string[] = [];
+    const fetchFn = vi.fn<FetchLike>();
+    vi.stubGlobal('TextDecoder', class { decode() { return ''; } });
+    try {
+      const code = await runCli(['doctor', '--report', '--client', 'grok-build'], {
+        env: {}, fetchFn, stdout: line => output.push(line), stderr: () => { throw new Error('unexpected stderr'); },
+      });
+      expect(fetchFn).not.toHaveBeenCalled();
+      expect(code).toBe(1);
+      expect(JSON.parse(output.join(''))).toMatchObject({
+        ok: false, local: { fixtures: 'fail' }, live: { inference: 'not_run' },
+        verification: { receipt: 'not_run' },
+      });
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it.each(SUPPORTED_DOCTOR_CLIENTS)('emits a deterministic, offline report for %s with no free-form data', async client => {
     const fetchFn = vi.fn<FetchLike>();
     const output: string[] = [];

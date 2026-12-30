@@ -39,7 +39,7 @@ The CLI fetches receipts, public keys, checkpoints and hash tiles as needed. Ed2
 
 ## Client compatibility
 
-Run `wireseal-verify doctor --client cursor --report` for an offline request fixture check. The `wireseal.doctor/v1` JSON contains only the profile, protocol names and fixed outcomes. It omits URLs, headers, keys, prompts, replies and receipt IDs. Local configuration counts are available through the companion `wireseal doctor` command.
+Run `wireseal-verify doctor --client cursor --report` to build a local request and replay completion and streaming fixtures through the CLI parsers. The `wireseal.doctor/v1` JSON contains only the profile, protocol names and fixed outcomes. It omits URLs, headers, keys, prompts, replies and receipt IDs. Local configuration counts are available through the companion `wireseal doctor` command.
 
 Add `--live` only to authorize gateway discovery and two short strict-ZDR probes with your configured key. Compare `live.completion` and `live.streaming` with `verification.receipt`. A `zdr_refused` outcome means strict routing declined the call. A verified receipt binds the non-streaming request and response. Checkpoint verification alone does not prove receipt inclusion.
 

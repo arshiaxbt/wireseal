@@ -210,39 +210,42 @@ async function validStream(response: Response, protocol: DoctorProtocol, signal:
   return false;
 }
 
-function buildProtocolFixtures(profile: DoctorClientProfile): {
-  readonly ok: boolean;
-  readonly detail: string;
-} {
-  const payloads: Record<DoctorProtocol, Record<string, unknown>> = {
-    chat: {
-      model: `${DEFAULT_LIVE_MODEL}:zdr`,
-      messages: [{ role: 'user', content: 'ping' }],
-      max_tokens: 8,
-      stream: true,
-      tools: [DOCTOR_PING_TOOL],
-    },
-    responses: {
-      model: `${DEFAULT_LIVE_MODEL}:zdr`,
-      input: 'ping',
-      max_output_tokens: 8,
-      stream: true,
-    },
-    messages: {
-      model: `${DEFAULT_LIVE_MODEL}:zdr`,
-      max_tokens: 8,
-      stream: true,
-      messages: [{ role: 'user', content: 'ping' }],
-    },
+function doctorRequest(protocol: DoctorProtocol, stream: boolean) {
+  const model = `${DEFAULT_LIVE_MODEL}:zdr`;
+  const prompt = 'Reply with ok.';
+  const messages = [{ role: 'user', content: prompt }];
+  if (protocol === 'messages') return { model, max_tokens: 16, messages, stream };
+  if (protocol === 'responses') return { model, input: prompt, max_output_tokens: 16, stream };
+  return { model, messages, max_tokens: 16, tools: [DOCTOR_PING_TOOL], tool_choice: 'auto', stream };
+}
+
+// Use the same request builder and parsers as --live. This tests the local runtime only.
+async function replayFixtures(profile: DoctorClientProfile): Promise<boolean> {
+  const fixtures: Record<DoctorProtocol, [Record<string, unknown>, string]> = {
+    chat: [
+      { choices: [{ message: { content: 'ok' } }] },
+      'data: {"choices":[{"delta":{"content":"ok"}}]}\r\n\r\ndata: [DONE]\r\n\r\n',
+    ],
+    responses: [
+      { object: 'response', status: 'completed', output: [] },
+      'data: {"type":"response.completed","response":{"status":"completed"}}\n\n',
+    ],
+    messages: [
+      { type: 'message', content: [{ type: 'text', text: 'ok' }] },
+      'data: {"type":"message_start"}\n\ndata: {"type":"message_stop"}\n\n',
+    ],
   };
-  const valid = profile.protocols.every((proto) => {
-    const body = payloads[proto];
-    return typeof body.model === 'string' && String(body.model).endsWith(':zdr') && body.stream === true;
-  });
-  return {
-    ok: valid,
-    detail: `Required protocol(s): ${profile.protocols.join(', ')} (offline fixture validated)`,
-  };
+  try {
+    for (const protocol of profile.protocols) {
+      const request = doctorRequest(protocol, true);
+      const [reply, stream] = fixtures[protocol];
+      if (!request.model.endsWith(':zdr') || !request.stream || !protocolFrame(reply, protocol, false) ||
+          !await validStream(new Response(stream), protocol, new AbortController().signal)) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function buildShareableSummary(result: Omit<ClientDoctorResult, 'shareableSummary'>): string {
@@ -480,12 +483,12 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
   }
 
   // 2. Protocol compatibility & fixture checks (offline-first)
-  const fixtureCheck = buildProtocolFixtures(profile);
+  const fixturesOk = await replayFixtures(profile);
   checks.push({
     id: 'protocol-support',
     name: `Protocol Support (${profile.label})`,
-    status: fixtureCheck.ok ? 'pass' : 'fail',
-    detail: fixtureCheck.detail,
+    status: fixturesOk ? 'pass' : 'fail',
+    detail: `Local ${profile.protocols.join(', ')} fixtures ${fixturesOk ? 'passed' : 'failed'}`,
   });
 
   // 3. Separate offline request fixtures from evidence gathered by a live probe.
@@ -493,8 +496,8 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     checks.push({
       id: 'streaming',
       name: 'SSE Streaming',
-      status: 'pass',
-      detail: 'Offline request fixture includes stream=true',
+      status: fixturesOk ? 'pass' : 'fail',
+      detail: fixturesOk ? 'Decoded local SSE fixtures through the terminal events' : 'Local replay failed',
     });
     checks.push({
       id: 'tool-call',
@@ -544,30 +547,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           : primaryProto === 'responses'
             ? '/v1/responses'
             : '/v1/chat/completions';
-      const reqBody =
-        primaryProto === 'messages'
-          ? {
-              model: `${DEFAULT_LIVE_MODEL}:zdr`,
-              max_tokens: 16,
-              messages: [{ role: 'user', content: 'Reply with ok.' }],
-              stream: false,
-            }
-          : primaryProto === 'responses'
-            ? {
-                model: `${DEFAULT_LIVE_MODEL}:zdr`,
-                input: 'Reply with ok.',
-                max_output_tokens: 16,
-                stream: false,
-              }
-            : {
-                model: `${DEFAULT_LIVE_MODEL}:zdr`,
-                messages: [{ role: 'user', content: 'Reply with ok.' }],
-                max_tokens: 16,
-                tools: [DOCTOR_PING_TOOL],
-                tool_choice: 'auto',
-                stream: false,
-              };
-
+      const reqBody = doctorRequest(primaryProto, false);
       const url = target.base + endpointPath;
       const requestText = JSON.stringify(reqBody);
       const protocol = { id: 'live-protocol', name: `Live ${primaryProto} Probe` };
@@ -651,7 +631,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         const { signal } = controller;
         response = await fetchStreamHeaders(fetchFn, url, {
           method: 'POST', credentials: 'omit', headers: { ...authHeaders, Accept: 'text/event-stream' },
-          body: JSON.stringify({ ...reqBody, stream: true }),
+          body: JSON.stringify(doctorRequest(primaryProto, true)),
         }, signal);
         const errorText = response.status === 422
           ? (await readBoundedText(response, { signal, maxBytes: MAX_BODY_BYTES })).rawResponseBody : '';

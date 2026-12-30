@@ -354,14 +354,13 @@ importers:
         version: 4.176.2(@types/node@22.20.8)(vitest@4.1.12)
 
   packages/ai-sdk-provider:
-    dependencies:
+    devDependencies:
       '@ai-sdk/provider':
         specifier: ^3.0.0
         version: 3.0.19
       ai:
         specifier: ^6.0.0
         version: 6.0.353(zod@4.6.7)
-    devDependencies:
       typescript:
         specifier: ^5.8.0
         version: 5.9.3

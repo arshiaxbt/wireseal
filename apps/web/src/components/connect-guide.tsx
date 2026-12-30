@@ -2443,7 +2443,7 @@ export function ConnectGuide() {
       const reply = parseGatewayTestReply(parsed, wireHeaders.toolSafety);
       const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
       if (!res.ok || !reply.content || missingZdr) {
-        const errorText = activationRecovery(t.extras.recovery, res, reply.error?.code, reply.error?.retryAfter)
+        const errorText = activationRecovery(t.extras, res, reply.error?.code, reply.error?.retryAfter)
           ?? (res.ok && missingZdr ? t.extras.connect.missingZdr : undefined)
           ?? reply.error?.message
           ?? (res.ok ? t.extras.connect.unusableReply : formatMessage(t.proofDrawer.liveFailed, { status: res.status }));

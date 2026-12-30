@@ -94,13 +94,18 @@ export function useKeyPing(options: {
         }),
       }, { timeoutMs: isFirstRequest ? 25_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
       if (controller.signal.aborted) return;
-      const data = rawResponseBody ? JSON.parse(rawResponseBody) as GatewayPingState : null;
+      let data: GatewayPingState | null = null;
+      try {
+        if (rawResponseBody) data = JSON.parse(rawResponseBody) as GatewayPingState;
+      } catch {
+        // A proxy can return an HTML error page with a useful status and Retry-After.
+      }
       if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
           [data.upstreamProvider, data.modelServed, data.receiptId].some(v => v != null && typeof v !== 'string') ||
           (data.latencyMs !== undefined && (!Number.isFinite(data.latencyMs) || data.latencyMs < 0))) {
         setPingState({
           connected: false,
-          error: activationRecovery(t.extras.recovery, res, data?.code) ?? (typeof data?.error === 'string' && data.error.trim()
+          error: activationRecovery(t.extras, res, data?.code) ?? (typeof data?.error === 'string' && data.error.trim()
             ? data.error : formatMessage(errPingFailed, { status: res.ok ? 502 : res.status })),
         });
         return;
@@ -138,11 +143,11 @@ export function useKeyPing(options: {
         });
       }
       return true;
-    } catch {
+    } catch (error) {
       if (controller.signal.aborted) return;
       setPingState({
         connected: false,
-        error: errPingNetwork,
+        error: error instanceof Error && error.name === 'TimeoutError' ? t.extras.connect.testTimeout : errPingNetwork,
       });
     } finally {
       if (pingRef.current === controller) {

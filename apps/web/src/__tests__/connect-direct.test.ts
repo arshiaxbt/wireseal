@@ -245,6 +245,14 @@ it.each([
   expect(gateway).toHaveBeenCalledOnce();
 });
 
+it('shows a localized timeout when the direct gateway deadline expires', async () => {
+  gateway.mockResolvedValue(Response.json({ error: { message: 'raw provider detail' } }, { status: 504 }));
+  await submit();
+  expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
+  expect(probe.find('children', 'raw provider detail')).toBeUndefined();
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
 it('respects a date-based Retry-After over the body and never silently replays', async () => {
   vi.useFakeTimers({ now: Date.UTC(2025, 0, 1) });
   gateway.mockResolvedValue(Response.json({ error: { retry_after: 2 } }, {

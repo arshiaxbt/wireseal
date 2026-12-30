@@ -1004,6 +1004,7 @@ describe('First key and test request', () => {
     [422, 'no_connected_providers', 'No ZDR route. Connect a ZDR provider in Keys or retry later.'],
     [429, 'user_rpm_exceeded', 'Rate limit reached. Retry in 9 s.'],
     [503, 'quota_coordinator_unavailable', 'Quota check unavailable. Retry shortly.'],
+    [504, '', 'The test timed out. Try again.'],
   ] as const)('maps a %s in the first-request panel and keeps the selected route', async (status, code, message) => {
     const model = 'wireseal/auto-code:redact:zdr';
     fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
@@ -1020,6 +1021,16 @@ describe('First key and test request', () => {
     await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
     expect(requests[0]?.model).toBe(model);
     expect(probe.find('children', message)).toBeUndefined();
+  });
+
+  it('keeps rate-limit guidance even when a proxy replaces the body with HTML', async () => {
+    fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
+      ? Promise.resolve(new Response('<p>Too many requests</p>', { status: 429, headers: { 'Retry-After': '8' } }))
+      : respond(url, init));
+    await mount('auto_key=1');
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(probe.find('children', 'Rate limit reached. Retry in 8 s.')).toBeDefined();
+    expect(probe.button('Run my first request')?.props.disabled).toBe(false);
   });
 
   it('labels the text-only smoke test for a media model and preserves the actual Connect target', async () => {
@@ -1245,7 +1256,7 @@ describe('First key and test request', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
       expect(cancel).toHaveBeenCalledOnce();
       expect(probe.button(ui.usageEmptyRunPingBtn)?.props.disabled).toBe(false);
-      expect(probe.find('children', ui.errPingNetwork)).toBeDefined();
+      expect(probe.find('children', 'The test timed out. Try again.')).toBeDefined();
     } finally {
       vi.useRealTimers();
     }

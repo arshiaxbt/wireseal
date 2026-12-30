@@ -3,11 +3,13 @@ import { gatewayRetrySeconds } from './gateway-test';
 import { formatMessage, type Messages } from './i18n';
 
 export function activationRecovery(
-  copy: Messages['extras']['recovery'],
+  extras: Messages['extras'],
   response: Response,
   code: unknown,
   retryAfter?: unknown,
 ): string | undefined {
+  if (response.status === 504) return extras.connect.testTimeout;
+  const copy = extras.recovery;
   if (response.status === 429) {
     const seconds = gatewayRetrySeconds(response.headers, retryAfter);
     return seconds ? formatMessage(copy.delay, { seconds }) : copy.limited;

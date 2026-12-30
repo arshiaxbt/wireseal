@@ -378,4 +378,34 @@ describe('minimal browser diagnostics', () => {
     expect(diagnosticBundleStack(null)).toBe('');
     expect(diagnosticBundleStack((minimal + '\n').repeat(50)).length).toBeLessThan(3_500);
   });
+
+  it('retains Next.js 16 Turbopack base-36 chunk names while stripping hosts, queries, traversal, and non-chunk paths', () => {
+    const stack = [
+      'TypeError: secret-input',
+      '  at fn (https://private.example/_next/static/chunks/3auahouvu2m67.js?token=sk-123:1:42)',
+      '  at fn2 (https://private.example/_next/static/chunks/3-ip9jywrsx-m.js#hash:7:19)',
+      'fn3@https://private.example/_next/static/chunks/2z7vymjw7b1_f.js:12:8',
+      '  at boot (https://private.example/_next/static/chunks/turbopack-36h0kx11vm5vb.js:3:99)',
+      '  at sub (https://private.example/_next/static/chunks/app/layout-3auahouvu2m67.js:5:11)',
+      '  at /_next/static/chunks/../1234abcd.js:1:2',
+      '  at /_next/static/chunks/a..1234abcd.js:1:2',
+      '  at /_next/static/chunks/fixture-input.js:10:20',
+      '  at /Users/alice/private/app.js:9:3',
+      '  at https://private.example/api/secret-123.js:4:5',
+    ].join('\n');
+    const minimal = diagnosticBundleStack(stack);
+    expect(minimal).toBe([
+      'at /_next/static/chunks/3auahouvu2m67.js:1:42',
+      'at /_next/static/chunks/3-ip9jywrsx-m.js:7:19',
+      'at /_next/static/chunks/2z7vymjw7b1_f.js:12:8',
+      'at /_next/static/chunks/turbopack-36h0kx11vm5vb.js:3:99',
+      'at /_next/static/chunks/app/layout-3auahouvu2m67.js:5:11',
+    ].join('\n'));
+    expect(minimal).not.toContain('private.example');
+    expect(minimal).not.toContain('sk-123');
+    expect(minimal).not.toContain('..');
+    expect(minimal).not.toContain('fixture-input');
+    expect(minimal).not.toContain('alice');
+    expect(minimal).not.toContain('secret');
+  });
 });

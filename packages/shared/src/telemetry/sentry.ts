@@ -356,9 +356,9 @@ export function diagnosticErrorType(error: unknown): string {
 
 function bundleFilename(filename: string | undefined): string {
   const path = filename?.split(/[?#]/, 1)[0] ?? '';
-  // Retain generated chunk names for source maps, never full URLs or machine paths.
-  const chunk = path.match(/\/_next\/static\/chunks\/(?:[0-9]+-)?[a-f0-9]{8,64}\.js$/i);
-  if (chunk) return chunk[0];
+  // Retain Next.js webpack hex and Turbopack base-36 chunk names for source maps, never full URLs, traversal, or machine paths.
+  const chunk = path.match(/\/_next\/static\/chunks\/(?:[A-Za-z0-9_-]+\/)?(?=[A-Za-z0-9._-]*[0-9])[A-Za-z0-9][A-Za-z0-9._-]{3,80}\.js$/i);
+  if (chunk && !chunk[0].includes('..')) return chunk[0];
   const worker = path.match(/(?:^|\/)((?:worker|index)\.m?js)$/);
   return worker?.[1] ?? '<bundle>';
 }

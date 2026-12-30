@@ -1229,7 +1229,8 @@ export async function runBatchCompaction(
     finishedAt: new Date().toISOString(),
     receiptsCompacted: compactedIds.size,
     receiptsPruned,
-    treeSize,
+    // A concurrent publisher can advance the checkpoint after the parallel size read.
+    treeSize: checkpoint?.treeSize ?? treeSize,
     checkpointUpdated,
     checkpoint,
     modelsPublished,

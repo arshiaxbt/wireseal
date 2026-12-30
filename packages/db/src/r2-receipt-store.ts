@@ -631,6 +631,7 @@ export class R2ReceiptStore implements ReceiptStore {
     await this.ensureIndexes();
     const pending: StoredReceiptRecord[] = [];
     let checkpoint: StoredCheckpoint | null | undefined;
+    let state: TreeStateEnvelope | undefined;
     let covered: Map<string, number> | undefined;
     for await (const key of this.listKeys('pending/', Math.min(256, safeLimit))) {
       const id = key.split('/').at(-1)!;
@@ -649,12 +650,12 @@ export class R2ReceiptStore implements ReceiptStore {
       if (checkpoint === undefined) {
         checkpoint = await this.getCheckpoint();
         if (checkpoint && checkpoint.treeSize > 0) {
-          const state = await this.readTreeState();
+          state = await this.readTreeState();
           covered = new Map(state.receiptIds.slice(0, checkpoint.treeSize).map((id, i) => [id, i]));
         }
       }
       const index = covered?.get(id);
-      if (checkpoint && index !== undefined && (await this.getLogEntry(index))?.receiptId === id) {
+      if (checkpoint && state && index !== undefined && (await this.readEntry(state, index))?.receiptId === id) {
         await this.markEnvelope(envelope, {
           receiptId: id,
           merkleIndex: index,

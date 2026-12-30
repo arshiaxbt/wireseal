@@ -2180,8 +2180,15 @@ export function KeysConsole({
     </button>
   );
 
+  const evidenceProps = {
+    latencyMs: pingState.latencyMs,
+    receiptId: pingState.receiptId,
+    proof: pingState.proof,
+    jwks: directory.jwks,
+    apiBaseUrl,
+  };
   const testResult = (
-    <div role={pinging ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
+    <div role={pinging || pingState.connected ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
       {mediaNote && <p className="text-muted-foreground">{mediaNote}</p>}
       {pinging && !pingState.connected ? (
         <ActivationWait onCancel={resetPing} />
@@ -2189,34 +2196,22 @@ export function KeysConsole({
         <span className="text-failed">{pingState.error}</span>
       ) : pingState.connected ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-            <span
-              className="size-1.5 rounded-full bg-verified"
-              aria-hidden="true"
-            />
-            <span>{ui.filterConnected}</span>
-            {pingState.latencyMs !== undefined && (
-              <span dir="ltr" className="font-mono text-[11px] tabular-nums">
-                {pingState.latencyMs}ms
-              </span>
-            )}
-          </span>
+          <ActivationEvidence {...evidenceProps} responseLabel={ui.filterConnected} />
           {(pingState.modelServed || pingState.upstreamProvider) && (
             <span
               dir="ltr"
               className="max-w-full truncate font-mono text-[11px] text-secondary-foreground"
             >
-              {pingState.modelServed ?? 'wireseal/auto'} ·{' '}
-              {pingState.upstreamProvider
-                ? formatProviderShort(pingState.upstreamProvider)
-                : 'gateway'}
+              {pingState.modelServed}
+              {pingState.modelServed && pingState.upstreamProvider && ' · '}
+              {pingState.upstreamProvider && formatProviderShort(pingState.upstreamProvider)}
             </span>
           )}
           {pingState.receiptId && (
             <Link
               href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}
               prefetch={false}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
             >
               <ShieldCheck className="size-3" aria-hidden="true" />
               <span>{ui.verifyReceipt}</span>
@@ -3149,13 +3144,7 @@ export function KeysConsole({
                           >
                             {pingState.connected ? (
                               <>
-                                <ActivationEvidence
-                                  latencyMs={pingState.latencyMs}
-                                  receiptId={pingState.receiptId}
-                                  proof={pingState.proof}
-                                  jwks={directory.jwks}
-                                  apiBaseUrl={apiBaseUrl}
-                                />
+                                <ActivationEvidence {...evidenceProps} />
                                 <div className="flex flex-wrap items-center gap-3 text-[11px]">
                                   <Link
                                     href={connectGuideHref}
@@ -5792,6 +5781,7 @@ export function KeysConsole({
                     onOpenSources={() => setConsoleTab('sources')}
                   >
                     {testResult}
+                    {pingState.needsProvider && connectSource}
                   </UsageDashboard>
                   {Boolean(session?.user) && !demoSignedIn && (
                     <ObservabilityPanel

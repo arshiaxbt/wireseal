@@ -1098,8 +1098,7 @@ describe('First key and test request', () => {
     expect(requests[0]?.zdrOnly).toBe(true);
   });
 
-  it.each(['valid', 'body', 'provider', 'requested header', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
-    const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
+  async function signedTestPing(mode = 'valid') {
     const pair = await generateEd25519KeyPair();
     const publicKey = await exportPublicJwk(pair.publicKey, 'fixture');
     const model = 'wireseal/auto-code:zdr';
@@ -1118,6 +1117,12 @@ describe('First key and test request', () => {
       signature: receipt.signature, receiptId: receipt.receiptId, zdrEnforced: true,
       requestSha256: receipt.requestSha256, responseSha256: mode === 'body' ? await sha256Hex('other') : receipt.responseSha256,
     };
+    return { publicKey, gateway, receipt, model };
+  }
+
+  it.each(['valid', 'body', 'provider', 'requested header', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
+    const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
+    const { publicKey, gateway, receipt, model } = await signedTestPing(mode);
     const lookup = Promise.withResolvers<Response>();
     fetcher.mockImplementation(async (url, init) => {
       if (url === '/api/jwks') return Response.json({ keys: [publicKey] });
@@ -1226,9 +1231,7 @@ describe('First key and test request', () => {
     expect(requests[0]?.model).toBe('wireseal/never-stop:redact');
   });
 
-  it.each(['keys', 'usage'])('retains the selected route on a returning user test in %s', async tab => {
-    const model = 'wireseal/auto-code:redact:zdr';
-    await mount('tab=' + tab + '&model=' + encodeURIComponent(model));
+  async function runSavedTest(tab: string) {
     await act(async () => {
       if (tab === 'usage') {
         (probe.all().find(el => typeof el.props.onRunTestPing === 'function')!.props.onRunTestPing as () => void)();
@@ -1236,6 +1239,12 @@ describe('First key and test request', () => {
         probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!();
       }
     });
+  }
+
+  it.each(['keys', 'usage'])('retains the selected route on a returning user test in %s', async tab => {
+    const model = 'wireseal/auto-code:redact:zdr';
+    await mount('tab=' + tab + '&model=' + encodeURIComponent(model));
+    await runSavedTest(tab);
     expect(requests[0]).toEqual({ action: 'ping', keyId: keyRow.id, model, zdrOnly: true });
     expect(vi.mocked(trackFunnelEvent).mock.calls.some(([name]) => name === 'wireseal_first_test_started')).toBe(false);
   });
@@ -1252,13 +1261,43 @@ describe('First key and test request', () => {
     expect(requests[0]).toEqual({ action: 'ping', zdrOnly: true });
   });
 
+  it.each(['keys', 'usage'])('shows a conflicting receipt separately from a successful %s test', async tab => {
+    const { publicKey, gateway, receipt } = await signedTestPing();
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === '/api/jwks') return Response.json({ keys: [publicKey] });
+      if (init?.body && JSON.parse(String(init.body)).action === 'ping') return Response.json({ ...gateway, receipt });
+      return respond(url, init);
+    });
+    await mount('tab=' + tab + '&model=' + encodeURIComponent('wireseal/auto-code:redact:zdr'));
+    await runSavedTest(tab);
+    const output = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence) ?? null);
+    expect(output).toContain('The receipt does not match this call.');
+    expect(output).toContain('123ms');
+    expect(output).not.toContain('Receipt signature verified');
+    expect(output).not.toContain('First response received');
+    expect(probe.find('href', '/verify?receipt=' + receipt.receiptId)).toBeDefined();
+  });
+
+  it('offers a direct recovery from Usage if a route needs credentials', async () => {
+    fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
+      ? Promise.resolve(Response.json({ code: 'user_credential_required' }, { status: 400 }))
+      : respond(url, init));
+    await mount('tab=usage');
+    await runSavedTest('usage');
+    const recovery = probe.button(ui.connectSourceFirst);
+    expect(recovery).toBeDefined();
+    await act(async () => { recovery!.props.onClick!(); });
+    expect(probe.find('id', 'keys-tab-sources')?.props['aria-selected']).toBe(true);
+  });
+
   it('shows the test result in Usage while delayed telemetry refreshes', async () => {
     await mount('tab=usage');
-    const run = probe.all().find(el => typeof el.props.onRunTestPing === 'function')!.props.onRunTestPing;
-    await act(async () => { (run as () => void)(); });
+    await runSavedTest('usage');
     expect(probe.find('children', ui.verifyReceipt)).toBeDefined();
     expect(probe.find('href', '/verify?receipt=sample')).toBeDefined();
-    expect(probe.find('role', 'status')).toBeDefined();
+    const status = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence) ?? null);
+    expect(status).toContain('role="status"');
+    expect(status).toContain('Receipt pending');
   });
 
   it('reports the live test error in Usage and recovers on retry', async () => {

@@ -28,6 +28,7 @@ export function ActivationWait({ onCancel }: { onCancel: () => void }) {
 }
 
 interface EvidenceProps {
+  readonly responseLabel?: string;
   readonly latencyMs?: number;
   readonly receiptId?: string | null;
   readonly proof?: ActivationProof;
@@ -35,7 +36,7 @@ interface EvidenceProps {
   readonly apiBaseUrl: string;
 }
 
-export function ActivationEvidence({ latencyMs, receiptId, proof, jwks, apiBaseUrl }: EvidenceProps) {
+export function ActivationEvidence({ responseLabel, latencyMs, receiptId, proof, jwks, apiBaseUrl }: EvidenceProps) {
   const { t } = useI18n();
   const copy = t.extras.activation;
   const receipt = proof?.state === 'verified' ? proof.receipt : null;
@@ -68,7 +69,7 @@ export function ActivationEvidence({ latencyMs, receiptId, proof, jwks, apiBaseU
   return (
     <div role="status" aria-atomic="true" className="min-w-0 space-y-1 text-xs text-secondary-foreground">
       <div className="flex flex-wrap items-baseline gap-x-2">
-        <span className="font-medium text-foreground">{copy.received}</span>
+        <span className="font-medium text-foreground">{responseLabel ?? copy.received}</span>
         {latencyMs !== undefined && (
           <span dir="ltr" className="font-mono text-[11px] tabular-nums">
             {latencyMs >= 1000 ? `${(latencyMs / 1000).toFixed(1)}s` : `${Math.round(latencyMs)}ms`}

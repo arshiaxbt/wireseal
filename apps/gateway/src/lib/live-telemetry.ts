@@ -344,19 +344,24 @@ function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelem
   };
 }
 
-function cloneRollingPayload(src: LiveTelemetryStorePayload, updatedAt: string): LiveTelemetryStorePayload {
+function cloneRollingPayload(
+  src: LiveTelemetryStorePayload | null,
+  updatedAt: string,
+  startedAtMs: number,
+): LiveTelemetryStorePayload {
   const providers: Record<string, ProviderRollingTelemetry> = {};
-  for (const [k, v] of Object.entries(src.providers ?? {})) {
+  for (const [k, v] of Object.entries(src?.providers ?? {})) {
     providers[k] = cloneRollingBucket(v);
   }
   const modelProviders: Record<string, ProviderRollingTelemetry> = {};
-  for (const [k, v] of Object.entries(src.modelProviders ?? {})) {
+  for (const [k, v] of Object.entries(src?.modelProviders ?? {})) {
     modelProviders[k] = cloneRollingBucket(v);
   }
   return {
     version: 1,
     updatedAt,
-    windowStartMs: src.windowStartMs,
+    // A KV refresh or delayed flush must not give buffered observations a new 24 hours.
+    windowStartMs: Math.min(src?.windowStartMs ?? startedAtMs, startedAtMs),
     providers,
     modelProviders,
   };
@@ -417,21 +422,16 @@ async function loadRollingPayloadFromKv(
     if (cachedSnapshot && cachedSnapshot !== previous) return cachedSnapshot.payload;
     const raw = latestPersisted(stored, nowMs);
     if (raw && raw.version === 1 && raw.providers && typeof raw.providers === 'object') {
-      const base: LiveTelemetryStorePayload =
-        !inWindow(raw.windowStartMs, nowMs)
-          ? {
-              version: 1,
-              updatedAt: new Date(nowMs).toISOString(),
-              windowStartMs: nowMs,
-              providers: {},
-              modelProviders: {},
-            }
-          : cloneRollingPayload(raw, raw.updatedAt ?? new Date(nowMs).toISOString());
-
-      // Re-apply any un-flushed isolate observations so KV refresh never clobbers recent traffic
-      if (inFlight && inFlight.startedAtMs !== undefined && inWindow(inFlight.startedAtMs, nowMs)) {
-        appendBatch(base, inFlight);
-      }
+      const fresh = inWindow(raw.windowStartMs, nowMs);
+      const writing = inFlight?.startedAtMs !== undefined && inWindow(inFlight.startedAtMs, nowMs)
+        ? inFlight : null;
+      const base = cloneRollingPayload(
+        fresh ? raw : null,
+        fresh && raw.updatedAt ? raw.updatedAt : new Date(nowMs).toISOString(),
+        Math.min(writing?.startedAtMs ?? nowMs, pending.startedAtMs ?? nowMs),
+      );
+      // Re-apply isolate observations in order so the refresh preserves recent traffic.
+      if (writing) appendBatch(base, writing);
       appendBatch(base, pending);
 
       cachedSnapshot = { payload: base, loadedAtMs: nowMs };
@@ -594,16 +594,8 @@ export function recordLiveProviderObservation(
         inWindow(existing.windowStartMs, nowMs);
       const lastGlobalWriteMs =
         isFresh && typeof existing.updatedAt === 'string' ? Date.parse(existing.updatedAt) : NaN;
-      const merged: LiveTelemetryStorePayload = isFresh
-        ? cloneRollingPayload(existing, new Date(nowMs).toISOString())
-        : {
-            version: 1,
-            updatedAt: new Date(nowMs).toISOString(),
-            windowStartMs: nowMs,
-            providers: {},
-            modelProviders: {},
-          };
-
+      const merged = cloneRollingPayload(isFresh ? existing : null,
+        new Date(nowMs).toISOString(), batch.startedAtMs ?? nowMs);
       appendBatch(merged, batch);
 
       // Best-effort cross-isolate debounce. Concurrent KV readers can observe the same old value.
@@ -616,7 +608,7 @@ export function recordLiveProviderObservation(
         await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
           expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
         });
-        confirmed = cloneRollingPayload(merged, merged.updatedAt);
+        confirmed = cloneRollingPayload(merged, merged.updatedAt, merged.windowStartMs);
         inFlight = null;
       } else {
         lastFlushMs = lastGlobalWriteMs;

@@ -202,6 +202,27 @@ describe('observatory window lifetime', () => {
     expect((await build({ nowMs: nowMs + day })).summary.total_observed_calls_24h).toBe(0);
   });
 
+  it.each(['missing', 'newer', 'expired'])('never extends buffered TTFT lifetime at the first %s KV read', async mode => {
+    const kv = new MockKVNamespace();
+    const env = { GATEWAY_KV: kv };
+    for (let i = 0; i < 3; i++) await recordLiveProviderObservation(env, observation);
+    if (mode !== 'missing') {
+      const start = mode === 'newer' ? nowMs + 1_000 : nowMs - day;
+      kv.seed(KV_OBSERVATORY_TELEMETRY_KEY, {
+        version: 1, windowStartMs: start, updatedAt: new Date(start).toISOString(),
+        providers: {}, modelProviders: {},
+      });
+      await build({ env, nowMs: nowMs + 60_000 });
+      expect(getLiveTelemetrySnapshotForTests()?.windowStartMs).toBe(nowMs);
+    }
+    await recordLiveProviderObservation(env, { ...observation, nowMs: nowMs + 1_000_000 });
+    const stored = await kv.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
+    expect(stored?.providers.groq?.calls24h).toBe(4);
+    expect(stored?.windowStartMs).toBe(nowMs);
+    expect(await getLiveProviderSpeedMap(env, nowMs + day)).toBeNull();
+    expect((await build({ env, nowMs: nowMs + day })).summary.total_observed_calls_24h).toBe(0);
+  });
+
   it('drops expired unflushed observations before appending to a fresh window', async () => {
     const kv = new MockKVNamespace();
     const env = { GATEWAY_KV: kv };

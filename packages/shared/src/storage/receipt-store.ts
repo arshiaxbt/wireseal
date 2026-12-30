@@ -917,6 +917,9 @@ export class InMemoryReceiptStore implements ReceiptStore {
         pending.set(id, Date.parse(receipt.issuedAt));
       }
     }
+    for (let i = publishedTreeSize; i < this.logEntries.length; i++) {
+      if (!pending.has(this.logEntries[i]!.receiptId)) return undefined;
+    }
     for (let i = 0; i < publishedTreeSize && pending.size; i++) pending.delete(this.logEntries[i]!.receiptId);
     let oldest = Infinity;
     for (const issuedAt of pending.values()) oldest = Math.min(oldest, issuedAt);

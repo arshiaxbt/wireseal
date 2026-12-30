@@ -262,6 +262,34 @@ describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
     expect(await read(3)).toBeUndefined();
   });
 
+  it('keeps the oldest time when an appended entry follows another pending receipt', async () => {
+    const store = create();
+    const now = Date.now();
+    const { receipt: old } = await makeSignedReceipt({ issuedAt: new Date(now - 3000).toISOString() });
+    const { receipt: recent } = await makeSignedReceipt({ issuedAt: new Date(now - 1000).toISOString() });
+    await store.putReceipt(recent);
+    await store.appendLogEntry({ receiptId: recent.receiptId, leafHashHex: await sha256Hex('late'), payloadJson: '{}' });
+    await store.putReceipt(old);
+    expect(await store.getOldestPendingAt!(0, now)).toBe(old.issuedAt);
+    expect(await store.getOldestPendingAt!(1, now)).toBe(old.issuedAt);
+  });
+
+  it.each(['expired', 'marked'])('does not hide a previously %s unpublished entry behind a newer pending receipt', async state => {
+    const store = create();
+    const now = Date.now();
+    const { receipt: old } = await makeSignedReceipt({ issuedAt: new Date(now - 3_600_000).toISOString() });
+    const { receipt: recent } = await makeSignedReceipt({ issuedAt: new Date(now - 1000).toISOString() });
+    await store.putReceipt(old, state === 'expired' ? 1 : 60);
+    await store.appendLogEntry({ receiptId: old.receiptId, leafHashHex: await sha256Hex('tail'), payloadJson: '{}' });
+    if (state === 'marked') {
+      // The public reader fetched the old checkpoint before the compactor updated the index.
+      await store.markReceiptsMerklized([{ receiptId: old.receiptId, merkleIndex: 0, merkleRoot: 'root' }]);
+    }
+    await store.putReceipt(recent);
+    expect(await store.getOldestPendingAt!(0, now + 5000)).toBeUndefined();
+    expect(await store.getOldestPendingAt!(1, now + 5000)).toBe(recent.issuedAt);
+  });
+
   it('excludes sandbox receipts before applying the pending limit and computing public telemetry', async () => {
     const store = create();
     const now = Date.now();
@@ -1005,6 +1033,7 @@ describe('Persistent receipt store reliability', () => {
     const plan = await db.prepare('EXPLAIN QUERY PLAN ' + statements[0])
       .bind(new Date().toISOString(), 0).all<{ detail: string }>();
     expect(plan.results?.some(row => row.detail.includes('idx_receipts_merkle_null'))).toBe(true);
+    expect(plan.results?.some(row => /SEARCH te USING INTEGER PRIMARY KEY .rowid>.*rowid</.test(row.detail))).toBe(true);
     expect(plan.results?.some(row => row.detail.includes('USE TEMP B-TREE'))).toBe(false);
   });
 

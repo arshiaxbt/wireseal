@@ -420,17 +420,26 @@ export class D1ReceiptStore implements ReceiptStore {
   async getOldestPendingAt(publishedTreeSize: number, nowMs: number) {
     // Use the partial pending index and unique log ID index. Never run the compactor's repair UPDATE here.
     const row = await this.db.prepare(
-      `SELECT (SELECT COALESCE(MAX(merkle_index) + 1, 0) FROM tlog_entries) AS tree_size,
+      `WITH bounds AS (SELECT ? AS cutoff, ? AS published)
+       SELECT (SELECT COALESCE(MAX(merkle_index) + 1, 0) FROM tlog_entries) AS tree_size,
+              (SELECT COUNT(*) FROM tlog_entries te
+               WHERE te.merkle_index >= published AND te.merkle_index < published + 500
+                 AND EXISTS (
+                   SELECT 1 FROM receipts r WHERE r.receipt_id = te.receipt_id
+                   AND r.merkle_index IS NULL AND r.expires_at > cutoff AND r.upstream_provider <> 'wireseal-sandbox'
+                 )) AS represented,
               (SELECT issued_at FROM receipts INDEXED BY idx_receipts_merkle_null
-               WHERE merkle_index IS NULL AND expires_at > ? AND upstream_provider <> 'wireseal-sandbox'
+               WHERE merkle_index IS NULL AND expires_at > cutoff AND upstream_provider <> 'wireseal-sandbox'
                  AND NOT EXISTS (
                    SELECT 1 FROM tlog_entries te
-                   WHERE te.receipt_id = receipts.receipt_id AND te.merkle_index < ?
+                   WHERE te.receipt_id = receipts.receipt_id AND te.merkle_index < published
                  )
-               ORDER BY issued_at, created_at LIMIT 1) AS oldest`,
+               ORDER BY issued_at, created_at LIMIT 1) AS oldest
+       FROM bounds`,
     ).bind(new Date(nowMs).toISOString(), publishedTreeSize)
-      .first<{ tree_size: number; oldest: string | null }>();
-    if (!row || row.tree_size < publishedTreeSize) return undefined;
+      .first<{ tree_size: number; represented: number; oldest: string | null }>();
+    // Count at most one compaction batch. A missing or already marked tail makes the age uncertain.
+    if (!row || row.tree_size - publishedTreeSize !== row.represented) return undefined;
     return row.oldest ?? (row.tree_size === publishedTreeSize ? null : undefined);
   }
 

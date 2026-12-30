@@ -629,6 +629,7 @@ export const tr: Messages = {
       none: 'Yok',
     },
     recovery: {
+      proofCheck: 'Makbuz doğrulanamadı. Tekrar deneyin.',
       unknownModel: 'Model bulunamadı. Devam etmek için başka bir model seçin.',
       swap: 'Sağlayıcı farklı bir model döndürdü. Seçtiğiniz rotayı yeniden deneyin.',
       zdr: 'ZDR rotası yok. Anahtarlar’da bir ZDR sağlayıcısı bağlayın veya sonra tekrar deneyin.',

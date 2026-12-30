@@ -1270,7 +1270,13 @@ describe('First key and test request', () => {
     });
     await mount('tab=' + tab + '&model=' + encodeURIComponent('wireseal/auto-code:redact:zdr'));
     await runSavedTest(tab);
-    const output = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence) ?? null);
+    // Saved-key actions are fire-and-forget. Wait for WebCrypto to finish.
+    const evidence = () => probe.all().find(el => el.type === ActivationEvidence);
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setImmediate(resolve)); });
+      expect(evidence()?.props.proof).toBeDefined();
+    });
+    const output = renderToStaticMarkup(evidence() ?? null);
     expect(output).toContain('The receipt does not match this call.');
     expect(output).toContain('123ms');
     expect(output).not.toContain('Receipt signature verified');

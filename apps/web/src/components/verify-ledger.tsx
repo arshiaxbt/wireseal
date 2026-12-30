@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { IncidentRecord, QuantizationSummary } from '@wireseal/shared/trust-score';
-import type { EnrichedModelEntry } from '@/lib/wireseal-data';
+import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { verifyReceiptProofInBrowser, type BrowserProof } from '@/lib/verify-client';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
@@ -56,8 +56,9 @@ type AccessFilter = 'all' | 'openrouter-free' | 'free-byok';
 interface RowCheckState {
   readonly status: 'checking' | 'complete' | 'error';
   readonly proof?: BrowserProof;
-  readonly receipt?: WiresealReceipt;
-  readonly message?: string;
+  readonly receipt: WiresealReceipt;
+  readonly apiBaseUrl: string;
+  readonly jwks: WiresealDirectoryPayload['jwks'];
 }
 
 interface ReceiptLookupState {
@@ -283,6 +284,14 @@ export function VerifyLedger({
   const deferredSearchQuery = React.useDeferredValue(searchQuery);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const [rowStates, setRowStates] = React.useState<Record<string, RowCheckState>>({});
+  const rowRequests = React.useRef(new Map<string, AbortController>());
+  React.useLayoutEffect(() => {
+    const pending = rowRequests.current;
+    return () => {
+      for (const controller of pending.values()) controller.abort();
+      pending.clear();
+    };
+  }, [apiBaseUrl, directory.jwks]);
 
   React.useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -633,18 +642,24 @@ export function VerifyLedger({
   }
 
   async function handleVerifyRowLocal(modelId: string, receipt: WiresealReceipt) {
-    setRowStates((prev) => ({ ...prev, [modelId]: { status: 'checking', receipt } }));
+    const pending = rowRequests.current;
+    pending.get(modelId)?.abort();
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending.set(modelId, controller);
+    const jwks = directory.jwks;
+    const update = (status: RowCheckState['status'], proof?: BrowserProof) => {
+      if (!signal.aborted) setRowStates(prev => ({
+        ...prev, [modelId]: { status, proof, receipt, jwks, apiBaseUrl },
+      }));
+    };
+    update('checking');
     try {
-      const proof = await verifyReceiptProofInBrowser(receipt, directory.jwks, apiBaseUrl);
-      setRowStates((prev) => ({
-        ...prev,
-        [modelId]: { status: 'complete', proof, receipt },
-      }));
+      update('complete', await verifyReceiptProofInBrowser(receipt, jwks, apiBaseUrl, signal));
     } catch {
-      setRowStates((prev) => ({
-        ...prev,
-        [modelId]: { status: 'error', receipt, message: 'WebCrypto verification error' },
-      }));
+      update('error');
+    } finally {
+      if (!signal.aborted) pending.delete(modelId);
     }
   }
 
@@ -1118,7 +1133,9 @@ export function VerifyLedger({
           {filteredModels.map((entry) => {
             const receipt = entry.latestReceipt;
             const row = rowStates[entry.model.id];
-            const check = row?.receipt?.receiptId === receipt?.receiptId ? row : undefined;
+            // The same receipt ID can be refreshed with new inclusion metadata.
+            const check = row && row.receipt === receipt && row.apiBaseUrl === apiBaseUrl &&
+              row.jwks === directory.jwks ? row : undefined;
             const fullyVerified = Boolean(check?.proof && sealState(check.proof).closed);
             const sigValidOnly = Boolean(
               check?.proof?.signature.signatureValid &&
@@ -1174,8 +1191,8 @@ export function VerifyLedger({
                       ed25519:{truncateMiddle(receipt.signature, 6, 4)}
                     </span>
                   ) : null}
-                  {check?.status === 'error' && check.message && (
-                    <span className="text-xs text-failed">{check.message}</span>
+                  {check?.status === 'error' && (
+                    <span className="text-xs text-failed">{t.extras.recovery.proofCheck}</span>
                   )}
                 </div>
 

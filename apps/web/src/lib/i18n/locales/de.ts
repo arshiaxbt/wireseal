@@ -630,6 +630,7 @@ export const de: Messages = {
       none: 'Keine',
     },
     recovery: {
+      proofCheck: 'Beleg konnte nicht geprüft werden. Versuche es erneut.',
       unknownModel: 'Modell nicht gefunden. Wähle ein anderes Modell aus.',
       swap: 'Der Anbieter hat ein anderes Modell verwendet. Versuche die gewählte Route erneut.',
       zdr: 'Keine ZDR-Route. Unter „Schlüssel“ einen ZDR-Anbieter verbinden oder später erneut versuchen.',

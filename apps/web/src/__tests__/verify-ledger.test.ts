@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { ALL_MODELS } from '@wireseal/shared/models';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VerifyLedger } from '@/components/verify-ledger';
 import { getDefaultMessages } from '@/lib/i18n';
@@ -7,17 +8,18 @@ import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
+  base: 'https://gateway.test',
   verify: vi.fn(),
   event: vi.fn(),
   directory: {
-    models: [], offlineProviders: [], eliteModels: [], optionalByokModels: [], incidents: [],
+    source: 'static-catalog', models: [] as unknown[], offlineProviders: [], eliteModels: [], optionalByokModels: [], incidents: [],
     recentReceipts: [] as unknown[], jwks: { keys: [] },
   },
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/components/directory-provider', () => ({ useDirectory: () => ({ incidentsLoaded: true }) }));
 vi.mock('@/components/app-providers', () => ({
-  useWireseal: () => ({ directory: state.directory, apiBaseUrl: 'https://gateway.test', zdrOnly: true }),
+  useWireseal: () => ({ directory: state.directory, apiBaseUrl: state.base, zdrOnly: true }),
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
 vi.mock('@/lib/verify-client', () => ({ verifyReceiptProofInBrowser: state.verify }));
@@ -35,6 +37,8 @@ const sample = () => probe.find('data-receipt-sample', 'true');
 
 beforeEach(() => {
   state.directory.recentReceipts = [];
+  state.directory.models = [];
+  state.base = 'https://gateway.test';
   state.params = new URLSearchParams();
   state.verify.mockResolvedValue(proof);
   lookup.mockImplementation(async () => Response.json(original));
@@ -188,6 +192,67 @@ it('recovers the form after an unresponsive receipt lookup', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
   expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
   expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+});
+
+async function renderRow(change: Record<string, unknown> = {}) {
+  const model = ALL_MODELS[0]!;
+  state.directory.models = [{
+    model, activeProvider: model.routes[0]!.provider, latestReceipt: {
+      ...original, modelServed: model.id, signature: 'fixture', ...change,
+    },
+  }];
+  await probe.render();
+}
+
+const checkRow = () => act(async () => { probe.button(getDefaultMessages().verify.verifyReceipt)!.props.onClick!(); });
+
+it.each(['receipt', 'gateway', 'key set'])('retires a row verdict on a different %s', async mode => {
+  await renderRow();
+  await checkRow();
+  expect(seal()).toBeDefined();
+  if (mode === 'gateway') state.base = 'https://second.test';
+  if (mode === 'key set') state.directory.jwks = { keys: [] };
+  if (mode === 'receipt') await renderRow({ merkleIndex: 0 });
+  else await probe.render();
+  expect(seal()).toBeUndefined();
+  expect(probe.button(getDefaultMessages().verify.verifyReceipt)).toBeDefined();
+});
+
+it('cancels the older row check and ignores its late result after replacement', async () => {
+  const pending = Promise.withResolvers<typeof proof>();
+  state.verify.mockReturnValueOnce(pending.promise);
+  await renderRow();
+  await checkRow();
+  const signal = state.verify.mock.calls[0]?.[3] as AbortSignal | undefined;
+  await renderRow({ receiptId: second.receiptId });
+  await checkRow();
+  expect(seal()).toBeDefined();
+  await act(async () => { pending.reject(new Error('late error')); });
+  expect(seal()).toBeDefined();
+  expect(signal?.aborted).toBe(true);
+});
+
+it('aborts in-flight row verification when its signing keys change', async () => {
+  const pending = Promise.withResolvers<typeof proof>();
+  state.verify.mockReturnValueOnce(pending.promise);
+  await renderRow();
+  await checkRow();
+  const signal = state.verify.mock.calls[0]?.[3] as AbortSignal | undefined;
+  state.directory.jwks = { keys: [] };
+  await probe.render();
+  await act(async () => { pending.resolve(proof); });
+  expect(signal?.aborted).toBe(true);
+  expect(seal()).toBeUndefined();
+});
+
+it('offers a retry instead of a verdict when the browser check throws', async () => {
+  state.verify.mockRejectedValueOnce(new Error('browser unavailable'));
+  await renderRow();
+  await checkRow();
+  expect(probe.find('children', 'Could not check the receipt. Try again.')).toBeDefined();
+  expect(seal()).toBeUndefined();
+  await checkRow();
+  expect(seal()).toBeDefined();
 });
 
 it('sends the portal ZDR preference on opt-in pool challenges', async () => {

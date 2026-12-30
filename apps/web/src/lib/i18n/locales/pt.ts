@@ -630,6 +630,7 @@ export const pt: Messages = {
       none: 'Nenhum',
     },
     recovery: {
+      proofCheck: 'Não foi possível verificar o recibo. Tente novamente.',
       unknownModel: 'Modelo não encontrado. Escolha outro para continuar.',
       swap: 'O provedor usou outro modelo. Tente a rota selecionada novamente.',
       zdr: 'Sem rota ZDR. Conecte um provedor ZDR em Chaves ou tente mais tarde.',

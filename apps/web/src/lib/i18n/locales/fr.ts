@@ -630,6 +630,7 @@ export const fr: Messages = {
       none: 'Aucun',
     },
     recovery: {
+      proofCheck: 'Impossible de vérifier le reçu. Réessayez.',
       unknownModel: 'Modèle introuvable. Choisissez un autre modèle pour continuer.',
       swap: 'Le fournisseur a utilisé un autre modèle. Réessayez avec la route sélectionnée.',
       zdr: 'Aucune route ZDR. Connectez un fournisseur ZDR dans Clés ou réessayez plus tard.',

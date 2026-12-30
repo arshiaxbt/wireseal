@@ -630,6 +630,7 @@ export const en: Messages = {
       none: 'None',
     },
     recovery: {
+      proofCheck: 'Could not check the receipt. Try again.',
       unknownModel: 'Model not found. Choose another model to continue.',
       swap: 'The provider returned a different model. Retry the selected route.',
       zdr: 'No ZDR route. Connect a ZDR provider in Keys or retry later.',

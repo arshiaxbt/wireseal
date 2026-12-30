@@ -126,6 +126,25 @@ it('keeps an alias, redaction and strict routing in the test and Connect handoff
   expect(target.searchParams.get('zdr')).toBe('1');
 });
 
+it('keeps the reveal open while setting up a missing credential for the selected route', async () => {
+  state.strict = true;
+  state.route = 'wireseal/auto-code:redact:zdr';
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({
+    code: 'user_credential_required',
+  }, { status: 400 }));
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  const setup = probe.find('children', en.status.connectInKeys);
+  const target = new URL(String(setup?.props.href), 'https://wireseal.test');
+  expect(target.searchParams.get('model')).toBe(state.route);
+  expect(target.searchParams.get('tab')).toBe('sources');
+  expect(target.searchParams.get('zdr')).toBe('1');
+  expect(setup?.props.target).toBe('_blank');
+  expect(setup?.props.onClick).toBeUndefined();
+  expect(reveal()).toBe(true);
+});
+
 it('cancels the first request without discarding the newly minted key', async () => {
   const pending = Promise.withResolvers<Response>();
   create.mockResolvedValueOnce(reply(false)).mockReturnValueOnce(pending.promise);

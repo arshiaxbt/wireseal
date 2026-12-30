@@ -603,7 +603,15 @@ function GetKeyModalDialog({
                         ) : pinging ? (
                           <ActivationWait onCancel={resetPing} />
                         ) : pingState.error ? (
-                          <p role="alert" className="text-xs text-failed">{pingState.error}</p>
+                          <p role="alert" className="text-xs text-failed">
+                            <span>{pingState.error}</span>
+                            {pingState.needsProvider && (
+                              <Link href={`${keysHref}&tab=sources`} target="_blank" rel="noopener noreferrer"
+                                prefetch={false} className="ms-2 font-medium text-foreground underline underline-offset-4">
+                                {t.status.connectInKeys}
+                              </Link>
+                            )}
+                          </p>
                         ) : null}
                         <div className="flex flex-wrap items-center gap-3 text-xs">
                           {!pingState.connected ? (

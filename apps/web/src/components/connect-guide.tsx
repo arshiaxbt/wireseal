@@ -1800,6 +1800,7 @@ interface DirectTestResult {
   readonly durationMs: number;
   readonly replyText?: string;
   readonly errorText?: string;
+  readonly needsProvider?: boolean;
   readonly headers: {
     readonly receiptId: string | null;
     readonly signature: string | null;
@@ -2443,11 +2444,15 @@ export function ConnectGuide() {
       const reply = parseGatewayTestReply(parsed, wireHeaders.toolSafety);
       const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
       if (!res.ok || !reply.content || missingZdr) {
-        const errorText = activationRecovery(t.extras, res, reply.error?.code, reply.error?.retryAfter)
+        const recovery = activationRecovery(t.extras, res, reply.error?.code, reply.error?.retryAfter);
+        const errorText = recovery?.message
           ?? (res.ok && missingZdr ? t.extras.connect.missingZdr : undefined)
           ?? reply.error?.message
           ?? (res.ok ? t.extras.connect.unusableReply : formatMessage(t.proofDrawer.liveFailed, { status: res.status }));
-        setTestResult({ ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders });
+        setTestResult({
+          ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders,
+          needsProvider: recovery?.needsProvider,
+        });
         return;
       }
 
@@ -3417,7 +3422,18 @@ export function ConnectGuide() {
 
                                     {testResult.errorText && (
                                       <div role="alert" className="border-s-2 border-failed ps-3 text-xs text-failed">
-                                        {testResult.errorText}
+                                        <span>{testResult.errorText}</span>
+                                        {testResult.needsProvider && (
+                                          <Link
+                                            href={localizePath(`${keysHandoffHref}&tab=sources`, locale)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            prefetch={false}
+                                            className="ms-2 font-medium text-foreground underline underline-offset-4"
+                                          >
+                                            {t.status.connectInKeys}
+                                          </Link>
+                                        )}
                                       </div>
                                     )}
 

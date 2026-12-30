@@ -7,25 +7,25 @@ export function activationRecovery(
   response: Response,
   code: unknown,
   retryAfter?: unknown,
-): string | undefined {
-  if (response.status === 504) return extras.connect.testTimeout;
+): { message: string; needsProvider?: true } | undefined {
+  if (response.status === 504) return { message: extras.connect.testTimeout };
   const copy = extras.recovery;
   if (response.status === 429) {
     const seconds = gatewayRetrySeconds(response.headers, retryAfter);
-    return seconds ? formatMessage(copy.delay, { seconds }) : copy.limited;
+    return { message: seconds ? formatMessage(copy.delay, { seconds }) : copy.limited };
   }
   switch (code) {
     case 'no_connected_providers':
-      return response.status === 422 ? copy.zdr : copy.credential;
+      return { message: response.status === 422 ? copy.zdr : copy.credential, needsProvider: true };
     case 'zdr_route_unavailable':
-      return copy.zdr;
+      return { message: copy.zdr, needsProvider: true };
     case 'user_credential_required':
     case 'missing_provider_credential':
-      return copy.credential;
+      return { message: copy.credential, needsProvider: true };
     case 'quota_coordinator_unavailable':
-      return copy.quota;
+      return { message: copy.quota };
     case 'invalid_tool_arguments':
-      return copy.tools;
+      return { message: copy.tools };
     default:
       return undefined;
   }

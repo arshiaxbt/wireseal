@@ -239,6 +239,15 @@ it.each([
   gateway.mockResolvedValue(Response.json({ error: { code, message: 'raw provider detail' } }, { status }));
   await submit();
   expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
+  const setup = probe.find('children', getDefaultMessages().status.connectInKeys);
+  if (name === 'zdr' || name === 'credential') {
+    const url = new URL(String(setup?.props.href), 'https://wireseal.test');
+    expect(url.searchParams.get('tab')).toBe('sources');
+    expect(url.searchParams.get('model')).toBe('wireseal/auto-code');
+    expect(setup?.props.target).toBe('_blank');
+  } else {
+    expect(setup).toBeUndefined();
+  }
   expect(probe.find('children', 'raw provider detail')).toBeUndefined();
   expect(probe.find('value', 'draft')).toBeDefined();
   expect(probe.find('type', 'submit')!.props.disabled).toBe(false);

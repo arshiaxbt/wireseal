@@ -28,6 +28,7 @@ interface GatewayPingState {
   readonly modelRequested?: string;
   readonly code?: string;
   readonly error?: string;
+  readonly needsProvider?: boolean;
 }
 
 export function useKeyPing(options: {
@@ -103,9 +104,11 @@ export function useKeyPing(options: {
       if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
           [data.upstreamProvider, data.modelServed, data.receiptId].some(v => v != null && typeof v !== 'string') ||
           (data.latencyMs !== undefined && (!Number.isFinite(data.latencyMs) || data.latencyMs < 0))) {
+        const recovery = activationRecovery(t.extras, res, data?.code);
         setPingState({
           connected: false,
-          error: activationRecovery(t.extras, res, data?.code) ?? (typeof data?.error === 'string' && data.error.trim()
+          needsProvider: recovery?.needsProvider,
+          error: recovery?.message ?? (typeof data?.error === 'string' && data.error.trim()
             ? data.error : formatMessage(errPingFailed, { status: res.ok ? 502 : res.status })),
         });
         return;

@@ -2158,6 +2158,20 @@ export function KeysConsole({
   // drafts, challenge and telemetry have been cleared for the new session.
   if (viewOwner !== effectiveQuotaUserId) return <ConsoleSkeleton />;
 
+  const connectSource = (
+    <button
+      type="button"
+      onClick={() => {
+        setConsoleTab('sources');
+        document.getElementById('keys-tab-sources')?.focus();
+      }}
+      className="inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline underline-offset-4 instrument-press"
+    >
+      <span>{ui.connectSourceFirst}</span>
+      <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
+    </button>
+  );
+
   const testResult = (
     <div role={pinging ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
       {pinging && !pingState.connected ? (
@@ -3176,7 +3190,10 @@ export function KeysConsole({
                                   {pinging ? (
                                     <ActivationWait onCancel={resetPing} />
                                   ) : pingState.error ? (
-                                    <span className="text-failed">{pingState.error}</span>
+                                    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                                      <span className="text-failed">{pingState.error}</span>
+                                      {pingState.needsProvider && connectSource}
+                                    </span>
                                   ) : (
                                     <span>{ui.firstRequestHint}</span>
                                   )}
@@ -4081,16 +4098,8 @@ export function KeysConsole({
                         )}
 
                         {testResult}
-                        {!pinging && !pingState.error && !pingState.connected && activeConnectedProviderCount === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setConsoleTab('sources')}
-                            className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                          >
-                            <span>{ui.connectSourceFirst}</span>
-                            <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
-                          </button>
-                        ) : null}
+                        {!pinging && (pingState.needsProvider ||
+                          (!pingState.error && !pingState.connected && activeConnectedProviderCount === 0)) && connectSource}
                       </div>
 
                       <button

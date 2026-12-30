@@ -1023,6 +1023,25 @@ describe('First key and test request', () => {
     expect(probe.find('children', message)).toBeUndefined();
   });
 
+  it('opens Sources for an unavailable route and returns to a retry with the revealed key', async () => {
+    const model = 'wireseal/auto-code:redact:zdr';
+    fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
+      ? Promise.resolve(Response.json({ code: 'zdr_route_unavailable' }, { status: 422 }))
+      : respond(url, init));
+    await mount('auto_key=1&model=' + encodeURIComponent(model));
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    const recovery = probe.button(ui.connectSourceFirst);
+    expect(recovery).toBeDefined();
+    await act(async () => { recovery!.props.onClick!(); });
+    expect(probe.find('id', 'keys-tab-sources')?.props['aria-selected']).toBe(true);
+    await act(async () => { probe.find('id', 'keys-tab-keys')!.props.onClick!(); });
+    fetcher.mockImplementation(respond);
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(requests[0]?.model).toBe(model);
+    expect(Boolean(requests[0]?.apiKey)).toBe(true);
+    expect(requests[0]?.zdrOnly).toBe(true);
+  });
+
   it('keeps rate-limit guidance even when a proxy replaces the body with HTML', async () => {
     fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
       ? Promise.resolve(new Response('<p>Too many requests</p>', { status: 429, headers: { 'Retry-After': '8' } }))

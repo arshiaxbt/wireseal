@@ -2,6 +2,7 @@
 import { createInterface } from 'node:readline';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import type { Readable } from 'node:stream';
+import { readBoundedText } from '@wireseal/shared';
 import { readApiKeyFromDotEnv, resolveSavedApiKey } from '../lib/config.js';
 import type { FetchLike } from '../lib/http.js';
 import { readSseData } from '../lib/sse.js';
@@ -77,19 +78,31 @@ interface Job {
   controller: AbortController;
 }
 
+// Only locally authored diagnostics can be relayed verbatim to stderr and JSON-RPC.
+class BridgeError extends Error {}
+
+async function readReply(response: Response, signal: AbortSignal): Promise<unknown> {
+  const { rawResponseBody } = await readBoundedText(response, {
+    // Leave room for base64 media and the JSON-RPC envelope.
+    maxBytes: response.ok ? 32 * 1024 * 1024 : 256 * 1024,
+    signal,
+  });
+  return JSON.parse(rawResponseBody);
+}
+
 // Streamable HTTP can deliver server requests and notifications ahead of
 // the response. Only a response may consume an outstanding client ID.
 function validateMessage(value: unknown, pending: Set<RpcId>, stream: boolean): RpcObject {
-  if (!object(value) || value.jsonrpc !== '2.0') throw new Error('Invalid JSON-RPC envelope');
+  if (!object(value) || value.jsonrpc !== '2.0') throw new BridgeError('Invalid JSON-RPC envelope');
   if (stream && typeof value.method === 'string' && !('result' in value || 'error' in value) &&
       (!('id' in value) || rpcId(value.id))) return value;
   if ('method' in value || !rpcId(value.id) || !pending.has(value.id)) {
-    throw new Error('Unexpected JSON-RPC response ID');
+    throw new BridgeError('Unexpected JSON-RPC response ID');
   }
   if (('result' in value) === ('error' in value) ||
       ('error' in value && (!object(value.error) || !Number.isInteger(value.error.code) ||
         typeof value.error.message !== 'string'))) {
-    throw new Error('Invalid JSON-RPC result or error');
+    throw new BridgeError('Invalid JSON-RPC result or error');
   }
   pending.delete(value.id);
   return value;
@@ -108,7 +121,7 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
     cwd: options.cwd ?? process.cwd(), homeDir: options.homeDir,
   });
   const endpoint = apiBaseUrl.endsWith('/mcp') ? apiBaseUrl : apiBaseUrl + '/mcp';
-  stderr('[wireseal-mcp] stdio bridge ready -> ' + endpoint + (apiKey ? ' (authenticated)' : ' (public-only)'));
+  stderr('[wireseal-mcp] stdio bridge ready -> ' + new URL(endpoint).origin + (apiKey ? ' (authenticated)' : ' (public-only)'));
 
   let session: Session = {};
   let messagesProcessed = 0;
@@ -176,14 +189,14 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
         return;
       }
       if (!response.ok) {
-        if (response.status === 404) {
-          if (session === sent) session = {};
+        if (response.status === 404 || (response.status >= 300 && response.status < 400)) {
+          if (response.status === 404 && session === sent) session = {};
           void response.body?.cancel().catch(() => {});
         } else {
-          const body: unknown = await response.json().catch(() => null);
+          const body: unknown = await readReply(response, signal).catch(() => null);
           if (session === sent && object(body) && sessionError(body.error)) session = {};
         }
-        throw new Error('MCP gateway returned HTTP ' + response.status);
+        throw new BridgeError('MCP gateway returned HTTP ' + response.status);
       }
       if (!job.ids.length) {
         void response.body?.cancel().catch(() => {});
@@ -193,14 +206,14 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       const emit = (value: unknown, stream: boolean) => {
         if (signal.aborted) return;
         const batch = Array.isArray(value);
-        if (!stream && batch !== job.batch) throw new Error('Unexpected JSON-RPC batch shape');
+        if (!stream && batch !== job.batch) throw new BridgeError('Unexpected JSON-RPC batch shape');
         const items = batch ? value : [value];
-        if (!items.length) throw new Error('Empty JSON-RPC batch');
+        if (!items.length) throw new BridgeError('Empty JSON-RPC batch');
         // Validate the entire frame before forwarding it or consuming any IDs.
         const remaining = new Set(job.pendingIds);
         const messages = items.map((item) => validateMessage(item, remaining, stream));
         if (!stream && hasUncancelledPending(job, remaining)) {
-          throw new Error('Missing JSON-RPC batch response');
+          throw new BridgeError('Missing JSON-RPC batch response');
         }
         const deliverable: RpcObject[] = [];
         for (const msg of messages) {
@@ -235,7 +248,7 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
       };
 
       if (response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
-        if (!response.body) throw new Error('Empty MCP event stream');
+        if (!response.body) throw new BridgeError('Empty MCP event stream');
         for await (const data of readSseData(response.body, signal)) {
           if (!data.trim()) continue;
           emit(JSON.parse(data), true);
@@ -245,17 +258,19 @@ export async function runMcpBridge(options: McpBridgeOptions = {}): Promise<McpB
           }
         }
         if (hasUncancelledPending(job)) {
-          throw new Error('MCP stream ended without a matching response');
+          throw new BridgeError('MCP stream ended without a matching response');
         }
       } else {
-        emit(await response.json(), false);
+        emit(await readReply(response, signal), false);
       }
     } catch (err) {
       if (signal.aborted && !hasUncancelledPending(job)) return;
       const uncancelled = [...job.pendingIds].filter((id) => !job.cancelledIds.has(id));
       if (!uncancelled.length) return;
       const message = err instanceof SyntaxError ? 'Gateway returned invalid JSON'
-        : err instanceof Error ? err.message : String(err);
+        : err instanceof BridgeError ? err.message
+        : err instanceof Error && /^(?:ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN)$/.test(err.message)
+          ? err.message : 'MCP gateway transport failed';
       fail(uncancelled, job.batch, message);
     }
   }

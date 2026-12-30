@@ -587,43 +587,41 @@ export function ChatWorkspace() {
     ],
   );
 
-  const sessionKeyHydratedRef = React.useRef(false);
+  const owner = session?.user?.id ?? null;
+  const keyEdited = React.useRef(false);
+  const [keyOwner, setKeyOwner] = React.useState<string | null | undefined>();
 
-  // Hydrate threads from IndexedDB & optional tab-only sessionStorage key on mount
   React.useEffect(() => {
     let cancelled = false;
     void listThreads().then((loaded) => {
-      if (cancelled) return;
-      setThreads(loaded);
+      if (!cancelled) setThreads(loaded);
     });
-
-    try {
-      const savedTabKey = window.sessionStorage.getItem(SESSION_KEY_STORAGE);
-      queueMicrotask(() => {
-        if (cancelled) return;
-        sessionKeyHydratedRef.current = true;
-        if (savedTabKey && savedTabKey.trim()) {
-          setLocalApiKey(savedTabKey.trim());
-          setRememberInTab(true);
-        } else if (lastMintedKey) {
-          setLocalApiKey(lastMintedKey);
-        }
-      });
-    } catch {
-      queueMicrotask(() => {
-        if (cancelled) return;
-        sessionKeyHydratedRef.current = true;
-        if (lastMintedKey) {
-          setLocalApiKey(lastMintedKey);
-        }
-      });
-    }
-
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { cancelled = true; };
   }, []);
+
+  // A tab can outlive a session change on another page. Wait for Better Auth
+  // before adopting the opt-in key, then migrate legacy plain values in place.
+  React.useEffect(() => {
+    if (sessionPending || keyOwner !== undefined) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setKeyOwner(owner);
+      if (keyEdited.current) return;
+      try {
+        const raw = window.sessionStorage.getItem(SESSION_KEY_STORAGE)?.trim();
+        if (!raw) return;
+        const saved = raw.startsWith('{') ? JSON.parse(raw) : { owner, key: raw };
+        if (saved?.owner === owner && typeof saved.key === 'string' && saved.key.trim()) {
+          setLocalApiKey(saved.key.trim());
+          setRememberInTab(true);
+        }
+      } catch {
+        // Unavailable storage or an incomplete entry leaves the in-memory key alone.
+      }
+    });
+    return () => { cancelled = true; };
+  }, [keyOwner, owner, sessionPending]);
 
   // Auto-adopt freshly minted key from GetKeyModal or /keys even when keyPopoverOpen is closed
   React.useEffect(() => {
@@ -648,17 +646,17 @@ export function ChatWorkspace() {
 
   // Persist tab-only key when opt-in toggle is enabled (wait until initial hydration completes)
   React.useEffect(() => {
-    if (!sessionKeyHydratedRef.current) return;
+    if (sessionPending || keyOwner !== owner) return;
     try {
       if (rememberInTab && effectiveApiKey) {
-        window.sessionStorage.setItem(SESSION_KEY_STORAGE, effectiveApiKey);
+        window.sessionStorage.setItem(SESSION_KEY_STORAGE, JSON.stringify({ owner, key: effectiveApiKey }));
       } else {
         window.sessionStorage.removeItem(SESSION_KEY_STORAGE);
       }
     } catch {
       // Ignore storage errors
     }
-  }, [rememberInTab, effectiveApiKey]);
+  }, [rememberInTab, effectiveApiKey, owner, keyOwner, sessionPending]);
 
   const [telemetryRevision, refreshTelemetry] = React.useReducer((value: number) => value + 1, 0);
   const [prevEffectiveApiKey, setPrevEffectiveApiKey] = React.useState(effectiveApiKey);
@@ -837,25 +835,24 @@ export function ChatWorkspace() {
   }, [zdrOnly, initialModelParam]);
 
   // Clear opt-in tab-scoped API key whenever signed-in user signs out or changes identity
-  const prevChatUserIdRef = React.useRef<string | null | undefined>(undefined);
-  React.useEffect(() => {
-    if (sessionPending) return;
-    const currentUserId = session?.user?.id ?? null;
-    if (prevChatUserIdRef.current === undefined) {
-      prevChatUserIdRef.current = currentUserId;
-      return;
-    }
-    if (prevChatUserIdRef.current !== currentUserId) {
-      prevChatUserIdRef.current = currentUserId;
+  const switchingAccount = !sessionPending && keyOwner !== undefined && keyOwner !== owner;
+  React.useLayoutEffect(() => {
+    if (!switchingAccount) return;
+    abortRef.current?.abort();
+    clearChatTabSessionKey();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
       resetThread(null);
-      clearChatTabSessionKey();
+      setKeyOwner(owner);
       setLastMintedKey(null);
       setLocalApiKey('');
       setRememberInTab(false);
       setKeyError(null);
       setKeyPopoverOpen(false);
-    }
-  }, [session?.user?.id, sessionPending, setLastMintedKey]);
+    });
+    return () => { cancelled = true; };
+  }, [owner, switchingAccount, setLastMintedKey]);
 
   // Close popovers on outside click or Escape
   React.useEffect(() => {
@@ -1788,6 +1785,8 @@ export function ChatWorkspace() {
     { icon: ImageIcon, text: t.chat.starterImagine, online: false },
   ] as const;
 
+  if (switchingAccount) return <div aria-busy="true" className="flex-1" />;
+
   return (
     <MotionConfig reducedMotion="user">
     <div className="flex h-full min-h-0 w-full flex-1 overflow-hidden bg-background text-foreground">
@@ -2429,6 +2428,7 @@ export function ChatWorkspace() {
                 spellCheck={false}
                 value={localApiKey}
                 onChange={(e) => {
+                  keyEdited.current = true;
                   setLocalApiKey(e.target.value);
                   if (keyError) setKeyError(null);
                 }}
@@ -2465,6 +2465,7 @@ export function ChatWorkspace() {
                   <button
                     type="button"
                     onClick={() => {
+                      keyEdited.current = true;
                       setLocalApiKey('');
                       setLastMintedKey(null);
                       setKeyError(null);

@@ -53,6 +53,7 @@ vi.mock('@/lib/chat-stream', async (original) => ({
 const storage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };
 const network = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ combos: [] }));
 let probe: ReturnType<typeof componentProbe>;
+let inspectCommit: (() => void) | undefined;
 const composer = () => probe.all().find((el) => el.type === ChatComposer)!.props as unknown as ChatComposerProps;
 const setInput = (text: string) => act(async () => composer().onChange(text));
 const send = () => act(async () => composer().onSubmit());
@@ -74,7 +75,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', network);
   vi.stubGlobal('requestAnimationFrame', () => 1);
   vi.stubGlobal('cancelAnimationFrame', () => {});
-  probe = componentProbe(ChatWorkspace);
+  inspectCommit = undefined;
+  probe = componentProbe(ChatWorkspace, () => inspectCommit?.());
   Object.assign(window, { sessionStorage: storage, requestAnimationFrame, cancelAnimationFrame });
 });
 
@@ -225,12 +227,36 @@ it('waits for the initial session before clearing a remembered tab key', async (
   chat.pending = true;
   storage.getItem.mockReturnValue(crypto.randomUUID());
   await probe.render();
+  await setInput('hello');
+  await send();
+  expect(chat.stream.mock.calls.length).toBe(0);
+  expect(composer().value).toBe('hello');
   chat.pending = false;
   chat.owner = 'a';
   await probe.render();
   await setInput('hello');
   await send();
   expect(chat.stream).toHaveBeenCalledTimes(1);
+});
+
+it.each(['a', 'b', null])('binds a remembered key to its account across a chat remount as %s', async owner => {
+  chat.owner = 'a';
+  await probe.render();
+  const toggle = probe.find('type', 'checkbox')!;
+  await act(async () => { (toggle.props.onChange as (e: unknown) => void)({ target: { checked: true } }); });
+  const saved = new Map(storage.setItem.mock.calls.map(([k, v]) => [k, v]));
+  await probe.unmount();
+  chat.initial = '';
+  chat.owner = owner;
+  storage.getItem.mockImplementation(key => saved.get(key) ?? null);
+  storage.removeItem.mockClear();
+  probe = componentProbe(ChatWorkspace);
+  Object.assign(window, { sessionStorage: storage, requestAnimationFrame, cancelAnimationFrame });
+  await probe.render();
+  await setInput('next');
+  await send();
+  expect(chat.stream.mock.calls.length).toBe(owner === 'a' ? 1 : 0);
+  if (owner !== 'a') expect(storage.removeItem).toHaveBeenCalled();
 });
 
 it('drops the previous key, aborts the old turn and reloads combos on an account switch', async () => {
@@ -240,9 +266,12 @@ it('drops the previous key, aborts the old turn and reloads combos on an account
   await probe.render();
   await setInput('previous');
   await send();
+  let staleKey = false;
+  inspectCommit = () => { staleKey ||= Boolean(probe.find('type', 'password')?.props.value); };
   chat.owner = 'b';
   await probe.render();
   try {
+    expect(staleKey).toBe(false);
     expect(chat.stream.mock.calls[0]?.[0].signal.aborted).toBe(true);
     expect(chat.clear).toHaveBeenCalled();
     expect(network.mock.calls.filter(([url]) => url === '/api/combos')).toHaveLength(2);
@@ -252,6 +281,19 @@ it('drops the previous key, aborts the old turn and reloads combos on an account
   await setInput('next');
   await send();
   expect(chat.stream).toHaveBeenCalledTimes(1);
+});
+
+it('preserves a manually entered key when session resolution finishes late', async () => {
+  chat.pending = true;
+  chat.initial = '';
+  storage.getItem.mockReturnValue(crypto.randomUUID());
+  await probe.render();
+  const manual = crypto.randomUUID();
+  await editKey(manual);
+  chat.pending = false;
+  await probe.render();
+  expect(probe.find('type', 'password')?.props.value === manual).toBe(true);
+  expect(storage.setItem.mock.calls.length).toBe(0);
 });
 
 it.each(['imagine', 'ocr'])('keeps strict model intent when the request switches to %s', async (mode) => {

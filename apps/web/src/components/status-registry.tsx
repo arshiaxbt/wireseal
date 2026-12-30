@@ -7,7 +7,6 @@ import { WorkspaceHeaderStrip } from './workspace-header-strip';
 import { ViewModeTabs } from './view-mode-tabs';
 import * as React from 'react';
 import Link from 'next/link';
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from 'motion/react';
 import {
   ArrowRight,
   ChevronDown,
@@ -36,7 +35,6 @@ import { useWireseal } from './app-providers';
 import { useDirectory } from './directory-provider';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
-import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
@@ -44,14 +42,8 @@ import { localizePath } from '@/lib/i18n/routing';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
 import { formatProviderShort, isModelOAuthAccessible } from '@/lib/catalog-utils';
 
-type StatusFilter = 'all' | 'online' | 'zdr' | 'oauth';
-
-const FILTER_TABS: readonly { readonly id: StatusFilter; readonly label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'online', label: 'Online' },
-  { id: 'zdr', label: 'ZDR-Only' },
-  { id: 'oauth', label: '1-Click OAuth' },
-];
+const FILTER_TABS = ['all', 'online', 'zdr', 'oauth'] as const;
+type StatusFilter = (typeof FILTER_TABS)[number];
 
 function entryHasLiveZdrRoute(
   entry: EnrichedModelEntry,
@@ -294,7 +286,6 @@ export function StatusRegistry() {
   }
 
   return (
-    <MotionConfig reducedMotion="user">
     <div className={workspaceLayout}>
       {/* Header */}
       <WorkspaceHeaderStrip title={t.status.title} seed={3.1}>
@@ -455,49 +446,46 @@ export function StatusRegistry() {
 
       {/* Borderless Flush Filter Tabs + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">
-        <LayoutGroup id="status-filter-tabs">
-          <div
-            tabIndex={0}
-            role="region"
-            aria-label={t.status.title}
-            className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs"
-          >
-            {FILTER_TABS.map((tab) => {
-              const active = filter === tab.id;
-              const tabLabel =
-                tab.id === 'all'
-                  ? t.status.filterAll
-                  : tab.id === 'online'
-                    ? t.status.filterOnline
-                    : tab.id === 'zdr'
-                      ? t.status.filterZdr
-                      : t.status.filterOAuth;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-pressed={active}
-                  disabled={!availabilityKnown && tab.id === 'online'}
-                  onClick={() => setFilter(tab.id)}
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label={t.status.title}
+          className="no-scrollbar flex max-w-full items-center gap-6 overflow-x-auto overflow-y-hidden text-xs"
+        >
+          {FILTER_TABS.map((tab) => {
+            const active = filter === tab;
+            const tabLabel =
+              tab === 'all'
+                ? t.status.filterAll
+                : tab === 'online'
+                  ? t.status.filterOnline
+                  : tab === 'zdr'
+                    ? t.status.filterZdr
+                    : t.status.filterOAuth;
+            return (
+              <button
+                key={tab}
+                type="button"
+                aria-pressed={active}
+                disabled={!availabilityKnown && tab === 'online'}
+                onClick={() => setFilter(tab)}
+                className={cn(
+                  'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 instrument-press',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {tabLabel}
+                <span
+                  aria-hidden="true"
                   className={cn(
-                    'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 instrument-press',
-                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                    'pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)] motion-safe:transition-transform',
+                    !active && 'scale-x-0',
                   )}
-                >
-                  {tabLabel}
-                  {active && (
-                    <motion.span
-                      layoutId="status-filter-pill"
-                      aria-hidden="true"
-                      transition={reduceMotion ? { duration: 0.01 } : SPRING_CONTROL}
-                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </LayoutGroup>
+                />
+              </button>
+            );
+          })}
+        </div>
 
         <div className="flex w-full items-center gap-2 pb-2.5 sm:w-64">
           <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -530,298 +518,274 @@ export function StatusRegistry() {
       </div>
 
       {/* Mobile Stacked Layout (<768px — zero horizontal overflow on 390px) */}
-      <AnimatePresence initial={false} mode="wait">
-        <motion.section
-          key={filter}
-          {...fadeMotion(reduceMotion, 0.17, 0.1)}
-          aria-label={t.status.title}
-          className="divide-y divide-border border-y border-border md:hidden"
-        >
-          {filteredModels.map((entry) => {
-            const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-            const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
-            const brandKey = getModelBrandKey(entry.model);
-            const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-            const routeCountExtra =
-              entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+      <section
+        aria-label={t.status.title}
+        className="divide-y divide-border border-y border-border md:hidden"
+      >
+        {filteredModels.map((entry) => {
+          const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+          const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
+          const brandKey = getModelBrandKey(entry.model);
+          const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+          const routeCountExtra =
+            entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
 
-            return (
-              <article key={entry.model.id} className="space-y-2.5 py-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <BrandIcon
-                      brandKey={brandKey}
-                      size={15}
-                      className="mt-0.5 shrink-0 self-start text-foreground"
-                    />
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          dir="ltr"
-                          className="truncate text-[13px] font-semibold text-foreground"
-                        >
-                          {entry.model.name}
-                        </span>
-                        <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
-                          {formatContextLength(entry.model.contextLength)}
-                        </span>
-                      </div>
-                      <div
+          return (
+            <article key={entry.model.id} className="space-y-2.5 py-3.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <BrandIcon
+                    brandKey={brandKey}
+                    size={15}
+                    className="mt-0.5 shrink-0 self-start text-foreground"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
                         dir="ltr"
-                        className="truncate font-mono text-[10px] text-muted-foreground"
+                        className="truncate text-[13px] font-semibold text-foreground"
                       >
-                        {entry.model.id}
-                      </div>
+                        {entry.model.name}
+                      </span>
+                      <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                        {formatContextLength(entry.model.contextLength)}
+                      </span>
+                    </div>
+                    <div
+                      dir="ltr"
+                      className="truncate font-mono text-[10px] text-muted-foreground"
+                    >
+                      {entry.model.id}
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openKeyModal(entry.model.id)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                  >
-                    <KeyRound className="size-3 opacity-75" />
-                    <span>{t.common.getKey}</span>
-                  </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => openProofForModel(entry.model.id)}
-                    title={entry.prunedReason ?? undefined}
-                    className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4 instrument-press"
-                  >
-                    {routeStatus(entry)}
-                  </button>
+                <button
+                  type="button"
+                  onClick={() => openKeyModal(entry.model.id)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
+                >
+                  <KeyRound className="size-3 opacity-75" />
+                  <span>{t.common.getKey}</span>
+                </button>
+              </div>
 
-                  <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
-                    <span dir="ltr" className="text-foreground">
-                      {entry.passive.p50TtftMs !== null
-                        ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                        : '—'}
-                    </span>
-                    <span dir="ltr" className="text-muted-foreground">
-                      {entry.passive.p50TokPerSec !== null
-                        ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                        : `${entry.model.typicalTokPerSec} t/s`}
-                    </span>
-                    {hasLiveZdr && (
-                      <span className="inline-flex items-center gap-1 font-medium text-verified">
-                        <Shield className="size-3 shrink-0" />
-                        {t.common.zdr}
-                      </span>
-                    )}
-                  </div>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => openProofForModel(entry.model.id)}
+                  title={entry.prunedReason ?? undefined}
+                  className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4 instrument-press"
+                >
+                  {routeStatus(entry)}
+                </button>
 
-                <div className="font-mono text-[10.5px] text-secondary-foreground">
-                  <span dir="ltr">
-                    {limitLine}
-                    {routeCountExtra && (
-                      <span className="text-muted-foreground">{routeCountExtra}</span>
-                    )}
+                <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
+                  <span dir="ltr" className="text-foreground">
+                    {entry.passive.p50TtftMs !== null
+                      ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                      : '—'}
                   </span>
+                  <span dir="ltr" className="text-muted-foreground">
+                    {entry.passive.p50TokPerSec !== null
+                      ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                      : `${entry.model.typicalTokPerSec} t/s`}
+                  </span>
+                  {hasLiveZdr && (
+                    <span className="inline-flex items-center gap-1 font-medium text-verified">
+                      <Shield className="size-3 shrink-0" />
+                      {t.common.zdr}
+                    </span>
+                  )}
                 </div>
-              </article>
-            );
-          })}
+              </div>
 
-          {filteredModels.length === 0 && (
-            <div className="py-10 text-center text-xs text-muted-foreground">
-              {t.status.noMatchingModels}
-            </div>
-          )}
-        </motion.section>
-      </AnimatePresence>
+              <div className="font-mono text-[10.5px] text-secondary-foreground">
+                <span dir="ltr">
+                  {limitLine}
+                  {routeCountExtra && (
+                    <span className="text-muted-foreground">{routeCountExtra}</span>
+                  )}
+                </span>
+              </div>
+            </article>
+          );
+        })}
+
+        {filteredModels.length === 0 && (
+          <div className="py-10 text-center text-xs text-muted-foreground">
+            {t.status.noMatchingModels}
+          </div>
+        )}
+      </section>
 
       {/* Borderless Hairline Live Status Table (>=768px Desktop) */}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={filter}
-          className="hidden md:block"
-          initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }}
-          animate={{
-            opacity: 1,
-            transform: 'translateY(0px)',
-            transition: { duration: reduceMotion ? 0.01 : 0.17, ease: EASE_OUT },
-          }}
-          exit={
-            reduceMotion
-              ? { opacity: 0, transition: { duration: 0.01 } }
-              : {
-                  opacity: 0,
-                  transform: 'translateY(4px)',
-                  transition: { duration: 0.1, ease: EASE_OUT },
-                }
-          }
+      <div className="hidden md:block">
+        <section
+          className="overflow-x-auto"
+          tabIndex={0}
+          role="region"
+          aria-label={t.status.title}
         >
-          <section
-            className="overflow-x-auto"
-            tabIndex={0}
-            role="region"
-            aria-label={t.status.title}
-          >
-            <table className="w-full min-w-[880px] border-collapse text-start text-xs">
-              <thead>
-                <tr className="border-b border-border text-[11px] text-muted-foreground">
-                  <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
-                    {t.status.colModel}
-                  </th>
-                  <th className="w-28 whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                    {t.status.colStatus}
-                  </th>
-                  <th className="w-32 whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                    {t.status.colSparkline}
-                  </th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
-                    {t.status.colLatency}
-                  </th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                    {t.status.colPrivacy}
-                  </th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
-                    {t.status.colLimits}
-                  </th>
-                  <th className="whitespace-nowrap py-2.5 ps-4 text-end font-medium">
-                    {t.status.colAction}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/80">
-                {filteredModels.map((entry) => {
-                  const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
-                  const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
-                  const brandKey = getModelBrandKey(entry.model);
-                  const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-                  const routeCountExtra =
-                    entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
-                  const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
+          <table className="w-full min-w-[880px] border-collapse text-start text-xs">
+            <thead>
+              <tr className="border-b border-border text-[11px] text-muted-foreground">
+                <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
+                  {t.status.colModel}
+                </th>
+                <th className="w-28 whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colStatus}
+                </th>
+                <th className="w-32 whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colSparkline}
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
+                  {t.status.colLatency}
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colPrivacy}
+                </th>
+                <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  {t.status.colLimits}
+                </th>
+                <th className="whitespace-nowrap py-2.5 ps-4 text-end font-medium">
+                  {t.status.colAction}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/80">
+              {filteredModels.map((entry) => {
+                const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+                const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
+                const brandKey = getModelBrandKey(entry.model);
+                const limitLine = formatCompactLimitSummary(entry, primaryMeta);
+                const routeCountExtra =
+                  entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
+                const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
 
-                  return (
-                    <tr
-                      key={entry.model.id}
-                      className="group transition-colors hover:bg-surface-hover"
-                    >
-                      {/* Model + BrandIcon */}
-                      <td className="sticky start-0 z-10 bg-background py-3 pe-4 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover">
-                        <div className="relative z-10 flex items-center gap-2.5">
-                          <BrandIcon
-                            brandKey={brandKey}
-                            size={14}
-                            className="shrink-0 text-foreground"
-                          />
-                          <div className="min-w-0 leading-tight">
-                            <div className="flex items-center gap-2">
-                              <span
-                                dir="ltr"
-                                className="truncate text-[13.5px] font-medium text-foreground"
-                              >
-                                {entry.model.name}
-                              </span>
-                              <span
-                                dir="ltr"
-                                className="font-mono text-[11px] text-muted-foreground"
-                              >
-                                {formatContextLength(entry.model.contextLength)}
-                              </span>
-                            </div>
+                return (
+                  <tr
+                    key={entry.model.id}
+                    className="group transition-colors hover:bg-surface-hover"
+                  >
+                    {/* Model + BrandIcon */}
+                    <td className="sticky start-0 z-10 bg-background py-3 pe-4 after:pointer-events-none after:absolute after:inset-0 after:transition-colors group-hover:after:bg-surface-hover">
+                      <div className="relative z-10 flex items-center gap-2.5">
+                        <BrandIcon
+                          brandKey={brandKey}
+                          size={14}
+                          className="shrink-0 text-foreground"
+                        />
+                        <div className="min-w-0 leading-tight">
+                          <div className="flex items-center gap-2">
+                            <span
+                              dir="ltr"
+                              className="truncate text-[13.5px] font-medium text-foreground"
+                            >
+                              {entry.model.name}
+                            </span>
+                            <span
+                              dir="ltr"
+                              className="font-mono text-[11px] text-muted-foreground"
+                            >
+                              {formatContextLength(entry.model.contextLength)}
+                            </span>
                           </div>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* Clean Status */}
-                      <td className="whitespace-nowrap px-3 py-3">
-                        <div className="space-y-0.5">
-                          <button
-                            type="button"
-                            onClick={() => openProofForModel(entry.model.id)}
-                            title={entry.prunedReason ?? undefined}
-                            className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4 instrument-press"
-                          >
-                            {routeStatus(entry)}
-                          </button>
-                        </div>
-                      </td>
-
-                      {/* 24h Sparkline */}
-                      <td className="whitespace-nowrap px-3 py-3">
-                        {availabilityKnown ? (
-                          <Sparkline24h
-                            buckets={entry.hourly24h}
-                            modelName={entry.model.name}
-                            liveAvailable={!isOffline}
-                            variant="compact"
-                          />
-                        ) : '—'}
-                      </td>
-
-                      {/* Speed & Latency */}
-                      <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-xs tabular-nums">
-                        <span dir="ltr" className="text-foreground">
-                          {entry.passive.p50TtftMs !== null
-                            ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                            : '—'}
-                        </span>
-                        <span dir="ltr" className="ms-2 text-[11px] text-muted-foreground">
-                          {entry.passive.p50TokPerSec !== null
-                            ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                            : `${entry.model.typicalTokPerSec} t/s`}
-                        </span>
-                      </td>
-
-                      {/* Privacy */}
-                      <td className="whitespace-nowrap px-3 py-3">
-                        {hasLiveZdr ? (
-                          <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
-                            <Shield className="size-3 shrink-0" />
-                            {t.common.zdr}
-                          </span>
-                        ) : (
-                          <span className="font-mono text-[11px] text-muted-foreground">—</span>
-                        )}
-                      </td>
-
-                      {/* Limits */}
-                      <td
-                        className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground"
-                        title={primaryMeta?.freeLimits}
-                      >
-                        <span dir="ltr">
-                          {limitLine}
-                          {routeCountExtra && (
-                            <span className="text-muted-foreground">{routeCountExtra}</span>
-                          )}
-                        </span>
-                      </td>
-
-                      {/* Quiet Get Key Action */}
-                      <td className="whitespace-nowrap py-3 ps-4 text-end">
+                    {/* Clean Status */}
+                    <td className="whitespace-nowrap px-3 py-3">
+                      <div className="space-y-0.5">
                         <button
                           type="button"
-                          onClick={() => openKeyModal(entry.model.id)}
-                          className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                          onClick={() => openProofForModel(entry.model.id)}
+                          title={entry.prunedReason ?? undefined}
+                          className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4 instrument-press"
                         >
-                          <KeyRound className="size-3 shrink-0 opacity-75" />
-                          {t.common.getKey}
+                          {routeStatus(entry)}
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
+                      </div>
+                    </td>
 
-                {filteredModels.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
-                      {t.status.noMatchingModels}
+                    {/* 24h Sparkline */}
+                    <td className="whitespace-nowrap px-3 py-3">
+                      {availabilityKnown ? (
+                        <Sparkline24h
+                          buckets={entry.hourly24h}
+                          modelName={entry.model.name}
+                          liveAvailable={!isOffline}
+                          variant="compact"
+                        />
+                      ) : '—'}
+                    </td>
+
+                    {/* Speed & Latency */}
+                    <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-xs tabular-nums">
+                      <span dir="ltr" className="text-foreground">
+                        {entry.passive.p50TtftMs !== null
+                          ? `${Math.round(entry.passive.p50TtftMs)}ms`
+                          : '—'}
+                      </span>
+                      <span dir="ltr" className="ms-2 text-[11px] text-muted-foreground">
+                        {entry.passive.p50TokPerSec !== null
+                          ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
+                          : `${entry.model.typicalTokPerSec} t/s`}
+                      </span>
+                    </td>
+
+                    {/* Privacy */}
+                    <td className="whitespace-nowrap px-3 py-3">
+                      {hasLiveZdr ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-verified">
+                          <Shield className="size-3 shrink-0" />
+                          {t.common.zdr}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[11px] text-muted-foreground">—</span>
+                      )}
+                    </td>
+
+                    {/* Limits */}
+                    <td
+                      className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground"
+                      title={primaryMeta?.freeLimits}
+                    >
+                      <span dir="ltr">
+                        {limitLine}
+                        {routeCountExtra && (
+                          <span className="text-muted-foreground">{routeCountExtra}</span>
+                        )}
+                      </span>
+                    </td>
+
+                    {/* Quiet Get Key Action */}
+                    <td className="whitespace-nowrap py-3 ps-4 text-end">
+                      <button
+                        type="button"
+                        onClick={() => openKeyModal(entry.model.id)}
+                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap text-xs font-medium text-secondary-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
+                      >
+                        <KeyRound className="size-3 shrink-0 opacity-75" />
+                        {t.common.getKey}
+                      </button>
                     </td>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </section>
-        </motion.div>
-      </AnimatePresence>
+                );
+              })}
+
+              {filteredModels.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="py-10 text-center text-xs text-muted-foreground">
+                    {t.status.noMatchingModels}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      </div>
 
       {/* Collapsible Free Providers Index (Zero 12-Box Clutter) */}
       <section className="border-t border-border pt-5">
@@ -846,94 +810,73 @@ export function StatusRegistry() {
           />
         </button>
 
-        <AnimatePresence initial={false}>
-          {providersOpen && (
-            <motion.div
-              key="status-providers-accordion"
-              initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-              animate={
-                reduceMotion
-                  ? { opacity: 1, transition: { duration: 0.01 } }
-                  : {
-                      height: 'auto',
-                      opacity: 1,
-                      transition: { duration: 0.24, ease: EASE_DRAWER },
-                    }
-              }
-              exit={
-                reduceMotion
-                  ? { opacity: 0, transition: { duration: 0.01 } }
-                  : { height: 0, opacity: 0, transition: { duration: 0.16, ease: EASE_OUT } }
-              }
-              className="overflow-hidden"
-            >
-              <div className="mt-5 space-y-4 border-t border-dashed border-border pt-5">
-                <div className="flex justify-end">
-                  <Link
-                    href={localizePath('/keys', locale)}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
-                  >
-                    <span>{t.status.connectInKeys}</span>
-                    <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
-                  </Link>
-                </div>
-
-                <div className="grid gap-x-8 gap-y-0 sm:grid-cols-2 lg:grid-cols-3">
-                  {directory.providers.map((provider) => {
-                    const llmCount = directory.models.filter((e) =>
-                      e.model.routes.some((r) => r.provider === provider.id),
-                    ).length;
-                    const mediaCount = MEDIA_MODELS.filter((m) =>
-                      m.routes.some((r) => r.provider === provider.id),
-                    ).length;
-                    const count = llmCount + mediaCount;
-                    return (
-                      <div
-                        key={provider.id}
-                        className="flex flex-col justify-between gap-2 border-b border-border/70 py-4"
-                      >
-                        <div className="space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span dir="ltr" className="text-xs font-semibold text-foreground">
-                              {provider.name}
-                            </span>
-                            <div className="flex items-center gap-2 font-mono text-[10.5px]">
-                              <span className="text-muted-foreground">
-                                {count} {t.status.modelsSuffix}
-                              </span>
-                              {provider.privacyPolicy === 'zdr' &&
-                                !offlineProviderSet.has(provider.id) && (
-                                  <span className="text-verified">{t.common.zdr}</span>
-                                )}
-                            </div>
-                          </div>
-                          <p dir="ltr" className="text-xs leading-snug text-muted-foreground">
-                            {provider.freeLimits}
-                          </p>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
-                          <span dir="ltr">{provider.resetSchedule}</span>
-                          <Link
-                            href={localizePath(`/keys?provider=${encodeURIComponent(provider.id)}`, locale)}
-                            className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
-                          >
-                            <span>
-                              {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
-                            </span>
-                            <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
-                          </Link>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+        {providersOpen && (
+          <div className={cn('overflow-hidden', !reduceMotion && 'panel-enter')}>
+            <div className="mt-5 space-y-4 border-t border-dashed border-border pt-5">
+              <div className="flex justify-end">
+                <Link
+                  href={localizePath('/keys', locale)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
+                >
+                  <span>{t.status.connectInKeys}</span>
+                  <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
+                </Link>
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+
+              <div className="grid gap-x-8 gap-y-0 sm:grid-cols-2 lg:grid-cols-3">
+                {directory.providers.map((provider) => {
+                  const llmCount = directory.models.filter((e) =>
+                    e.model.routes.some((r) => r.provider === provider.id),
+                  ).length;
+                  const mediaCount = MEDIA_MODELS.filter((m) =>
+                    m.routes.some((r) => r.provider === provider.id),
+                  ).length;
+                  const count = llmCount + mediaCount;
+                  return (
+                    <div
+                      key={provider.id}
+                      className="flex flex-col justify-between gap-2 border-b border-border/70 py-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span dir="ltr" className="text-xs font-semibold text-foreground">
+                            {provider.name}
+                          </span>
+                          <div className="flex items-center gap-2 font-mono text-[10.5px]">
+                            <span className="text-muted-foreground">
+                              {count} {t.status.modelsSuffix}
+                            </span>
+                            {provider.privacyPolicy === 'zdr' &&
+                              !offlineProviderSet.has(provider.id) && (
+                                <span className="text-verified">{t.common.zdr}</span>
+                              )}
+                          </div>
+                        </div>
+                        <p dir="ltr" className="text-xs leading-snug text-muted-foreground">
+                          {provider.freeLimits}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-1 font-mono text-[11px] text-muted-foreground">
+                        <span dir="ltr">{provider.resetSchedule}</span>
+                        <Link
+                          href={localizePath(`/keys?provider=${encodeURIComponent(provider.id)}`, locale)}
+                          className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
+                        >
+                          <span>
+                            {provider.oauthSupported ? t.status.oneClickOAuth : t.status.addKey}
+                          </span>
+                          <ArrowRight className="size-3 shrink-0 rtl:rotate-180" />
+                        </Link>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     </div>
-    </MotionConfig>
   );
 }

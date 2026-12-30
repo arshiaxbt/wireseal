@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+
+/** Queue timestamps and storage time are observations. Only the checkpoint tree size is signed. */
+export interface PublicationSnapshot {
+  readonly observedAt: string;
+  readonly checkpoint: { readonly treeSize: number; readonly storedAt: string } | null;
+  readonly pendingKnown: boolean;
+  readonly oldestPendingAt: string | null;
+  readonly status: 'current' | 'pending' | 'overdue' | 'stale' | 'unknown';
+}
+
+const TWO_COMPACTION_CYCLES = 30 * 60_000;
+const OBSERVATION_TTL = 120_000;
+
+function utc(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length !== 24) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+/** Re-evaluate the gateway's verified metadata on every read, including cached responses. */
+export function readPublicationStatus(value: unknown, nowMs: number): PublicationSnapshot | null {
+  if (!value || typeof value !== 'object' || !Number.isFinite(nowMs)) return null;
+  const { observedAt, checkpoint, pendingKnown, oldestPendingAt } = value as Partial<PublicationSnapshot>;
+  if (!utc(observedAt) || Date.parse(observedAt) > nowMs || nowMs - Date.parse(observedAt) >= OBSERVATION_TTL ||
+      typeof pendingKnown !== 'boolean') return null;
+  if (checkpoint !== null && (!checkpoint || !Number.isSafeInteger(checkpoint.treeSize) ||
+      checkpoint.treeSize < 0 || !utc(checkpoint.storedAt) || checkpoint.storedAt > observedAt)) return null;
+  if (oldestPendingAt !== null && (!pendingKnown || !utc(oldestPendingAt) || oldestPendingAt > observedAt)) return null;
+
+  const status = !checkpoint || !pendingKnown ? 'unknown'
+    : oldestPendingAt && nowMs - Date.parse(oldestPendingAt) >= TWO_COMPACTION_CYCLES ? 'overdue'
+    : nowMs - Date.parse(checkpoint.storedAt) >= TWO_COMPACTION_CYCLES ? 'stale'
+    : oldestPendingAt ? 'pending' : 'current';
+  return {
+    observedAt, pendingKnown, oldestPendingAt, status,
+    checkpoint: checkpoint && { treeSize: checkpoint.treeSize, storedAt: checkpoint.storedAt },
+  };
+}

@@ -121,6 +121,7 @@ export async function GET() {
     `- Public Observatory Snapshot: GET ${apiBase}/v1/observatory`,
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,
+    `- Transparency publication: GET ${apiBase}/v1/transparency/publication reports signed tree size, storage time and oldest pending receipt. Discard observations after two minutes.`,
     `- C2SP Merkle Transparency Checkpoint: GET ${apiBase}/v1/transparency/checkpoint`,
     `- Scoped Virtual Keys API (Portal): GET / POST / PATCH / DELETE ${appUrl}/api/keys`,
     `- Multi-Day Usage Analytics Proxy (Portal): GET ${appUrl}/api/keys/telemetry?days=7|30 (clamped 1..30)`,

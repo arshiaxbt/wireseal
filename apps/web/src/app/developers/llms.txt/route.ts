@@ -37,6 +37,7 @@ export async function GET() {
     '',
     '## Cryptographic Verification & Open Source',
     `- [Public Ed25519 JWKS](${appUrl}/.well-known/wireseal-jwks.json): Public verification keys for \`X-Wireseal-Signature\`.`,
+    `- [Publication status](${apiBase}/v1/transparency/publication): Signed tree size, storage time and oldest pending receipt.`,
     `- [C2SP RFC 6962 Merkle Checkpoint](${apiBase}/v1/transparency/checkpoint): Signed 15-minute transparency log checkpoint.`,
     `- [Browser & CLI Verifier](${appUrl}/verify): Offline receipt and inclusion-proof verifier (\`npx wireseal-verify\`).`,
     `- [The Kyoto Test](${appUrl}/kyoto) replays interleaved SSE tool calls byte by byte with a downloadable Apache-2.0 fixture. No inference or signup required.`,

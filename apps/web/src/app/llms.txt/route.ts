@@ -122,6 +122,7 @@ export async function GET() {
     `- [Calibrated Decisions API](${apiBase}/v1/decisions): System One calibrated decision endpoint across ${DECISION_MODELS.length} zero-card models.`,
     `- [Public Model Directory](${apiBase}/v1/models): Zero-auth GET endpoint listing live models (?include_media=true).`,
     `- [Zero-Spend Sandbox Environment](${appUrl}/sandbox): Deterministic zero-auth sandbox (\`https://sandbox.wireseal.dev/v1/chat/completions\`, \`/messages\`, \`/responses\`, optional \`Bearer wsl_test_sandbox\`) with real Ed25519 receipts and zero production side effects.`,
+    `- [Transparency publication](${apiBase}/v1/transparency/publication): Latest signed tree size and oldest pending receipt.`,
     `- [Public Ed25519 JWKS & C2SP Checkpoint](${apiBase}/.well-known/wireseal-jwks.json): Cryptographic verification keys and RFC 6962 checkpoint (${apiBase}/v1/transparency/checkpoint).`,
     '',
     '## Flagship Verified Models',

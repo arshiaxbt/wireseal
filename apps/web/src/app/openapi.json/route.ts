@@ -10,7 +10,7 @@ import {
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES, type MediaModality } from '@wireseal/shared/media-models';
 import {
   ACCOUNT_HELP, CATALOG, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION,
-  KEY_LIMITS, MCP_PROTOCOL, MODEL_ROUTE_SCHEMA, ROUTING_HELP,
+  KEY_LIMITS, MCP_PROTOCOL, MODEL_ROUTE_SCHEMA, PUBLICATION_RESPONSE_SCHEMA, ROUTING_HELP,
 } from '@wireseal/shared/discovery';
 import { EXHAUSTED_PROVIDER_KINDS, WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
@@ -2364,16 +2364,17 @@ export async function GET() {
             b64_video: { type: 'string', description: 'Base64-encoded video payload when returned inline.' },
           },
         },
+        TransparencyPublicationResponse: PUBLICATION_RESPONSE_SCHEMA,
         TransparencyCheckpointResponse: {
           type: 'object',
           description: 'Latest C2SP tlog-checkpoint signed Merkle transparency log tree head.',
-          required: ['origin', 'treeSize', 'rootHash', 'note'],
+          required: ['origin', 'treeSize', 'rootHashBase64', 'note', 'updatedAt'],
           properties: {
             origin: { type: 'string', description: 'C2SP transparency log origin string.' },
             treeSize: { type: 'integer', minimum: 0, description: 'Number of sealed receipt leaves in the Merkle tree.' },
-            rootHash: { type: 'string', description: 'Base64-encoded RFC 6962 SHA-256 Merkle root hash.' },
+            rootHashBase64: { type: 'string', description: 'Base64-encoded RFC 6962 SHA-256 Merkle root hash.' },
             note: { type: 'string', description: 'Full C2SP signed-note checkpoint text.' },
-            publishedAt: { type: 'string', format: 'date-time', description: 'UTC timestamp when published.' },
+            updatedAt: { type: 'string', format: 'date-time', description: 'Unsigned checkpoint storage timestamp.' },
           },
         },
         OAuthCimdResponse: {
@@ -3678,6 +3679,24 @@ export async function GET() {
           },
         },
       },
+      '/v1/transparency/publication': {
+        get: {
+          tags: ['Authenticity & Transparency'],
+          summary: 'Check transparency log publication and pending receipts',
+          description: 'The gateway verifies the signed tree size. Storage times and queue observations do not prove individual inclusion.',
+          security: [],
+          responses: {
+            '200': {
+              description: 'Public observation, possibly unknown when metadata is incomplete.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/TransparencyPublicationResponse' } } },
+            },
+            '503': {
+              description: 'The store is unavailable or checkpoint verification failed. Status is unknown.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/TransparencyPublicationResponse' } } },
+            },
+          },
+        },
+      },
       '/v1/transparency/checkpoint': {
         get: {
           tags: ['Authenticity & Transparency'],
@@ -4238,6 +4257,7 @@ export async function GET() {
     'post /v1/ocr': 'extractDocumentOcr',
     'post /v1/3d/generations': 'create3dGeneration',
     'post /v1/videos/generations': 'createVideoGeneration',
+    'get /v1/transparency/publication': 'getTransparencyPublication',
     'get /v1/transparency/checkpoint': 'getTransparencyCheckpoint',
     'get /v1/transparency/{tilePath}': 'getTransparencyTile',
     'get /v1/account/telemetry': 'getGatewayAccountTelemetry',

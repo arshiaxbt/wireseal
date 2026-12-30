@@ -170,7 +170,7 @@ ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Agent Authentication Spec:** ${APP_URL}/auth.md
 - **Self-Serve Key Generation:** ${APP_URL}/keys (Scoped Virtual Keys, expiry \`1..365d\`, \`1..120 RPM\`, model allowlists, auto-modifiers)
 - **Verified Model Catalog:** ${APP_URL}/models
-- **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`
+- **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`, \`GET ${API_URL}/v1/transparency/publication\`
 
 ## Quickstart (cURL)
 \`\`\`bash
@@ -548,6 +548,7 @@ ${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.m
 
 - **Canonical URL:** ${APP_URL}/observatory
 - **Live JSON Telemetry API:** \`GET ${API_URL}/v1/observatory\`
+- **Log publication and pending receipts:** \`GET ${API_URL}/v1/transparency/publication\`
 - **Portal Status & Sparklines:** ${APP_URL}/status
 - **Zero-Card Providers (${PROVIDER_LIST.length}):** ${APP_URL}/providers
 - **Verified Model Catalog:** ${APP_URL}/models
@@ -757,11 +758,11 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       },
       '/verify': {
         title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
-        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint. Inspect each sibling hash and compare the computed root with the signed checkpoint. [The Kyoto Test](${APP_URL}/kyoto) exercises byte-level SSE decoding.`,
+        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint. Check pending receipts at ${API_URL}/v1/transparency/publication. Inspect each sibling hash and compare the computed root with the signed checkpoint. [The Kyoto Test](${APP_URL}/kyoto) exercises byte-level SSE decoding.`,
       },
       '/status': {
         title: 'Wireseal Live Model Registry & Uptime Telemetry',
-        summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status.`,
+        summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status. Check log freshness at ${API_URL}/v1/transparency/publication.`,
       },
       '/security': {
         title: 'Wireseal Security Architecture',

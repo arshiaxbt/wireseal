@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { decisionRequestSchema, decisionResponseSchema } from '../lib/decision-contract.js';
-import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA } from '@wireseal/shared/discovery';
+import { GATEWAY_VERSION, MCP_PROTOCOL, MCP_STATELESS_PROTOCOL, MCP_SUPPORTED_PROTOCOLS, MCP_DISCOVERY_META, DOCS_MCP_DESCRIPTION, ACCOUNT_HELP, ROUTING_HELP, EXHAUSTION_HELP, GUIDE_SLUGS, MODEL_ROUTE_SCHEMA, PUBLICATION_RESPONSE_SCHEMA } from '@wireseal/shared/discovery';
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env.js';
@@ -75,6 +75,7 @@ export const DOCUMENTED_ENDPOINTS = [
   '/v1/sandbox/chat/completions',
   '/v1/account/quotas',
   '/v1/transparency/checkpoint',
+  '/v1/transparency/publication',
   '/mcp',
 ] as const;
 
@@ -155,7 +156,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '## Core Guarantees',
       '- **Zero-Operator-AI-Spend & 0% BYOK Markup**: Requests execute strictly with your connected free-tier provider credentials or verified zero-signup community pools.',
       '- **Ed25519 Cryptographic Receipts**: Every completion emits signed headers (`X-Wireseal-Receipt-Id`, `X-Wireseal-Signature`, `X-Wireseal-Key-Id`, `X-Wireseal-Model-Served`) verifiable offline against `/.well-known/wireseal-jwks.json`.',
-      '- **C2SP Merkle Transparency Log**: Persisted receipts are compacted into append-only C2SP tlog-tiles with signed checkpoints at `/v1/transparency/checkpoint`.',
+      '- **C2SP Merkle Transparency Log**: Persisted receipts are compacted into append-only C2SP tlog-tiles with signed checkpoints at `/v1/transparency/checkpoint`. Check the publication backlog at `/v1/transparency/publication`.',
       '- **Fail-Closed Privacy & Safety**: Opt into `:zdr` for Zero-Data-Retention-only routing, `:redact` for in-RAM secret/PII scrubbing, and automatic undeclared tool-call firewalling.',
     ].join('\n'),
   },
@@ -195,7 +196,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       '- Authorization server metadata is published at `https://wireseal.dev/.well-known/oauth-authorization-server` with `mcp:read` and `mcp:inference` scopes.',
       '',
       '## 3. Zero-Auth Discovery Endpoints',
-      '- `GET /v1/models`, `GET /v1/observatory`, `GET /.well-known/wireseal-jwks.json`, `GET /v1/transparency/checkpoint`, `GET /mcp/server-card`, `POST /docs/mcp`, and anonymous `POST /mcp` (`initialize`, `tools/list`, `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`) require no credentials.',
+      '- `GET /v1/models`, `GET /v1/observatory`, `GET /.well-known/wireseal-jwks.json`, `GET /v1/transparency/checkpoint`, `GET /v1/transparency/publication`, `GET /mcp/server-card`, `POST /docs/mcp`, and anonymous `POST /mcp` (`initialize`, `tools/list`, `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`) require no credentials.',
       '',
       '## 4. Stateless BYOK Header',
       '- Supply `X-Provider-Key` (and optional `X-Wireseal-Provider`) to route directly with an ephemeral provider credential without storing keys in your account vault.',
@@ -433,7 +434,7 @@ const DOCS_PAGES: Readonly<Record<DocsTopicSlug, DocsPageRecord>> = {
       'ed25519',
       'environment variables',
     ],
-    related_endpoints: ['/v1/models', '/v1/transparency/checkpoint'],
+    related_endpoints: ['/v1/models', '/v1/transparency/checkpoint', '/v1/transparency/publication'],
     markdown: [
       '# Self-Hosting Wireseal Gateway',
       '',
@@ -915,6 +916,19 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
     curl_example:
       'curl -sS https://api.wireseal.dev/v1/account/quotas -H "Authorization: Bearer $WIRESEAL_API_KEY"',
   },
+  '/v1/transparency/publication': {
+    endpoint: '/v1/transparency/publication',
+    method: 'GET',
+    url: 'https://api.wireseal.dev/v1/transparency/publication',
+    summary: 'Check the latest signed tree size and oldest pending receipt. Storage observations do not prove individual inclusion.',
+    keywords: ['transparency', 'checkpoint', 'publication', 'pending', 'freshness', 'merkle'],
+    auth: { required: false, schemes: ['none'], notes: 'Public log metadata only.' },
+    request_headers: [],
+    response_headers: [{ name: 'Content-Type', description: 'application/json' }],
+    request_schema: { type: 'object', properties: {} },
+    response_schema: PUBLICATION_RESPONSE_SCHEMA,
+    curl_example: 'curl -sS "https://api.wireseal.dev/v1/transparency/publication"',
+  },
   '/v1/transparency/checkpoint': {
     endpoint: '/v1/transparency/checkpoint',
     method: 'GET',
@@ -951,7 +965,8 @@ const ENDPOINT_DOCS: Readonly<Record<DocumentedEndpointPath, EndpointDocRecord>>
       properties: {
         origin: { type: 'string' },
         treeSize: { type: 'integer' },
-        rootHash: { type: 'string' },
+        rootHashBase64: { type: 'string' },
+        updatedAt: { type: 'string', format: 'date-time' },
         note: { type: 'string' },
       },
     },
@@ -1118,7 +1133,7 @@ export const DOCS_MCP_TOOL_DEFINITIONS = [
   {
     name: 'get_endpoint',
     description:
-      'Use when integrating with or debugging a Wireseal REST or MCP endpoint to inspect its HTTP method, authentication schemes, required and optional headers, request/response JSON schemas, and a copy-paste curl example. Supports /v1/models, /v1/chat/completions, /v1/messages, /v1/responses, /v1/decisions, /v1/account/quotas, /v1/transparency/checkpoint, and /mcp.',
+      'Use when integrating with or debugging a Wireseal REST or MCP endpoint to inspect its HTTP method, authentication schemes, required and optional headers, request/response JSON schemas, and a copy-paste curl example. Supports /v1/models, /v1/chat/completions, /v1/messages, /v1/responses, /v1/decisions, /v1/account/quotas, /v1/transparency/checkpoint, /v1/transparency/publication, and /mcp.',
     annotations: {
       title: 'Get Wireseal Endpoint Spec',
       readOnlyHint: true,

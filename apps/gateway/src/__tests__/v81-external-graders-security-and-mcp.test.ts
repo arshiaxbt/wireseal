@@ -879,6 +879,7 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
 
     // Exercise get_endpoint across all documented endpoints.
     expect(DOCUMENTED_ENDPOINTS).toContain('/v1/sandbox');
+    expect(DOCUMENTED_ENDPOINTS).toContain('/v1/transparency/publication');
     for (const endpoint of DOCUMENTED_ENDPOINTS) {
       const epRes = await app.request(
         'https://api.wireseal.dev/docs/mcp',
@@ -910,7 +911,15 @@ describe('V8.1 External Graders: Security Headers, RFC 9728 WWW-Authenticate, MC
       expect(epJson.result.structuredContent.endpoint).toBe(endpoint);
       expect(epJson.result.structuredContent.curl_example).toContain('curl');
       expect(epJson.result.structuredContent.request_schema).toBeDefined();
-      expect(epJson.result.structuredContent.response_schema).toBeDefined();
+      const response = epJson.result.structuredContent.response_schema;
+      expect(response).toBeDefined();
+      if (endpoint === '/v1/transparency/publication') {
+        expect(response.required).toEqual(['observedAt', 'checkpoint', 'pendingKnown', 'oldestPendingAt', 'status']);
+      }
+      if (endpoint === '/v1/transparency/checkpoint') {
+        expect(response.properties).toHaveProperty('rootHashBase64');
+        expect(response.properties).toHaveProperty('updatedAt');
+      }
       expect(JSON.parse(epJson.result.content[0]!.text)).toEqual(epJson.result.structuredContent);
     }
   });

@@ -179,7 +179,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it.each(['verified', 'missing', 'invalid', 'refused', 'partial', 'no-enforcement'])(
+  it.each(['verified', 'missing', 'lookup-error', 'lookup-unenforced', 'invalid', 'refused', 'partial', 'no-enforcement'])(
     'separates authorization, completion, stream, ZDR and signature evidence (%s)', async mode => {
       const { jwks, cpNote, receipt } = await makeFixture({
         ...(mode === 'invalid' && { requestSha256: await sha256Hex('other request') }),
@@ -192,6 +192,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
         if (path.endsWith('jwks.json')) return Response.json(jwks);
         if (path.endsWith('/checkpoint')) return new Response(cpNote);
         if (path.endsWith('/models')) return Response.json({ data: [{ id: marker }] });
+        if (path.includes('/receipts/') && mode.startsWith('lookup-')) throw new Error(marker);
         if (path.includes('/receipts/')) return Response.json({ receipt });
         if (mode === 'refused') return Response.json({ error: {
           message: marker, code: 'zdr_route_unavailable',
@@ -205,7 +206,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           });
         }
         return Response.json(reply, { headers: {
-          'X-Private': marker, [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true',
+          'X-Private': marker, [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'lookup-unenforced'),
           ...(mode !== 'missing' && { [HEADER_WIRESEAL_RECEIPT_ID]: receipt.receiptId }),
         } });
       };
@@ -217,16 +218,16 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
       expect([FAKE_KEY, marker, 'site.test', 'X-Private', receipt.receiptId, receipt.signature,
         'Reply with', 'hello', 'authorization:', 'msg_1'].some(value => text.includes(value))).toBe(false);
       const report = JSON.parse(text);
-      expect(code).toBe(mode === 'invalid' || mode === 'partial' ? 1 : 0);
+      expect(code).toBe(['invalid', 'partial', 'lookup-error', 'lookup-unenforced'].includes(mode) ? 1 : 0);
       expect(report.live).toEqual({
         inference: 'attempted', protocol: 'messages', health: 'pass', models: 'pass',
         completion: mode === 'refused' ? 'zdr_refused' : 'pass',
         streaming: mode === 'refused' ? 'zdr_refused' : mode === 'partial' ? 'fail' : 'pass',
-        zdr: mode === 'refused' ? 'refused' : 'confirmed',
+        zdr: mode === 'refused' ? 'refused' : mode === 'lookup-unenforced' ? 'failed' : 'confirmed',
         streamZdr: mode === 'refused' ? 'refused' : mode === 'no-enforcement' ? 'unconfirmed' : 'confirmed',
       });
       expect(report.verification).toEqual({
-        checkpoint: 'verified', receipt: mode === 'invalid' ? 'failed' : mode === 'missing' ? 'unavailable'
+        checkpoint: 'verified', receipt: mode === 'invalid' ? 'failed' : mode === 'missing' || mode.startsWith('lookup-') ? 'unavailable'
           : mode === 'refused' ? 'not_run' : 'verified',
       });
     },

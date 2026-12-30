@@ -613,14 +613,17 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
               });
             }
           }
-          checks.push({
-            ...privacy, status: zdrPreserved === null ? 'warn' : zdrPreserved ? 'pass' : 'fail',
-            detail: zdrPreserved === null ? 'Missing enforcement evidence'
-              : zdrPreserved ? 'Gateway confirmed ZDR enforcement' : 'Gateway reported ZDR was not enforced',
-          });
         }
       } catch {
         checks.push({ ...stage, status: 'fail', detail: `${stage.name} failed or timed out` });
+      }
+      // A receipt lookup outage cannot erase the completion's enforcement header.
+      if (stage === proof) {
+        checks.push({
+          ...privacy, status: zdrPreserved === null ? 'warn' : zdrPreserved ? 'pass' : 'fail',
+          detail: zdrPreserved === null ? 'Missing enforcement evidence'
+            : zdrPreserved ? 'Gateway confirmed ZDR enforcement' : 'Gateway reported ZDR was not enforced',
+        });
       }
 
       const streaming = { id: 'streaming', name: 'SSE Streaming' };

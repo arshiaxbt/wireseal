@@ -709,12 +709,13 @@ export async function runCli(
       }
 
       case 'doctor': {
+        if (parsed.positionals.length) throw new Error('Unexpected doctor argument. Use --live=false to stay offline.');
         const clientRaw = getStringFlag(parsed.flags, 'client');
         const liveFlag = getBooleanFlag(parsed.flags, 'live');
         const doctorUrl = getStringFlag(parsed.flags, 'url');
         if (parsed.flags.url !== undefined && !doctorUrl?.trim()) throw new Error('Missing value for --url.');
         if (doctorReport && !getBooleanFlag(parsed.flags, 'report')) throw new Error('Invalid --report.');
-        if (doctorReport || clientRaw !== undefined || liveFlag || doctorUrl !== undefined) {
+        if (doctorReport || clientRaw !== undefined || parsed.flags.live !== undefined || doctorUrl !== undefined) {
           if (clientRaw !== undefined && !isSupportedDoctorClient(clientRaw)) {
             if (doctorReport) throw new Error('Invalid --client.');
             io.stderr(

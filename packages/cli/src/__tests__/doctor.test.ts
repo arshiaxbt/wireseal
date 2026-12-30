@@ -96,6 +96,19 @@ describe('wireseal doctor', () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
+  it.each(['--live=false', '--live=0', '--live=invalid', '--client'])(
+    'does not fall back to online diagnostics for %s', async flag => {
+      const { invoke, fetchFn } = setup();
+      const result = await invoke('doctor', '--json', flag);
+      expect(fetchFn.mock.calls.length).toBe(0);
+      if (flag === '--live=false' || flag === '--live=0') {
+        expect(JSON.parse(result.stdout).mode).toBe('offline');
+      } else {
+        expect(result.code).toBe(1);
+      }
+    },
+  );
+
   it('advertises public checks and --key / --api-key options in help without making requests', async () => {
     const { invoke, fetchFn } = setup();
     for (const args of [[], ['--help'], ['doctor', '-h']]) {

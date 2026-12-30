@@ -33,7 +33,6 @@ import {
   runModels as _runModels,
   runClientDoctor as _runClientDoctor,
   formatClientDoctorResult as _formatClientDoctorResult,
-  isSupportedDoctorClient as _isSupportedDoctorClient,
   SUPPORTED_DOCTOR_CLIENTS as _SUPPORTED_DOCTOR_CLIENTS,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
@@ -188,16 +187,7 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
         doctorConfiguration: (client, target) => doctorConfiguration(client, target, io),
       });
     }
-    const clientRaw = getStringFlag(flags, 'client');
-    const liveFlag = getBooleanFlag(flags, 'live');
-    if (clientRaw !== undefined || liveFlag || flags.url !== undefined) {
-      if (clientRaw !== undefined && !_isSupportedDoctorClient(clientRaw)) {
-        const stderr = io?.stderr ?? console.error;
-        stderr(
-          `Error: invalid --client "${clientRaw}". Supported: ${_SUPPORTED_DOCTOR_CLIENTS.join(', ')}`,
-        );
-        return 1;
-      }
+    if (flags.client !== undefined || flags.live !== undefined || flags.url !== undefined || positionals.length) {
       return _runCli(argv, io);
     }
     const api = flags.gateway ?? flags['base-url'] ?? flags['api-base'] ?? flags.api;

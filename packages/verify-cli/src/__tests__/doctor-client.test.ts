@@ -166,6 +166,18 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     });
   });
 
+  it.each(['false', '0'])('never sends a probe for ambiguous --live %s', async value => {
+    const output: string[] = [];
+    let requests = 0;
+    const code = await runCli(['doctor', '--report', '--live', value, '--key', FAKE_KEY], {
+      env: {}, stdout: line => output.push(line), stderr: line => output.push(line),
+      fetchFn: async () => { requests++; return new Response(null, { status: 503 }); },
+    });
+    expect(requests).toBe(0);
+    expect(code).toBe(1);
+    expect(JSON.parse(output.join(''))).toEqual({ schema: 'wireseal.doctor/v1', ok: false, error: 'invalid_arguments' });
+  });
+
   it.each(['--client', '--live', '--report'])('uses only fixed output for invalid %s in report mode', async flag => {
     const output: string[] = [];
     const fetchFn = vi.fn<FetchLike>();

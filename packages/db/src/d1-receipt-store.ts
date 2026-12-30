@@ -417,6 +417,23 @@ export class D1ReceiptStore implements ReceiptStore {
     return result.meta?.changes ?? 0;
   }
 
+  async getOldestPendingAt(publishedTreeSize: number, nowMs: number) {
+    // Use the partial pending index and unique log ID index. Never run the compactor's repair UPDATE here.
+    const row = await this.db.prepare(
+      `SELECT (SELECT COALESCE(MAX(merkle_index) + 1, 0) FROM tlog_entries) AS tree_size,
+              (SELECT issued_at FROM receipts INDEXED BY idx_receipts_merkle_null
+               WHERE merkle_index IS NULL AND expires_at > ? AND upstream_provider <> 'wireseal-sandbox'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM tlog_entries te
+                   WHERE te.receipt_id = receipts.receipt_id AND te.merkle_index < ?
+                 )
+               ORDER BY issued_at, created_at LIMIT 1) AS oldest`,
+    ).bind(new Date(nowMs).toISOString(), publishedTreeSize)
+      .first<{ tree_size: number; oldest: string | null }>();
+    if (!row || row.tree_size < publishedTreeSize) return undefined;
+    return row.oldest ?? (row.tree_size === publishedTreeSize ? null : undefined);
+  }
+
   async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {
     const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 0;
     if (safeLimit === 0) return [];

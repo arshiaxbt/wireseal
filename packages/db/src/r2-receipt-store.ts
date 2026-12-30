@@ -66,7 +66,7 @@ export interface R2ListOptionsLike {
 }
 
 export interface R2BucketLike {
-  get(key: string): Promise<R2ObjectBodyLike | null>;
+  get(key: string, options?: { range: { offset: number; length: number } }): Promise<R2ObjectBodyLike | null>;
   put(
     key: string,
     value: string | ArrayBuffer | ArrayBufferView,
@@ -621,6 +621,43 @@ export class R2ReceiptStore implements ReceiptStore {
       deleted += batch.length;
     }
     return deleted;
+  }
+
+  async getOldestPendingAt(publishedTreeSize: number, nowMs: number) {
+    // Public reads never backfill indexes, repair intents, or traverse an unbounded manifest.
+    const meta = await this.bucket.list({ prefix: INDEX_META, limit: 3 });
+    if (meta.truncated || !meta.objects.some(({ key }) => key === RECEIPT_INDEX_READY) ||
+        meta.objects.some(({ key }) => key !== RECEIPT_INDEX_READY && key !== LEGACY_INDEX_READY)) return undefined;
+
+    const limit = 8;
+    const pending = await this.bucket.list({ prefix: 'pending/', limit });
+    let published: Set<string> | undefined;
+    const length = 256 * 1024;
+    const manifest = await this.bucket.get(TREE_STATE_KEY, { range: { offset: 0, length } });
+    if (!manifest && publishedTreeSize > 0) return undefined;
+    let tail = false;
+    if (manifest) {
+      const bytes = await manifest.arrayBuffer();
+      if (bytes.byteLength >= length) return undefined;
+      const state = JSON.parse(new TextDecoder().decode(bytes)) as TreeStateEnvelope;
+      if (!Array.isArray(state?.receiptIds) || state.receiptIds.length !== state.treeSize ||
+          state.treeSize < publishedTreeSize) return undefined;
+      published = new Set(state.receiptIds.slice(0, publishedTreeSize));
+      if (published.size !== publishedTreeSize) return undefined;
+      tail = state.treeSize > publishedTreeSize;
+    }
+    for (const { key } of pending.objects.slice(0, limit)) {
+      const id = key.split('/').at(-1)!;
+      if (!SAFE_RECEIPT_ID_REGEX.test(id)) return undefined;
+      if (published?.has(id)) continue;
+      const obj = await this.bucket.get(receiptKey(id));
+      const envelope = obj && await readEnvelope(obj, id);
+      if (!envelope || statusKey(envelope) !== key) return undefined;
+      if (Date.parse(envelope.expiresAt) > nowMs && envelope.receipt.upstreamProvider !== 'wireseal-sandbox') {
+        return utc(envelope.receipt.issuedAt);
+      }
+    }
+    return tail || pending.truncated || pending.objects.length > limit ? undefined : null;
   }
 
   async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {

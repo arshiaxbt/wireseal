@@ -176,6 +176,8 @@ export interface ReceiptStore {
   putModelChallengeState(state: ModelChallengeState): Promise<boolean>;
   getModelChallengeStates(sinceIso: string): Promise<readonly ModelChallengeState[]>;
 
+  /** Read-only queue observation against a signed prefix. Null means empty, undefined means unknown. */
+  getOldestPendingAt?(publishedTreeSize: number, nowMs: number): Promise<string | null | undefined>;
   /** Returns unlogged production receipts, excluding sandbox before the oldest-first limit. */
   listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]>;
   /** Attaches C2SP Merkle coordinates to persisted receipts after batch compaction. */
@@ -905,6 +907,21 @@ export class InMemoryReceiptStore implements ReceiptStore {
       }
     }
     return deleted;
+  }
+
+  async getOldestPendingAt(publishedTreeSize: number, nowMs: number) {
+    if (publishedTreeSize > this.logEntries.length) return undefined;
+    const pending = new Map<string, number>();
+    for (const [id, { receipt, expiresAtMs, merkleIndex }] of this.receipts) {
+      if (expiresAtMs > nowMs && merkleIndex === null && receipt.upstreamProvider !== 'wireseal-sandbox') {
+        pending.set(id, Date.parse(receipt.issuedAt));
+      }
+    }
+    for (let i = 0; i < publishedTreeSize && pending.size; i++) pending.delete(this.logEntries[i]!.receiptId);
+    let oldest = Infinity;
+    for (const issuedAt of pending.values()) oldest = Math.min(oldest, issuedAt);
+    if (pending.size) return new Date(oldest).toISOString();
+    return publishedTreeSize === this.logEntries.length ? null : undefined;
   }
 
   async listUnmerklizedReceipts(limit: number): Promise<StoredReceiptRecord[]> {

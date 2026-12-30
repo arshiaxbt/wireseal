@@ -239,6 +239,29 @@ const DRIVERS: Array<{ name: string; create: () => ReceiptStore }> = [
 ];
 
 describe.each(DRIVERS)('ReceiptStore parity: $name', ({ create }) => {
+  it('reads the oldest outstanding production receipt without reconciling or claiming unpublished entries', async () => {
+    const store = create();
+    const now = Date.now();
+    const at = (age: number) => new Date(now - age).toISOString();
+    const { receipt: expired } = await makeSignedReceipt({ issuedAt: at(4000) });
+    const { receipt: sandbox } = await makeSignedReceipt({ issuedAt: at(3000), upstreamProvider: 'wireseal-sandbox' });
+    const { receipt: earlier } = await makeSignedReceipt({ issuedAt: at(2000) });
+    const { receipt: later } = await makeSignedReceipt({ issuedAt: at(1000) });
+    await store.putReceipt(expired, 1);
+    await store.putReceipt(sandbox);
+    await store.putReceipt(later);
+    await store.putReceipt(earlier);
+    const read = (size: number) => store.getOldestPendingAt!(size, now + 5000);
+    expect(await read(0)).toBe(earlier.issuedAt);
+    await store.appendLogEntry({ receiptId: earlier.receiptId, leafHashHex: await sha256Hex('leaf'), payloadJson: '{}' });
+    expect(await read(0)).toBe(earlier.issuedAt);
+    expect(await read(1)).toBe(later.issuedAt);
+    expect((await store.getReceipt(earlier.receiptId))?.merkleIndex).toBeUndefined();
+    await store.appendLogEntry({ receiptId: later.receiptId, leafHashHex: await sha256Hex('leaf 2'), payloadJson: '{}' });
+    expect(await read(2)).toBeNull();
+    expect(await read(3)).toBeUndefined();
+  });
+
   it('excludes sandbox receipts before applying the pending limit and computing public telemetry', async () => {
     const store = create();
     const now = Date.now();
@@ -967,6 +990,47 @@ describe('Persistent receipt store reliability', () => {
     await store.putCheckpoint(complete);
     expect(await store.getCheckpoint()).toEqual(complete);
     expect(await store.getCheckpoint(checkpoint.origin)).toEqual(checkpoint);
+  });
+
+  it('uses a single indexed D1 read without materializing receipt bodies', async () => {
+    const db = createSqliteBackedD1();
+    const statements: string[] = [];
+    const store = new D1ReceiptStore({ prepare(sql) {
+      statements.push(sql);
+      return db.prepare(sql);
+    } });
+    expect(await store.getOldestPendingAt(0, Date.now())).toBeNull();
+    expect(statements).toHaveLength(1);
+    expect(statements[0]).not.toMatch(/receipt_json|DELETE|UPDATE|INSERT/i);
+    const plan = await db.prepare('EXPLAIN QUERY PLAN ' + statements[0])
+      .bind(new Date().toISOString(), 0).all<{ detail: string }>();
+    expect(plan.results?.some(row => row.detail.includes('idx_receipts_merkle_null'))).toBe(true);
+    expect(plan.results?.some(row => row.detail.includes('USE TEMP B-TREE'))).toBe(false);
+  });
+
+  it('never backfills an incomplete R2 index or reads an unbounded manifest for public freshness', async () => {
+    const bucket = createInMemoryR2();
+    const store = new R2ReceiptStore(bucket);
+    const pending = () => store.getOldestPendingAt(0, Date.now());
+    expect(await pending()).toBeUndefined();
+    expect((await bucket.list()).objects).toEqual([]);
+    const { receipt } = await makeSignedReceipt();
+    await store.putReceipt(receipt);
+    expect(await pending()).toBe(receipt.issuedAt);
+    await bucket.put('meta/receipt-index-v1/unfinished/version', '');
+    expect(await pending()).toBeUndefined();
+    expect(await bucket.get('meta/receipt-index-v1/unfinished/version')).toBeTruthy();
+    await bucket.delete('meta/receipt-index-v1/unfinished/version');
+    await bucket.put('meta/tree-state.json', ' '.repeat(1024 * 1024));
+    expect(await store.getOldestPendingAt(1, Date.now())).toBeUndefined();
+  });
+
+  it('does not report an empty queue when an uncheckpointed R2 tail has lost its receipt', async () => {
+    const store = new R2ReceiptStore(createInMemoryR2());
+    const { receipt } = await makeSignedReceipt();
+    await store.putReceipt(receipt, 1);
+    await store.appendLogEntry({ receiptId: receipt.receiptId, leafHashHex: await sha256Hex('tail'), payloadJson: '{}' });
+    expect(await store.getOldestPendingAt(0, Date.now() + 5000)).toBeUndefined();
   });
 
   it('R2 retries a failed latest write without replacing the accepted checkpoint', async () => {

@@ -3141,18 +3141,15 @@ export function KeysConsole({
                                   >
                                     {t.extras.activation.connect}
                                   </Link>
-                                  <Link
-                                    href={localizePath(
-                                      pingState.receiptId
-                                        ? `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
-                                        : '/verify',
-                                      locale,
-                                    )}
-                                    prefetch={false}
-                                    className="font-medium text-verified hover:underline underline-offset-4"
-                                  >
-                                    {t.extras.activation.inspect}
-                                  </Link>
+                                  {pingState.receiptId && (
+                                    <Link
+                                      href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}
+                                      prefetch={false}
+                                      className="font-medium text-verified hover:underline underline-offset-4"
+                                    >
+                                      {t.extras.activation.inspect}
+                                    </Link>
+                                  )}
                                   <a
                                     href={WIRESEAL_GITHUB_URL}
                                     target="_blank"

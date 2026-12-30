@@ -100,7 +100,7 @@ it('offers only live setup providers and ZDR-capable alternatives after a route 
   expect(probe.button('Standard alternative')).toBeUndefined();
 });
 
-it('retains the chat reply but explicitly reports an unavailable receipt', async () => {
+it('keeps the reply and a separate proof lookup when receipt storage is still pending', async () => {
   const receiptId = generateReceiptId();
   gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId } }));
   receipts.mockImplementation(async () => new Response(null, { status: 404 }));
@@ -110,6 +110,9 @@ it('retains the chat reply but explicitly reports an unavailable receipt', async
   ]);
   expect(probe.find('children', 'hello back')).toBeDefined();
   expect(evidence()).toContain('Receipt pending');
+  const inspect = probe.find('children', 'Inspect proof');
+  expect(inspect?.props.href).toBe(`/verify?receipt=${receiptId}`);
+  expect(inspect?.props.target).toBe('_blank');
   expect(verified()).toBe(false);
 });
 

@@ -987,6 +987,19 @@ describe('First key and test request', () => {
     expect(probe.find('children', 'Inspect proof')).toBeUndefined();
   });
 
+  it('does not send a first reply without a receipt to an empty proof lookup', async () => {
+    fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
+      ? Promise.resolve(Response.json({ connected: true, latencyMs: 200, receiptId: null }))
+      : respond(url, init));
+    await mount('auto_key=1');
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    const panel = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
+    expect(panel).toContain('First response received');
+    expect(panel).toContain('Receipt unavailable');
+    expect(probe.find('children', 'Inspect proof')).toBeUndefined();
+    expect(probe.find('children', 'Open Connect')).toBeDefined();
+  });
+
   it.each([
     [422, 'no_connected_providers', 'No ZDR route. Connect a ZDR provider in Keys or retry later.'],
     [429, 'user_rpm_exceeded', 'Rate limit reached. Retry in 9 s.'],

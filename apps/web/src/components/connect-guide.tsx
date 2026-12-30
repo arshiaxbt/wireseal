@@ -3562,7 +3562,7 @@ export function ConnectGuide() {
                                       </AnimatePresence>
                                     </div>
 
-                                    {checkedReceipt && (
+                                    {checkedReceipt ? (
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -3577,7 +3577,17 @@ export function ConnectGuide() {
                                         <ShieldCheck className="size-3.5" />
                                         {t.extras.activation.inspect}
                                       </button>
-                                    )}
+                                    ) : testResult.ok && testResult.proof && testResult.headers.receiptId ? (
+                                      <Link
+                                        href={localizePath(`/verify?receipt=${encodeURIComponent(testResult.headers.receiptId)}`, locale)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        prefetch={false}
+                                        className="text-xs font-medium text-foreground hover:underline underline-offset-4"
+                                      >
+                                        {t.extras.activation.inspect}
+                                      </Link>
+                                    ) : null}
                                   </div>
                                 </div>
                               )}

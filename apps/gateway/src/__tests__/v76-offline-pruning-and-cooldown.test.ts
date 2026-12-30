@@ -122,25 +122,19 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       const url = String(input);
       seenRedirects.add(init?.redirect);
 
-      if (url === COARENA_MODELS_API_URL) {
+      if (url === 'https://api.malibu.tech/v1/models') {
         if (!coarenaOnline) {
           return new Response(JSON.stringify({ object: 'list', data: [] }), {
             status: 200,
             headers: {
               'Content-Type': 'application/json',
-              'x-coarena-model-api': 'switched-off',
             },
           });
         }
         return new Response(
           JSON.stringify({
             object: 'list',
-            data: [
-              { id: 'gpt-6-2-sol' },
-              { id: 'gpt-6-1-sol' },
-              { id: 'gpt-6-1-terra' },
-              { id: 'gpt-6-luna' },
-            ],
+            data: [{ id: 'gpt-6-luna-free' }, { id: 'deepseek-v4.1-flash-1214-free' }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
@@ -156,8 +150,8 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
 
     const env = createBaseTestEnv({ GATEWAY_KV: kv });
 
-    // Seed a passive outage for CoArena at t0 + 5m so it is still unexpired (~5m left) when SWR refreshes at t0 + 10m + 1s
-    await recordProviderMaintenanceOutage(env, 'coarena', 'maintenance', nowMs + 5 * 60 * 1000);
+    // Seed a passive outage for Malibu at t0 + 5m so it is still unexpired (~5m left) when SWR refreshes at t0 + 10m + 1s
+    await recordProviderMaintenanceOutage(env, 'malibu', 'maintenance', nowMs + 5 * 60 * 1000);
     expect(await kv.get(KV_PROVIDER_OUTAGES_KEY, 'json')).toBeTruthy();
 
     const app = createGatewayApp({
@@ -165,7 +159,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       now: () => nowMs,
     });
 
-    // 1. Default GET /v1/models prunes CoArena models while CoArena is switched off
+    // 1. Default GET /v1/models prunes Malibu exclusive models while Malibu is offline
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request('http://api.wireseal.dev/v1/models', {}, env, ctx1.executionCtx);
     await ctx1.flushWaitUntil();
@@ -184,23 +178,20 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       data: Array<{ id: string; live_available?: boolean }>;
     };
 
-    expect(body1.catalog_sync.providers['coarena']?.source).toBe('provider-offline');
-    expect(body1.catalog_sync.providers['coarena']?.live_count).toBe(0);
-    expect(body1.catalog_sync.providers['coarena']?.offline_reason).toBe('maintenance');
+    expect(body1.catalog_sync.providers['malibu']?.source).toBe('provider-offline');
+    expect(body1.catalog_sync.providers['malibu']?.live_count).toBe(0);
+    expect(body1.catalog_sync.providers['malibu']?.offline_reason).toBe('empty-catalog');
     expect(body1.catalog_sync.providers['nvidia-nim']?.source).toBe('provider-offline');
     expect(body1.catalog_sync.providers['nvidia-nim']?.offline_reason).toBe('http-503');
     expect(body1.catalog_sync.providers['openrouter']?.source).toBe('fallback-catalog');
 
-    // Exclusive CoArena models are pruned by default, while multi-pool gpt-6-luna stays live via Malibu!
-    expect(body1.data.find((m) => m.id === 'openai/gpt-6.2-sol')).toBeUndefined();
-    expect(body1.data.find((m) => m.id === 'openai/gpt-6.1-sol')).toBeUndefined();
-    expect(body1.data.find((m) => m.id === 'openai/gpt-6.1-terra')).toBeUndefined();
-    expect(body1.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeDefined();
+    // Exclusive Malibu model (openai/gpt-6-luna) is pruned by default!
+    expect(body1.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeUndefined();
 
     // Persisted catalog:live:v2 preserves provider-offline even on cold isolate KV read!
     const storedV2 = await kv.get<ConsolidatedCatalogCacheV2>(KV_CATALOG_LIVE_KEY, 'json');
-    expect(storedV2?.providers.coarena?.source).toBe('provider-offline');
-    expect(storedV2?.providers.coarena?.reason).toBe('maintenance');
+    expect(storedV2?.providers.malibu?.source).toBe('provider-offline');
+    expect(storedV2?.providers.malibu?.reason).toBe('empty-catalog');
 
     resetCatalogSyncCacheForTests();
     const kvSync = await fetchLiveMultiProviderCatalogSync({
@@ -210,9 +201,9 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       },
       nowMs: nowMs + 10_000,
     });
-    expect(kvSync.providers.coarena.source).toBe('provider-offline');
-    expect(kvSync.providers.coarena.reason).toBe('maintenance');
-    expect(isProviderOfflineInCatalogOrOutages('coarena', kvSync)).toBe(true);
+    expect(kvSync.providers.malibu.source).toBe('provider-offline');
+    expect(kvSync.providers.malibu.reason).toBe('empty-catalog');
+    expect(isProviderOfflineInCatalogOrOutages('malibu', kvSync)).toBe(true);
 
     // Memory-cache hit MUST ALSO preserve 'provider-offline' (never overwritten with 'memory-cache'!)
     const memSync = await fetchLiveMultiProviderCatalogSync({
@@ -222,9 +213,9 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       },
       nowMs: nowMs + 20_000,
     });
-    expect(memSync.providers.coarena.source).toBe('provider-offline');
+    expect(memSync.providers.malibu.source).toBe('provider-offline');
 
-    // 2. ?include_offline=true exposes openai/gpt-6.2-sol with live_available: false
+    // 2. ?include_offline=true exposes openai/gpt-6-luna with live_available: false
     const resOffline = await app.request(
       'http://api.wireseal.dev/v1/models?include_offline=true',
       {},
@@ -239,11 +230,11 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
         routes?: Array<{ provider: string; live_available: boolean }>;
       }>;
     };
-    const solOffline = bodyOffline.data.find((m) => m.id === 'openai/gpt-6.2-sol');
-    expect(solOffline).toBeDefined();
-    expect(solOffline?.liveAvailable).toBe(false);
-    expect(solOffline?.live_available).toBe(false);
-    expect(solOffline?.routes?.[0]?.live_available).toBe(false);
+    const lunaOffline = bodyOffline.data.find((m) => m.id === 'openai/gpt-6-luna');
+    expect(lunaOffline).toBeDefined();
+    expect(lunaOffline?.liveAvailable).toBe(false);
+    expect(lunaOffline?.live_available).toBe(false);
+    expect(lunaOffline?.routes?.[0]?.live_available).toBe(false);
 
     // 3. Media models whose sole provider (nvidia-nim) is offline are hidden unless ?include_offline=true
     const mediaDefaultRes = await app.request(
@@ -268,7 +259,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(fluxMedia).toBeDefined();
     expect(fluxMedia?.live_available).toBe(false);
 
-    // 4. Auto-heal: CoArena comes back online after TTL expires -> live again & provider:outage:v1 cleared!
+    // 4. Auto-heal: Malibu comes back online after TTL expires -> live again & provider:outage:v1 cleared!
     coarenaOnline = true;
     nowMs += CATALOG_SYNC_TTL_MS + 1_000;
 
@@ -277,9 +268,9 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     await app.request('http://api.wireseal.dev/v1/models', {}, env, ctxHeal.executionCtx);
     await ctxHeal.flushWaitUntil();
 
-    // Passive outage key for CoArena must have been cleared by live recovery!
+    // Passive outage key for Malibu must have been cleared by live recovery!
     const outagesAfterHeal = await readActiveProviderOutages(env, nowMs + 1_000);
-    expect(outagesAfterHeal.has('coarena')).toBe(false);
+    expect(outagesAfterHeal.has('malibu')).toBe(false);
     expect(await kv.get(KV_PROVIDER_OUTAGES_KEY, 'json')).toBeNull();
 
     const resHealed = await app.request('http://api.wireseal.dev/v1/models', {}, env);
@@ -288,10 +279,10 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       catalog_sync: { providers: Record<string, { source: string; live_count: number }> };
       data: Array<{ id: string; live_available?: boolean }>;
     };
-    expect(bodyHealed.catalog_sync.providers['coarena']?.live_count).toBe(4);
-    const solRestored = bodyHealed.data.find((m) => m.id === 'openai/gpt-6.2-sol');
-    expect(solRestored).toBeDefined();
-    expect(solRestored?.live_available).toBe(true);
+    expect(bodyHealed.catalog_sync.providers['malibu']?.live_count).toBe(2);
+    const lunaRestored = bodyHealed.data.find((m) => m.id === 'openai/gpt-6-luna');
+    expect(lunaRestored).toBeDefined();
+    expect(lunaRestored?.live_available).toBe(true);
   });
 
   it('keeps multi-provider models LIVE on healthy routes when 1 provider is offline, and distinguishes paid-only catalogs from unreachable providers', async () => {
@@ -300,8 +291,8 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
 
     const mockFetch: typeof globalThis.fetch = async (input) => {
       const url = String(input);
-      if (url === RUNCRATE_MODELS_API_URL) {
-        // Explicit empty model list on RunCrate -> provider-offline (empty-catalog)
+      if (url === 'https://api.getwaterfall.org/v1/models') {
+        // Explicit empty model list on Waterfall -> provider-offline (empty-catalog)
         return new Response(JSON.stringify({ object: 'list', data: [] }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
@@ -322,7 +313,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url === COARENA_MODELS_API_URL) {
+      if (url === 'https://api.malibu.tech/v1/models') {
         // A paid-only list is authoritative even when zero free IDs remain.
         return new Response(
           JSON.stringify({
@@ -337,20 +328,20 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     const env = createBaseTestEnv({ GATEWAY_KV: kv });
     const sync = await fetchLiveMultiProviderCatalogSync({ env, fetchImpl: mockFetch, nowMs });
 
-    expect(sync.providers.runcrate.source).toBe('provider-offline');
-    expect(sync.providers.runcrate.reason).toBe('empty-catalog');
+    expect(sync.providers.waterfall.source).toBe('provider-offline');
+    expect(sync.providers.waterfall.reason).toBe('empty-catalog');
     expect(sync.providers.openrouter.source).toBe('live-fetch');
-    expect(sync.providers.coarena.source).toBe('live-fetch');
-    expect(sync.providers.coarena.ids.size).toBe(0);
-    expect(isModelLiveAvailable(getModelById('openai/gpt-6.2-sol')!, sync)).toBe(false);
+    expect(sync.providers.malibu.source).toBe('live-fetch');
+    expect(sync.providers.malibu.ids.size).toBe(0);
+    expect(isModelLiveAvailable(getModelById('openai/gpt-6-luna')!, sync)).toBe(false);
     expect(sync.providers.vaaya.source).toBe('fallback-catalog');
 
     const glm53 = getModelById('z-ai/glm-5.3:free')!;
     const orRoute = glm53.routes.find((r) => r.provider === 'openrouter')!;
-    const runcrateRoute = glm53.routes.find((r) => r.provider === 'runcrate')!;
+    const waterfallRoute = glm53.routes.find((r) => r.provider === 'waterfall')!;
 
     expect(isRouteLiveAvailable(orRoute, sync)).toBe(true);
-    expect(isRouteLiveAvailable(runcrateRoute, sync)).toBe(false);
+    expect(isRouteLiveAvailable(waterfallRoute, sync)).toBe(false);
     expect(isModelLiveAvailable(glm53, sync)).toBe(true);
 
     // Verify GET /v1/models keeps z-ai/glm-5.3:free visible with per-route live flags accurate
@@ -368,7 +359,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(glmEntry).toBeDefined();
     expect(glmEntry?.live_available).toBe(true);
     expect(glmEntry?.routes?.find((r) => r.provider === 'openrouter')?.live_available).toBe(true);
-    expect(glmEntry?.routes?.find((r) => r.provider === 'runcrate')?.live_available).toBe(false);
+    expect(glmEntry?.routes?.find((r) => r.provider === 'waterfall')?.live_available).toBe(false);
   });
 
   it('records passive 503 maintenance_mode in provider:outage:v1, enriches error summary, deduplicates writes, and skips provider pre-flight on next request', async () => {
@@ -378,17 +369,17 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
 
     let nowMs = Date.parse('2026-12-25T09:20:00.000Z');
-    let coarenaCalls = 0;
+    let malibuCalls = 0;
     let groqShould429 = true;
 
     const mockFetch: typeof globalThis.fetch = async (input, init) => {
       const url = String(input);
-      if (url.includes('coarena.ai/api/v1/chat/completions')) {
-        coarenaCalls++;
+      if (url.includes('malibu.tech/v1/chat/completions')) {
+        malibuCalls++;
         return new Response(
           JSON.stringify({
             error: 'maintenance_mode',
-            message: 'CoArena is in maintenance mode.',
+            message: 'Malibu is in maintenance mode.',
           }),
           { status: 503, headers: { 'Content-Type': 'application/json' } },
         );
@@ -408,7 +399,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       }
       if (url.includes('openrouter.ai/api/v1/chat/completions')) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { model: string };
-        return makeOpenAiOk(body.model, 'Skipped offline CoArena straight to OpenRouter');
+        return makeOpenAiOk(body.model, 'Skipped offline Malibu straight to OpenRouter');
       }
       // /models endpoints return 404 (fallback-catalog) so outage detection comes strictly from passive 503!
       return new Response('Not Found', { status: 404 });
@@ -426,8 +417,8 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       sleepImpl: async () => {},
       resolveUserCredentials: async () => [
         {
-          provider: 'coarena',
-          apiKey: 'coarena_secret_token_never_leak',
+          provider: 'malibu',
+          apiKey: 'malibu_secret_token_never_leak',
           keyLabel: 'default',
           quotaSource: 'byok',
         },
@@ -440,7 +431,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       ],
     });
 
-    // 1. First request hits CoArena (503 maintenance_mode) and fails over to Groq (429)
+    // 1. First request hits Malibu (503 maintenance_mode) and fails over to Groq (429)
     const ctx1 = createMockExecutionContext();
     const res1 = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -451,7 +442,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:never-stop',
+          model: 'openai/gpt-6-luna:never-stop',
           messages: [{ role: 'user', content: 'Hello maintenance test' }],
         }),
       },
@@ -461,32 +452,32 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     await ctx1.flushWaitUntil();
 
     expect(res1.status).toBe(429);
-    expect(coarenaCalls).toBe(1);
+    expect(malibuCalls).toBe(1);
     const err1 = (await res1.json()) as { error: { message: string } };
-    expect(err1.error.message).toContain('coarena (503: maintenance)');
+    expect(err1.error.message).toContain('malibu (503: maintenance)');
     expect(err1.error.message).toContain('groq (429)');
-    expect(err1.error.message).not.toContain('coarena_secret_token_never_leak');
+    expect(err1.error.message).not.toContain('malibu_secret_token_never_leak');
 
     // Verify provider:outage:v1 was persisted with 10-minute TTL
     const outageKv = await kv.get<{
       version: number;
       providers: Record<string, { reason: string; detectedAtMs: number; expiresAtMs: number }>;
     }>(KV_PROVIDER_OUTAGES_KEY, 'json');
-    expect(outageKv?.providers.coarena?.reason).toBe('maintenance');
-    expect(outageKv?.providers.coarena?.expiresAtMs).toBe(nowMs + PROVIDER_OUTAGE_TTL_MS);
+    expect(outageKv?.providers.malibu?.reason).toBe('maintenance');
+    expect(outageKv?.providers.malibu?.expiresAtMs).toBe(nowMs + PROVIDER_OUTAGE_TTL_MS);
 
     // Verify deduplication skips redundant KV writes when >2 min remains
     const putsBeforeDedup = kv.putCount;
-    await recordProviderMaintenanceOutage(env, 'coarena', 'maintenance', nowMs + 60_000);
+    await recordProviderMaintenanceOutage(env, 'malibu', 'maintenance', nowMs + 60_000);
     expect(kv.putCount).toBe(putsBeforeDedup);
 
-    // 2. GET /v1/models immediately hides CoArena exclusive models via activeOutages
+    // 2. GET /v1/models immediately hides Malibu exclusive models via activeOutages
     const modelsHiddenRes = await app.request('http://api.wireseal.dev/v1/models', {}, env);
     expect(modelsHiddenRes.status).toBe(200);
     const modelsHiddenBody = (await modelsHiddenRes.json()) as { data: Array<{ id: string }> };
-    expect(modelsHiddenBody.data.find((m) => m.id === 'openai/gpt-6.2-sol')).toBeUndefined();
+    expect(modelsHiddenBody.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeUndefined();
 
-    // 3. Subsequent pinned request for openai/gpt-6.2-sol skips CoArena pre-flight (0 upstream calls!) -> 503 model_offline
+    // 3. Subsequent pinned request for openai/gpt-6-luna skips Malibu pre-flight (0 upstream calls!) -> 503 model_offline
     nowMs += 5_000;
     const resPinned = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
@@ -497,8 +488,8 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol',
-          messages: [{ role: 'user', content: 'Should skip offline coarena' }],
+          model: 'openai/gpt-6-luna',
+          messages: [{ role: 'user', content: 'Should skip offline malibu' }],
         }),
       },
       env,
@@ -506,11 +497,11 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
     expect(resPinned.status).toBe(503);
     const pinnedBody = (await resPinned.json()) as { error: { code: string } };
     expect(pinnedBody.error.code).toBe('model_offline');
-    expect(coarenaCalls).toBe(1); // ZERO extra network calls to offline CoArena!
+    expect(malibuCalls).toBe(1); // ZERO extra network calls to offline Malibu!
 
-    // 4. Subsequent :never-stop request once Groq cooldown clears skips CoArena pre-flight and succeeds on Groq!
+    // 4. Subsequent :never-stop request once Groq cooldown clears skips Malibu pre-flight and succeeds on Groq!
     groqShould429 = false;
-    nowMs += 45_000; // Past Groq 30s 429 cooldown, still inside CoArena 10-min outage
+    nowMs += 45_000; // Past Groq 30s 429 cooldown, still inside Malibu 10-min outage
     const resSkip = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -520,15 +511,15 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:never-stop',
-          messages: [{ role: 'user', content: 'Skip offline coarena seamlessly' }],
+          model: 'openai/gpt-6-luna:never-stop',
+          messages: [{ role: 'user', content: 'Skip offline malibu seamlessly' }],
         }),
       },
       env,
     );
     expect(resSkip.status).toBe(200);
     expect(resSkip.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
-    expect(coarenaCalls).toBe(1); // CoArena was NEVER touched again!
+    expect(malibuCalls).toBe(1); // Malibu was NEVER touched again!
   });
 
   it('fixes :never-stop fallback cooldown bug: unconnected primary + 429-cooled fallback returns honest 429 instead of false 401 user_credential_required', async () => {
@@ -565,7 +556,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
         return makeOpenAiOk(body.model, 'Micro-queued fallback reply');
       },
       resolveUserCredentials: async () => [
-        // Note: User has NO CoArena key, ONLY Groq!
+        // Note: User has NO Malibu key, ONLY Groq!
         {
           provider: 'groq',
           apiKey: 'gsk_v76_cooled_fallback',
@@ -575,7 +566,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
       ],
     });
 
-    // 1. Primary (CoArena) is unconnected, fallback (Groq) is in 30s 429 cooldown -> MUST return honest 429 (NOT 401!)
+    // 1. Primary (Malibu) is unconnected, fallback (Groq) is in 30s 429 cooldown -> MUST return honest 429 (NOT 401!)
     const res429 = await appWithGroq.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
@@ -585,7 +576,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:never-stop',
+          model: 'openai/gpt-6-luna:never-stop',
           messages: [{ role: 'user', content: 'Hello fallback cooldown check' }],
         }),
       },
@@ -611,7 +602,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:never-stop',
+          model: 'openai/gpt-6-luna:never-stop',
           messages: [{ role: 'user', content: 'Hello micro-queued fallback' }],
         }),
       },
@@ -636,7 +627,7 @@ describe('V7.6 Real-Time Offline / Maintenance Provider Detection, Auto-Pruning 
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:never-stop',
+          model: 'openai/gpt-6-luna:never-stop',
           messages: [{ role: 'user', content: 'No keys connected at all' }],
         }),
       },

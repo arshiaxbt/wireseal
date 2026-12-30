@@ -69,7 +69,6 @@ const OPENAI_COMPAT_ENDPOINTS: Readonly<
   siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
   'llm-kiwi': 'https://api.llm.kiwi/v1/chat/completions',
   'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
-  inferaft: 'https://inferaft.com/v1/chat/completions',
 };
 
 export class UpstreamHttpStatusError extends Error {

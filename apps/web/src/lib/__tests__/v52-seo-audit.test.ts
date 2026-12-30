@@ -167,7 +167,7 @@ const EXCLUDED_SITEMAP_PATHS = [
 ] as const;
 
 const HOMEPAGE_FLAGSHIP_PATHS = [
-  '/models/openai/gpt-6.2-sol',
+  '/models/openai/gpt-6-luna',
   '/models/deepseek/deepseek-v4.1-flash-1214',
   '/models/google/gemini-helium',
   '/models/moonshotai/kimi-k3.1-pro',
@@ -306,12 +306,20 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect(urlSet.has(`https://wireseal.dev${path}`), `missing guide ${path}`).toBe(true);
       }
 
-      // All zero-card providers derived dynamically
-      for (const { id } of PROVIDER_LIST) {
+      // All active zero-card providers derived dynamically (suspended providers excluded from sitemap)
+      const activeProviders = PROVIDER_LIST.filter((p) => !p.suspendedReason);
+      const suspendedProviders = PROVIDER_LIST.filter((p) => Boolean(p.suspendedReason));
+      for (const { id } of activeProviders) {
         expect(
           urlSet.has(`https://wireseal.dev/providers/${id}`),
           `missing provider /providers/${id}`,
         ).toBe(true);
+      }
+      for (const { id } of suspendedProviders) {
+        expect(
+          urlSet.has(`https://wireseal.dev/providers/${id}`),
+          `suspended provider must be excluded from sitemap: /providers/${id}`,
+        ).toBe(false);
       }
 
       // All canonical model pages with real releasedAt lastModified dates
@@ -331,7 +339,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
           SITEMAP_LOCALIZED_ROUTES.length * NON_DEFAULT_LOCALES.length +
           EXPECTED_COMPARISON_PATHS.length +
           EXPECTED_GUIDE_PATHS.length +
-          PROVIDER_LIST.length +
+          activeProviders.length +
           canonicalModels.length,
       );
     });

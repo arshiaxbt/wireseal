@@ -659,11 +659,11 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           headers: {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
-            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'clod-test-key',
-            'X-Wireseal-Provider': 'clod',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_cache_test_key',
+            'X-Wireseal-Provider': 'cloudflare-workers-ai',
           },
           body: JSON.stringify({
-            model: 'google/gemma-4-31b-it:free:cache:zdr',
+            model: 'google/gemma-4-26b-a4b-it:free:cache:zdr',
             temperature: 0,
             messages: [{ role: 'user', content: 'What is 6 * 7?' }],
           }),
@@ -1090,12 +1090,12 @@ describe('Wireseal V5.0 Gateway Power Features (All 9 Capabilities)', () => {
           headers: {
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
-            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'clod-test-key',
-            'X-Wireseal-Provider': 'clod',
+            [WIRESEAL_HEADERS.PROVIDER_KEY]: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_online_test_key',
+            'X-Wireseal-Provider': 'cloudflare-workers-ai',
             'X-Wireseal-Allow-Online-With-Zdr': 'true',
           },
           body: JSON.stringify({
-            model: 'google/gemma-4-31b-it:free:zdr:online',
+            model: 'google/gemma-4-26b-a4b-it:free:zdr:online',
             messages: [{ role: 'user', content: 'Wireseal release' }],
           }),
         },

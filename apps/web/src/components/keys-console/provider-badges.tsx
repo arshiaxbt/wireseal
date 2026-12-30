@@ -53,7 +53,6 @@ export const PROVIDER_BRAND_KEY_MAP: Readonly<Record<UpstreamProviderId, BrandKe
   siliconflow: 'siliconflow',
   'llm-kiwi': 'llm-kiwi',
   'z-ai': 'z-ai',
-  inferaft: 'inferaft',
 };
 
 export function PrivacyPolicyPill({ policy }: { readonly policy: PrivacyPolicy }) {

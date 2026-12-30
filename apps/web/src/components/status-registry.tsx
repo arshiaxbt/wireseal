@@ -156,8 +156,6 @@ function formatCompactLimitSummary(
       return 'Inpherio · 25 req/d';
     case 'llm-kiwi':
       return 'LLM.kiwi · Fair use';
-    case 'inferaft':
-      return 'Inferaft · 10M tok/d';
     case 'z-ai':
       return 'Z AI · Free tier';
     case 'siliconflow':

@@ -99,12 +99,12 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     const env: VerifierEnv = { ENVIRONMENT: 'test', INTERNAL_VERIFIER_SECRET: 'fixture' };
     const entrypoint = new VerifierEntrypoint(createMockExecutionContext(), env);
     entrypoint.configureDependenciesForTest({ invoker: { invoke }, store });
-    const model = ALL_MODELS.find((m) => m.id === 'upstage/solar-mini-4-5-free')!;
+    const model = ALL_MODELS.find((m) => m.id === 'qwen/qwen3.8-27b')!;
     const request = {
       modelId: model.id + ':zdr:fast',
       nonce: 'strict-route-fixture',
-      providerApiKey: 'fixture',
-      upstreamOverride: 'kilo-gateway' as const,
+      providerApiKey: 'groq_test_0001',
+      upstreamOverride: 'groq' as const,
     };
     await expect(entrypoint.runLiveProof(request)).rejects.toMatchObject({
       status: 422, code: 'zdr_unavailable',
@@ -117,15 +117,18 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(res.status).toBe(422);
     await expect(runModelProbe({
       env, modelId: request.modelId, invoker: { invoke },
-      routeOverride: model.routes.find((r) => r.provider === 'kilo-gateway'),
+      routeOverride: model.routes.find((r) => r.provider === 'groq'),
     })).rejects.toThrow(/ZDR/);
     expect(invoke).not.toHaveBeenCalled();
     expect(await store.getTreeSize()).toBe(0);
     const proof = await entrypoint.runLiveProof({
-      ...request, upstreamOverride: 'nous-portal', includeToolCheck: false,
+      ...request,
+      providerApiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_test_token',
+      upstreamOverride: 'cloudflare-workers-ai',
+      includeToolCheck: false,
     });
     expect(proof.receipt).toMatchObject({
-      upstreamProvider: 'nous-portal', zdrEnforced: true, privacyPolicy: 'zdr',
+      upstreamProvider: 'cloudflare-workers-ai', zdrEnforced: true, privacyPolicy: 'zdr',
     });
     expect(invoke).toHaveBeenCalledOnce();
   });
@@ -622,7 +625,6 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       siliconflow: 'sk-siliconflow-test-key',
       'llm-kiwi': 'kiwi-test-key',
       'z-ai': 'z-ai-test-key',
-      inferaft: 'rl_inferaft-test-key',
     });
 
     const providerCases: Array<{
@@ -918,13 +920,6 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         provider: 'z-ai',
         model: 'GLM-4.7-Flash',
         expectedUrl: 'https://api.z.ai/api/paas/v4/chat/completions',
-        expectLogprobs: false,
-        expectedQuotaSource: 'byok',
-      },
-      {
-        provider: 'inferaft',
-        model: 'deepseek-v4.1-flash',
-        expectedUrl: 'https://inferaft.com/v1/chat/completions',
         expectLogprobs: false,
         expectedQuotaSource: 'byok',
       },
@@ -1568,9 +1563,9 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
   });
 
   it('resolves valid routes and adaptive probe tracks across all LLMs, handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
-    expect(ALL_MODELS).toHaveLength(57);
-    expect(LLM_PROVIDER_IDS).toHaveLength(42);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(46);
+    expect(ALL_MODELS).toHaveLength(50);
+    expect(LLM_PROVIDER_IDS).toHaveLength(41);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
 
     const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
     for (const model of ALL_MODELS) {
@@ -1595,7 +1590,6 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
     const frontierCanaries = [
       'google/gemini-helium',
-      'openai/gpt-6.2-sol',
       'z-ai/glm-5.3:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
       'nvidia/nemotron-3.5-lightning:free',
@@ -1691,16 +1685,16 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
     expect(await verifyReceipt(kadoProof.receipt, keyFixture.publicKey)).toBe(true);
 
     const playgroundProof = await entrypoint.runLiveProof({
-      modelId: 'openai/gpt-6.2-sol',
+      modelId: 'openai/gpt-6-luna',
       includeToolCheck: false,
-      nonce: 'coarena-playground-01',
-      upstreamOverride: 'coarena',
-      providerApiKey: 'coarena-playground-key',
+      nonce: 'malibu-playground-01',
+      upstreamOverride: 'malibu',
+      providerApiKey: 'malibu-playground-key',
       quotaSource: 'playground-byok',
     });
     expect(playgroundProof.passed).toBe(true);
     expect(playgroundProof.receipt.quotaSource).toBe('playground-byok');
-    expect(playgroundProof.receipt.upstreamProvider).toBe('coarena');
+    expect(playgroundProof.receipt.upstreamProvider).toBe('malibu');
     expect(await verifyReceipt(playgroundProof.receipt, keyFixture.publicKey)).toBe(true);
 
     const personalProof = await entrypoint.runLiveProof({

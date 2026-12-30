@@ -402,7 +402,7 @@ describe('V8.0 Default Usable-Only Model Filtering (/v1/models, /api/models & MC
     expect(body.connected_providers).toBeUndefined();
     expect(body.data.filter((m) => !m.is_alias)).toHaveLength(ALL_MODELS.length);
     expect(body.data.find((m) => m.id === 'google/gemini-helium')).toBeDefined();
-    expect(body.data.find((m) => m.id === 'openai/gpt-6.2-sol')).toBeDefined();
+    expect(body.data.find((m) => m.id === 'openai/gpt-6-luna')).toBeDefined();
   });
 
   it('6. enforces per-route offline & health pruning accuracy (dual-route model stays hidden if only user-connected route is offline/pruned)', async () => {

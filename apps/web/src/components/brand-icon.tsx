@@ -77,8 +77,7 @@ export type BrandKey =
   | 'synap402'
   | 'inpherio'
   | 'siliconflow'
-  | 'llm-kiwi'
-  | 'inferaft';
+  | 'llm-kiwi';
 
 export interface BrandMeta {
   readonly key: BrandKey;
@@ -457,11 +456,6 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     name: 'LLM.kiwi',
     tagline: 'Free BYOK with fair-use limits',
   },
-  inferaft: {
-    key: 'inferaft',
-    name: 'Inferaft',
-    tagline: 'Free DeepSeek V4.1 Flash BYOK (Non-ZDR)',
-  },
   siliconflow: {
     key: 'siliconflow',
     name: 'SiliconFlow',
@@ -731,9 +725,6 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
   'llm-kiwi': {
     d: 'M4 3h4v8l7-8h5l-8 9 8 9h-5l-7-8v8H4Z',
   },
-  inferaft: {
-    d: 'M5 4h14v3.2h-5.4v9.6H19V20H5v-3.2h5.4V7.2H5V4Z',
-  },
   siliconflow: {
     fillRule: 'evenodd',
     d: 'M4 6.5C4 4.6 5.6 3 7.5 3h9C18.4 3 20 4.6 20 6.5c0 1.3-.7 2.4-1.8 3H8.4a1.4 1.4 0 0 0 0 2.8h8.1A3.5 3.5 0 0 1 20 15.8v1.7c0 1.9-1.6 3.5-3.5 3.5h-9A3.5 3.5 0 0 1 4 17.5c0-1.3.7-2.4 1.8-3h9.8a1.4 1.4 0 0 0 0-2.8H7.5A3.5 3.5 0 0 1 4 8.2V6.5Z',
@@ -880,8 +871,6 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'inpherio';
     case 'llm-kiwi':
       return 'llm-kiwi';
-    case 'inferaft':
-      return 'inferaft';
     case 'siliconflow':
       return 'siliconflow';
     case 'black-forest-labs':

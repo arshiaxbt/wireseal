@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { NextResponse } from 'next/server';
+import { CLOUDFLARE_ACCOUNT_ID_REGEX } from '@wireseal/shared/models';
 import { resolveBaseUrl } from '@/lib/auth';
 import {
   isLocalDemoAllowed,
@@ -52,6 +53,13 @@ export async function GET(request: Request) {
   if (returnTo instanceof NextResponse) return returnTo;
   const zdrParam = requestUrl.searchParams.get('zdr')?.trim().toLowerCase();
   const zdrOnly = zdrParam === '1' || zdrParam === 'true';
+  const rawAccountId = requestUrl.searchParams.get('account_id')?.trim().toLowerCase() ?? null;
+  if (rawAccountId && !CLOUDFLARE_ACCOUNT_ID_REGEX.test(rawAccountId)) {
+    return redirectToKeys(canonicalUrl, {
+      oauth_error: 'invalid_account_id',
+      provider: 'cloudflare-workers-ai',
+    });
+  }
 
   const { codeVerifier, codeChallenge, state } = await generatePkceMaterial();
   const sealedCookie = await sealPkceStateCookie({
@@ -63,6 +71,7 @@ export async function GET(request: Request) {
     returnModel,
     returnTo,
     zdrOnly,
+    cloudflareAccountId: rawAccountId,
   });
 
   if (!sealedCookie) {

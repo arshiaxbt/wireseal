@@ -166,11 +166,22 @@ export async function GET(request: Request) {
     );
   }
 
-  const discovered = await discoverCloudflareAccountId(accessToken, 8_000);
+  const discovered = await discoverCloudflareAccountId(
+    accessToken,
+    8_000,
+    undefined,
+    verified.cloudflareAccountId,
+  );
   if (!discovered.ok) {
+    const oauthErrorCode =
+      discovered.code === 'multiple_accounts'
+        ? 'cloudflare_multiple_accounts'
+        : discovered.code === 'invalid_account_id'
+          ? 'invalid_account_id'
+          : 'exchange_failed';
     return redirectToKeys(
       requestUrl,
-      { oauth_error: 'exchange_failed', provider: 'cloudflare-workers-ai' },
+      { oauth_error: oauthErrorCode, provider: 'cloudflare-workers-ai' },
       { clearPkceCookie: true },
     );
   }

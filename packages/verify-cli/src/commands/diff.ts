@@ -75,7 +75,6 @@ export const SUPPORTED_DIFF_PROVIDERS = [
   'siliconflow',
   'llm-kiwi',
   'z-ai',
-  'inferaft',
   'openai',
   'deepseek',
 ] as const;
@@ -275,8 +274,6 @@ function getOfficialEndpoint(
       return 'https://api.llm.kiwi/v1/chat/completions';
     case 'z-ai':
       return 'https://api.z.ai/api/paas/v4/chat/completions';
-    case 'inferaft':
-      return 'https://inferaft.com/v1/chat/completions';
     case 'openai':
       return 'https://api.openai.com/v1/chat/completions';
     case 'deepseek':

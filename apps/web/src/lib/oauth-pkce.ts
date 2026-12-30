@@ -47,6 +47,7 @@ interface SealedPkceCookiePayload {
   readonly returnModel: string | null;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
+  readonly cloudflareAccountId?: string | null;
   readonly exp: number;
 }
 
@@ -209,11 +210,14 @@ export async function sealPkceStateCookie(input: {
   readonly returnModel?: string | null;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
+  readonly cloudflareAccountId?: string | null;
 }): Promise<string | null> {
   const masterKey = await getVaultMasterKey(input.isDemo);
   if (!masterKey) return null;
 
   const safeReturnTo = sanitizeOAuthReturnTo(input.returnTo);
+  const rawCfAccount = input.cloudflareAccountId?.trim().toLowerCase() ?? null;
+  const safeCfAccount = rawCfAccount && /^[a-f0-9]{32}$/.test(rawCfAccount) ? rawCfAccount : null;
   const payload: SealedPkceCookiePayload = {
     v: 1,
     provider: input.provider,
@@ -223,6 +227,7 @@ export async function sealPkceStateCookie(input: {
     returnModel: sanitizeReturnModel(input.returnModel),
     ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
     ...(input.zdrOnly ? { zdrOnly: true } : {}),
+    ...(safeCfAccount ? { cloudflareAccountId: safeCfAccount } : {}),
     exp: Date.now() + PKCE_COOKIE_TTL_MS,
   };
 
@@ -243,6 +248,7 @@ export type VerifyPkceCookieResult =
       readonly returnModel: string | null;
       readonly returnTo: string | null;
       readonly zdrOnly: boolean;
+      readonly cloudflareAccountId: string | null;
     }
   | {
       readonly ok: false;
@@ -335,6 +341,10 @@ export async function verifyPkceStateCookie(input: {
     const returnModel = sanitizeReturnModel(
       typeof parsed.returnModel === 'string' ? parsed.returnModel : null,
     );
+    const parsedCfAccount =
+      typeof parsed.cloudflareAccountId === 'string' && /^[a-f0-9]{32}$/.test(parsed.cloudflareAccountId)
+        ? parsed.cloudflareAccountId
+        : null;
     return {
       ok: true,
       codeVerifier: parsed.codeVerifier,
@@ -344,6 +354,7 @@ export async function verifyPkceStateCookie(input: {
         typeof parsed.returnTo === 'string' ? parsed.returnTo : null,
       ),
       zdrOnly: Boolean(parsed.zdrOnly) || parseModelSlugModifiers(returnModel ?? '').modifiers.zdr,
+      cloudflareAccountId: parsedCfAccount,
     };
   } catch {
     return { ok: false, reason: 'state_mismatch' };

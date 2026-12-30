@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { MetadataRoute } from 'next';
 import { headers } from 'next/headers';
-import { UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
+import { PROVIDER_METADATA, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { getAllCanonicalModelPaths } from '@/lib/model-slugs';
 import { readRuntimeEnvVar } from '@/lib/runtime-env';
 import { BUILD_UPDATED_DATE } from '@/lib/seo-constants';
@@ -158,7 +158,9 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.9,
   }));
 
-  const providerEntries: MetadataRoute.Sitemap = UPSTREAM_PROVIDER_IDS.map((id) => ({
+  const providerEntries: MetadataRoute.Sitemap = UPSTREAM_PROVIDER_IDS.filter(
+    (id) => !PROVIDER_METADATA[id].suspendedReason,
+  ).map((id) => ({
     url: `${rawAppUrl}/providers/${id}`,
     lastModified: PROVIDERS_LAST_UPDATED,
     changeFrequency: 'weekly',

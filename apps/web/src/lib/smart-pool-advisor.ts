@@ -68,6 +68,7 @@ export function computeSmartPoolAdvice(
   let dailyRequests = 0;
   const candidates: PoolRecommendation[] = [];
   for (const provider of PROVIDER_LIST) {
+    if (provider.suspendedReason) continue;
     const ids = modelsByProvider.get(provider.id);
     const rpd = PROVIDER_QUOTAS[provider.id]?.rpd;
     if (!ids || !rpd || !provider.hardStopGuaranteed) continue;

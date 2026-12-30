@@ -420,7 +420,7 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
       return c.body(null, 200);
     })
     .get('/robots.txt', (c) =>
-      c.text('User-agent: *\nDisallow: /\n', 200, {
+      c.text('User-agent: *\nAllow: /\n', 200, {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': 'public, max-age=3600',
       }),

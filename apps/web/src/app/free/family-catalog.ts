@@ -34,14 +34,13 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'gpt-6-api',
     shortTitle: 'Free GPT-6 API',
     familyLabel: 'OpenAI GPT-6',
-    title: 'Free GPT-6 API — Sol, Terra & Luna Zero-Card Access',
+    title: 'Free GPT-6 API — Zero-Card Access & Failover',
     metaDescription:
-      'Access GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra & GPT-6 Luna free with zero credit card via Wireseal: 1M context, :never-stop failover & Ed25519 receipts.',
+      'Access GPT-6 Luna free with zero credit card via Wireseal: 1M context, :never-stop failover & Ed25519 receipts.',
     headline: 'Free GPT-6 API — Verified Zero-Card Routes & Failover',
     keywords: [
       'free GPT-6 API',
-      'GPT-6.2 Sol free API',
-      'GPT-6.1 Terra free API no credit card',
+      'GPT-6 Luna free API',
       'OpenAI compatible free GPT-6 endpoint',
     ],
     matchLlm: (m) => m.id.startsWith('openai/gpt-6') || m.family === 'gpt-6',
@@ -49,17 +48,17 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'How can I call GPT-6 models free without a credit card?',
         answer:
-          'Wireseal routes GPT-6.2 Sol, GPT-6.1 Sol, GPT-6.1 Terra, and GPT-6 Luna through CoArena Free (Google sign-in, zero credit card, 30 RPM / 2 concurrent, explicit dataset-licensing opt-in) behind your $0.00 wsl_live_ key with 0% BYOK markup.',
+          'Wireseal routes GPT-6 Luna (openai/gpt-6-luna) through verified zero-card recurring pools behind your $0.00 wsl_live_ key with 0% BYOK markup.',
       },
       {
         question: 'Are free GPT-6 routes Zero Data Retention (ZDR)?',
         answer:
-          'No — CoArena Free requires explicit dataset-licensing opt-in and is labeled Non-ZDR / Trains in Wireseal. Never send proprietary secrets without :redact, and use :zdr routes (DeepSeek V4.1 Flash, GLM-5.3, Qwen3.8, Gemma 4) for private repos.',
+          'No — free GPT-6 Luna community routes are labeled Non-ZDR in Wireseal. Never send proprietary secrets without :redact, and use verified Cloudflare Workers AI :zdr routes (Qwen3.8 27B, Gemma 4 26B) for private repos.',
       },
       {
         question: 'What happens if GPT-6 hits a concurrency or rate limit?',
         answer:
-          'Appending :never-stop (e.g. openai/gpt-6.2-sol:never-stop) cascades automatically across peer frontier models on separate providers without breaking OpenAI or Anthropic SDK clients.',
+          'Appending :never-stop (e.g. openai/gpt-6-luna:never-stop) cascades automatically across peer models on separate providers without breaking OpenAI or Anthropic SDK clients.',
       },
     ],
   },
@@ -80,14 +79,14 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     matchLlm: (m) => m.id.startsWith('deepseek/') || m.family.startsWith('deepseek'),
     faqs: [
       {
-        question: 'Which zero-card providers serve DeepSeek V4.1 Flash with Zero Data Retention?',
+        question: 'Are free DeepSeek V4.1 Flash routes classified as strict Zero Data Retention?',
         answer:
-          'For strict DeepSeek routing, try deepseek/deepseek-v4.1-flash-1214:zdr with Munito or TokenRouter, or the 1017 release with Vaaya or Munito. Wireseal excludes every non-ZDR pool when you use :zdr.',
+          'No. Munito, TokenRouter, and Vaaya are classified as upstream-logs-no-train (excluded from fail-closed :zdr unless a provider documents stateless zero-retention guarantees). Use :redact when sending sensitive code to non-ZDR DeepSeek pools, or use Cloudflare Workers AI models with :zdr.',
       },
       {
         question: 'How do I stack DeepSeek free quotas across multiple providers?',
         answer:
-          'Connect Munito, TokenRouter, Vaaya, Kado (1,000 RPD), DL.new (10M tok/wk), OrcaRouter, and Inferaft (Non-ZDR; 10M tok/day launch promo through Jan 8 UTC, transitioning to standard recurring free daily limits on Jan 9 UTC) in /keys, then call deepseek/deepseek-v4.1-flash-1214:never-stop — Wireseal rotates automatically on HTTP 429. Use :zdr to exclude Non-ZDR pools like Inferaft.',
+          'Connect Munito, TokenRouter, Vaaya, Kado (1,000 RPD), DL.new (10M tok/wk), and OrcaRouter in /keys, then call deepseek/deepseek-v4.1-flash-1214:never-stop — Wireseal rotates automatically on HTTP 429.',
       },
       {
         question: 'Does DeepSeek V4.1 Flash work with Claude Code and Cursor?',
@@ -116,7 +115,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'How do I request Zero Data Retention with Qwen?',
         answer:
-          'Append :zdr to require a zero-retention route. For qwen/qwen3.8-27b:zdr, Cloudflare Workers AI serves Qwen3.8 and Synap402 maps to qwen3-coder-30b. Pin the provider if you need a specific model. Groq is excluded.',
+          'Append :zdr to require a verified zero-retention route. For qwen/qwen3.8-27b:zdr, Cloudflare Workers AI serves Qwen3.8 statelessly without storing prompts. Groq and non-ZDR pools are automatically excluded.',
       },
       {
         question: 'Is Qwen4 35B-A3B (1M context) available without a credit card?',
@@ -126,7 +125,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Does Wireseal also serve free Qwen embeddings?',
         answer:
-          'Use qwen/qwen3-embedding-8b:free:zdr on POST /v1/embeddings for the Vaaya route. Without :zdr, the Gonka route uses BAAI/bge-m3. Pin the same provider and model for indexing and querying.',
+          'Use qwen/qwen3-embedding-8b:free on POST /v1/embeddings via Vaaya (logs-no-train). For strict Zero Data Retention embeddings, use Cloudflare Workers AI :zdr embedding routes and pin the same model for indexing and querying.',
       },
     ],
   },
@@ -183,7 +182,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Can I call GLM-5.3 (753B MoE) with 1-Click OAuth and Zero Data Retention?',
         answer:
-          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth and z-ai/glm-5.3-flash on non-ZDR free routes. Requests carrying :zdr fail closed (HTTP 422) unless a live ZDR route is available — use deepseek/deepseek-v4.1-flash-1214:zdr on Munito or TokenRouter when strict Zero Data Retention is required.',
+          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth and z-ai/glm-5.3-flash on non-ZDR free routes. Requests carrying :zdr fail closed (HTTP 422) unless a verified ZDR route is available — use Cloudflare Workers AI models (such as qwen/qwen3.8-27b:zdr or google/gemma-4-26b-a4b-it:free:zdr) when strict Zero Data Retention is required.',
       },
       {
         question: 'Where does GLM-5.3 Flash run with 1M context for free?',

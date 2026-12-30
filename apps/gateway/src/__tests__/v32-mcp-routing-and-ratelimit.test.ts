@@ -397,8 +397,8 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           slug: 'coding-stack',
           name: 'My Coding Stack',
           steps: [
-            { modelId: 'google/gemma-4-26b-a4b-it:free', provider: 'vaaya' },
-            { modelId: 'google/gemma-4-31b-it:free', provider: 'clod' },
+            { modelId: 'google/gemma-4-26b-a4b-it:free', provider: 'cloudflare-workers-ai' },
+            { modelId: 'qwen/qwen3.8-27b', provider: 'cloudflare-workers-ai' },
           ],
           zdrOnly: true,
           createdAt: nowIso,
@@ -425,16 +425,37 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       let failFirstIntellectCall = false;
       const app = createGatewayApp({
         resolveUserCredentials: async () => [
-          { provider: 'clod', apiKey: 'clod-test', quotaSource: 'byok' },
-          { provider: 'vaaya', apiKey: 'vaaya-test', quotaSource: 'byok' },
+          {
+            provider: 'cloudflare-workers-ai',
+            apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_a3_test_token',
+            quotaSource: 'byok',
+          },
           { provider: 'openrouter', apiKey: 'sk-or-v1-a3-key', quotaSource: 'oauth-openrouter' },
           { provider: 'google-ai-studio', apiKey: 'AIzaSyA3TestKey1234567890', quotaSource: 'byok' },
         ],
         resolveUserCombos: async () => userCombos,
         sleepImpl: async () => {},
-        fetchImpl: async (_url, init) => {
+        fetchImpl: async (url, init) => {
+          if (String(url).includes('generativelanguage.googleapis.com')) {
+            return new Response(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: { role: 'model', parts: [{ text: 'combo ok' }] },
+                    finishReason: 'STOP',
+                  },
+                ],
+                usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+              }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
           const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
-          if (failFirstIntellectCall && (body.model === 'prime-intellect/intellect-4:free' || body.model === 'google/gemma-4-26b-a4b-it:free')) {
+          if (
+            failFirstIntellectCall &&
+            (body.model === 'prime-intellect/intellect-4:free' ||
+              body.model === '@cf/google/gemma-4-26b-a4b-it')
+          ) {
             failFirstIntellectCall = false;
             return new Response(JSON.stringify({ error: { message: 'rate limited' } }), {
               status: 429,
@@ -507,7 +528,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ctxCombo.executionCtx,
       );
       expect(comboRes.status).toBe(200);
-      expect(comboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('google/gemma-4-31b-it:free');
+      expect(comboRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('qwen/qwen3.8-27b');
       expect(comboRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
       await ctxCombo.flushWaitUntil();
 
@@ -1071,6 +1092,12 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
 
       const app = createGatewayApp({
         resolveUserCredentials: async () => [
+          {
+            provider: 'cloudflare-workers-ai',
+            apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf-mcp-key',
+            quotaSource: 'byok',
+            keyLabel: 'primary',
+          },
           { provider: 'clod', apiKey: 'clod-mcp-key', quotaSource: 'byok', keyLabel: 'primary' },
           { provider: 'vaaya', apiKey: 'vaaya-mcp-key', quotaSource: 'byok', keyLabel: 'primary' },
           {
@@ -1200,7 +1227,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
             method: 'tools/call',
             params: {
               name: 'wireseal_list_live_models',
-              arguments: { category: 'coding', zdr_only: true },
+              arguments: { category: 'vision', zdr_only: true },
             },
           }),
         },
@@ -1216,7 +1243,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       };
       expect(modelsPayload.models.length).toBeGreaterThan(0);
       expect(modelsPayload.models.every((m) => m.zdr)).toBe(true);
-      expect(modelsPayload.aliases.some((a) => a.id === 'wireseal/auto-code')).toBe(true);
+      expect(modelsPayload.aliases.some((a) => a.id === 'wireseal/vision')).toBe(true);
 
       // 4. Fail-closed 401 on private tools without Authorization: Bearer wsl_live_...
       const unauthHealthRes = await app.request(
@@ -1280,9 +1307,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         ctxDelegate.executionCtx,
       );
       expect(delegateRes.status).toBe(200);
-      expect(['Bearer clod-mcp-key', 'Bearer vaaya-mcp-key']).toContain(
-        capturedUpstreamAuth,
-      );
+      expect(capturedUpstreamAuth).toBe('Bearer cf-mcp-key');
       const delegateJson = (await delegateRes.json()) as {
         result: { content: Array<{ text: string }> };
       };

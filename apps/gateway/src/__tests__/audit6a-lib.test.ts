@@ -580,9 +580,9 @@ describe('route selection', () => {
     quotaSource: 'byok',
   } as const;
   const runcrate = {
-    provider: 'runcrate',
+    provider: 'waterfall',
     keyLabel: 'primary',
-    apiKey: 'test-rc',
+    apiKey: 'test-wf',
     quotaSource: 'byok',
   } as const;
   const planOptions = {
@@ -661,7 +661,7 @@ describe('route selection', () => {
       const metrics = { observedCalls: 9, successRate: 1, rateLimit429Rate: 0, p95TtftMs: null };
       vi.spyOn(telemetry, 'getLiveProviderSpeedMap').mockResolvedValue(new Map([
         ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10, compositeRankMs: 100 }],
-        ['runcrate', { ...metrics, provider: 'runcrate', p50TtftMs: 900, p50TokPerSec: 100, compositeRankMs: 900 }],
+        ['waterfall', { ...metrics, provider: 'waterfall', p50TtftMs: 900, p50TokPerSec: 100, compositeRankMs: 900 }],
       ] as const));
       const firstRoute = async (sort?: 'latency' | 'throughput') => {
         const plan = await planRouteExecution({
@@ -673,7 +673,7 @@ describe('route selection', () => {
       };
       expect(await firstRoute()).toBe('openrouter');
       expect(await firstRoute('latency')).toBe('openrouter');
-      expect(await firstRoute('throughput')).toBe('runcrate');
+      expect(await firstRoute('throughput')).toBe('waterfall');
     },
   );
 
@@ -681,7 +681,7 @@ describe('route selection', () => {
     const env = createBaseTestEnv();
     for (const [provider, durationSeconds] of [
       ['openrouter', 120],
-      ['runcrate', 30],
+      ['waterfall', 30],
     ] as const) {
       await setProviderCooldown(env, {
         userId: principal.userId,
@@ -696,7 +696,7 @@ describe('route selection', () => {
       ...planOptions,
       env,
       requestedModel,
-      providerPrefs: { order: ['openrouter', 'runcrate'] },
+      providerPrefs: { order: ['openrouter', 'waterfall'] },
       resolveUserCredentials: async () => [openrouter, runcrate],
     });
     return { env, plan };
@@ -729,8 +729,8 @@ describe('route selection', () => {
       },
     });
     expect(result.queuedMs).toBe(1_100);
-    expect(hosts).toEqual(['api.runcrate.ai']);
-    expect(plan.candidates.every((candidate) => candidate.route.provider === 'runcrate')).toBe(true);
+    expect(hosts).toEqual(['api.getwaterfall.org']);
+    expect(plan.candidates.every((candidate) => candidate.route.provider === 'waterfall')).toBe(true);
   });
 
   it('#5 does not dispatch when the clock is still before the key deadline', async () => {
@@ -796,7 +796,7 @@ describe('route selection', () => {
           clock += ms;
           await setProviderCooldown(env, {
             userId: principal.userId,
-            provider: 'runcrate',
+            provider: 'waterfall',
             keyLabel: 'primary',
             reason: 'upstream_429',
             durationSeconds: 30,

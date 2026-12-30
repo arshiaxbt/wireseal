@@ -222,12 +222,11 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     const app = createGatewayApp({
       now: () => nowMs,
       resolveUserCredentials: async () => [
-        { provider: 'coarena', keyLabel: 'primary', apiKey: 'coarena_live_secret_1', quotaSource: 'byok' },
+        { provider: 'malibu', keyLabel: 'primary', apiKey: 'malibu_test_0001', quotaSource: 'byok' },
         { provider: 'aihorde', keyLabel: 'primary', apiKey: '0000000000', quotaSource: 'zero-signup-cloud' },
         { provider: 'blockrun', keyLabel: 'primary', apiKey: 'keyless', quotaSource: 'zero-signup-cloud' },
         { provider: 'kado', keyLabel: 'primary', apiKey: 'kado_live_workspace_1', quotaSource: 'byok' },
         { provider: 'munito', keyLabel: 'primary', apiKey: 'munito_eu_zdr_key_1', quotaSource: 'byok' },
-        { provider: 'runcrate', keyLabel: 'primary', apiKey: 'rc_live_non_zdr_1', quotaSource: 'byok' },
       ],
       fetchImpl: async (input, init) => {
         const url = String(input);
@@ -244,42 +243,42 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. CoArena GPT-6 routing succeeds when ZDR is not enforced
-    const coarenaRes = await app.request(
+    // 1. Malibu GPT-6 Luna routing succeeds when ZDR is not enforced
+    const malibuRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol',
+          model: 'openai/gpt-6-luna',
           messages: [{ role: 'user', content: 'Solve this architecture problem.' }],
         }),
       },
       env,
     );
-    expect(coarenaRes.status).toBe(200);
-    expect(coarenaRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('coarena');
-    expect(coarenaRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-6.2-sol');
-    expect(coarenaRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
-    expect(capturedCalls.at(-1)?.url).toBe('https://coarena.ai/api/v1/chat/completions');
-    expect(capturedCalls.at(-1)?.body.model).toBe('gpt-6-2-sol');
+    expect(malibuRes.status).toBe(200);
+    expect(malibuRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('malibu');
+    expect(malibuRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('openai/gpt-6-luna');
+    expect(malibuRes.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBeTruthy();
+    expect(capturedCalls.at(-1)?.url).toBe('https://api.malibu.tech/v1/chat/completions');
+    expect(capturedCalls.at(-1)?.body.model).toBe('gpt-6-luna-free');
 
-    // 2. CoArena GPT-6 strictly fails closed (HTTP 422) under :zdr modifier AND X-Wireseal-Zdr-Only header!
-    const coarenaZdrRes = await app.request(
+    // 2. Malibu GPT-6 Luna strictly fails closed (HTTP 422) under :zdr modifier!
+    const malibuZdrRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'openai/gpt-6.2-sol:zdr',
-          messages: [{ role: 'user', content: 'Must never hit CoArena under ZDR.' }],
+          model: 'openai/gpt-6-luna:zdr',
+          messages: [{ role: 'user', content: 'Must never hit Malibu under ZDR.' }],
         }),
       },
       env,
     );
-    expect(coarenaZdrRes.status).toBe(422);
-    const coarenaZdrBody = (await coarenaZdrRes.json()) as { error: { code: string } };
-    expect(coarenaZdrBody.error.code).toBe('zdr_route_unavailable');
+    expect(malibuZdrRes.status).toBe(422);
+    const malibuZdrBody = (await malibuZdrRes.json()) as { error: { code: string } };
+    expect(malibuZdrBody.error.code).toBe('zdr_route_unavailable');
 
     // 3. `upstream-logs-no-train` (Kado & Runcrate & AI Horde) MUST ALSO fail closed with HTTP 422 under :zdr!
     const logsNoTrainZdrRes = await app.request(
@@ -454,22 +453,40 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(capturedCalls.at(-1)?.headers.get('x-kado-web-search')).toBe('on');
     expect(capturedCalls.at(-1)?.body.safety_identifier).toBe('caller_opaque_handle_99');
 
-    // 7. Munito ZDR: routes deepseek/deepseek-v4.1-flash-1214:zdr cleanly to Munito EU ZDR!
-    const munitoRes = await app.request(
+    // 7. Munito (upstream-logs-no-train): blocked under :zdr (HTTP 422) and routes cleanly without :zdr!
+    const munitoZdrBlocked = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: 'deepseek/deepseek-v4.1-flash-1214:zdr',
-          messages: [{ role: 'user', content: 'Strict EU ZDR inference on Munito' }],
+          messages: [{ role: 'user', content: 'Munito is logs-no-train and must fail closed on :zdr' }],
+        }),
+      },
+      env,
+    );
+    expect(munitoZdrBlocked.status).toBe(422);
+
+    const munitoRes = await app.request(
+      'http://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'munito',
+        },
+        body: JSON.stringify({
+          model: 'deepseek/deepseek-v4.1-flash-1214',
+          messages: [{ role: 'user', content: 'Non-ZDR inference on Munito' }],
         }),
       },
       env,
     );
     expect(munitoRes.status).toBe(200);
     expect(munitoRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('munito');
-    expect(munitoRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    expect(munitoRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
     expect(capturedCalls.at(-1)?.url).toBe('https://api.munito.ai/inference/v1/chat/completions');
     expect(capturedCalls.at(-1)?.body.model).toBe('deepseek-ai/deepseek-v4.1-flash-1214');
   });
@@ -1103,7 +1120,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://api.opentyphoon.ai/v1/chat/completions');
     expect(((await typhoonOcrRes.json()) as { text: string }).text).toBe('Typhoon OCR: Invoice #4100');
 
-    // 8. Gonka Embeddings (via explicit X-Wireseal-Provider: gonka on qwen/qwen3-embedding-8b:free)
+    // 8. Gonka mismatched BAAI/bge-m3 route on qwen/qwen3-embedding-8b:free is strictly removed (400!)
     const gonkaEmbRes = await app.request(
       'http://api.wireseal.dev/v1/embeddings',
       {
@@ -1120,12 +1137,6 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
       },
       env,
     );
-    expect(gonkaEmbRes.status).toBe(200);
-    expect(gonkaEmbRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('gonka');
-    expect(capturedMediaCalls.at(-1)?.url).toBe('https://proxy.gonkabroker.com/v1/embeddings');
-    expect(JSON.parse(capturedMediaCalls.at(-1)!.bodyText).model).toBe('BAAI/bge-m3');
-    expect(
-      ((await gonkaEmbRes.json()) as { data: Array<{ embedding: number[] }> }).data[0]?.embedding,
-    ).toEqual([0.12, 0.34, 0.56]);
+    expect(gonkaEmbRes.status).toBe(400);
   });
 });

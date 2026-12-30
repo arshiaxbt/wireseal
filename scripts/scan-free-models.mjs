@@ -248,12 +248,6 @@ const PROVIDER_SCAN_CONFIG = {
     modelsUrl: 'https://api.siliconflow.cn/v1/models',
     envVars: ['SILICONFLOW_API_KEY', 'BYOK_SILICONFLOW_API_KEY'],
   },
-  inferaft: {
-    strategy: 'openai-keyed-or-probe',
-    modelsUrl: 'https://inferaft.com/v1/models',
-    pricingUrl: 'https://inferaft.com/pricing',
-    envVars: ['INFERAFT_API_KEY', 'BYOK_INFERAFT_API_KEY'],
-  },
   merkium: {
     strategy: 'openai-keyed-or-probe',
     envVars: ['MERKIUM_API_KEY', 'BYOK_MERKIUM_API_KEY'],

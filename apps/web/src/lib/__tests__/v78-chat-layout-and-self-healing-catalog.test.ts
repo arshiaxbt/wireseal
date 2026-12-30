@@ -227,14 +227,14 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       kv.store.set(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({
         version: 1,
         providers: {
-          coarena: { expiresAtMs: Date.now() + 60_000, reason: 'internal-break' },
+          malibu: { expiresAtMs: Date.now() + 60_000, reason: 'internal-break' },
           kado: { expiresAtMs: Date.now() - 1 },
         },
       }));
       const [directory, details] = await Promise.all([getWiresealDirectoryData(), readCachedLiveKvSnapshot()]);
-      expect(directory.offlineProviders).toEqual(['coarena', 'vaaya']);
+      expect(directory.offlineProviders).toEqual(['malibu', 'vaaya']);
       expect([...details.offlineProviders].sort()).toEqual(directory.offlineProviders);
-      expect(directory.models.find(m => m.id === 'openai/gpt-6.2-sol')?.liveAvailable).toBe(false);
+      expect(directory.models.find(m => m.id === 'openai/gpt-6-luna')?.liveAvailable).toBe(false);
       expect(JSON.stringify(directory)).not.toContain('internal-break');
       kv.store.delete(KV_PROVIDER_MANUAL_PAUSES_KEY);
       resetWiresealDirectoryCacheForTests();
@@ -248,7 +248,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       ['live-api', 'neptune-1.1', true],
       ['live-fetch', 'merkium/neptune-1.1', true],
       ['fallback-catalog', 'charon-1.2', true],
-    ] as const)('matches the directory, model offer and ZDR badge for %s inventory containing %s', async (source, id, live) => {
+    ] as const)('matches the directory and model offer for %s inventory containing %s', async (source, id, live) => {
       const kv = createMemoryKv();
       kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
       kv.store.set(KV_CATALOG_LIVE_KEY, JSON.stringify({
@@ -262,11 +262,9 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const html = renderToStaticMarkup(React.createElement(AppProviders, null, page));
       expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
       expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
+      // Merkium is classified as upstream-logs-no-train (non-ZDR)
       const header = html.match(/<header\b[^]*?<\/header>/)?.[0];
-      expect(header?.includes('<span dir="ltr">ZDR</span>')).toBe(live);
-      const related = html.match(/<a [^>]+href="\/models\/merkium\/charon-1\.2"[^>]*>[^]*?<\/a>/);
-      expect(related?.[0].includes('>ZDR</span>')).toBe(id === 'charon-1.2');
-      if (!live) expect(html.includes('ZDR) routing available')).toBe(false);
+      expect(header?.includes('<span dir="ltr">ZDR</span>')).toBe(false);
     });
 
     it.each(['charon-1.2', 'unrelated'])('counts only listed routes in a partially available provider snapshot with %s', async id => {
@@ -279,7 +277,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const html = renderToStaticMarkup(React.createElement(AppProviders, null, page));
       const live = id === 'charon-1.2';
       expect(html.includes('Alternative (cURL)')).toBe(!live);
-      if (!live) expect(html.includes('wireseal/never-stop:zdr')).toBe(true);
+      if (!live) expect(html.includes('wireseal/never-stop')).toBe(true);
       expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
       expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
       const total = ALL_MODELS.filter(m => m.routes.some(r => r.provider === 'merkium')).length;
@@ -342,18 +340,18 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
+            cohere: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
           },
         }),
       );
 
       mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
 
-      // Phase A: CoArena goes offline via catalog:live:v2 BEFORE 15-min verifier cron updates models:status:latest
+      // Phase A: Cohere goes offline via catalog:live:v2 BEFORE 15-min verifier cron updates models:status:latest
       const offlineDir = await getWiresealDirectoryData();
       expect(offlineDir.source).toBe('kv-snapshot');
-      expect(offlineDir.offlineProviders).toEqual(['coarena']);
-      expect(toSlimDirectoryPayload(offlineDir).offlineProviders).toEqual(['coarena']);
+      expect(offlineDir.offlineProviders).toEqual(['cohere']);
+      expect(toSlimDirectoryPayload(offlineDir).offlineProviders).toEqual(['cohere']);
 
       // All 3 KV keys + quarantine cache read in parallel; zero Neon Postgres queries
       expect(kv.getCalls).toContain(KV_MODELS_STATUS_KEY);
@@ -361,12 +359,11 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(kv.getCalls).toContain(KV_PROVIDER_OUTAGES_KEY);
       expect(mockCreateNeonHttpDb).not.toHaveBeenCalled();
 
-      const coarenaExclusiveIds = [
-        'openai/gpt-6.2-sol',
-        'openai/gpt-6.1-sol',
-        'openai/gpt-6.1-terra',
+      const cohereExclusiveIds = [
+        'cohere/command-a-plus-05-2026',
+        'cohere/north-mini-code-1.0',
       ];
-      for (const id of coarenaExclusiveIds) {
+      for (const id of cohereExclusiveIds) {
         const entry = offlineDir.models.find((m) => m.model.id === id);
         expect(entry, `Expected ${id} in directory`).toBeDefined();
         expect(entry!.liveAvailable).toBe(false);
@@ -378,15 +375,15 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(multiProviderModel).toBeDefined();
       expect(multiProviderModel!.liveAvailable).toBe(true);
 
-      // Phase B: Even if catalog:live:v2 still had stale IDs, active provider:outage:v1 immediately hides CoArena
+      // Phase B: Even if catalog:live:v2 still had stale IDs, active provider:outage:v1 immediately hides Cohere
       resetWiresealDirectoryCacheForTests();
       kv.store.set(
         KV_CATALOG_LIVE_KEY,
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: {
-              ids: ['gpt-6-2-sol', 'gpt-6-1-sol', 'gpt-6-1-terra', 'gpt-6-luna'],
+            cohere: {
+              ids: ['command-a-plus-05-2026', 'north-mini-code-1.0'],
               source: 'live-fetch',
               syncedAt: new Date().toISOString(),
             },
@@ -396,20 +393,20 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       kv.store.set(
         KV_PROVIDER_OUTAGES_KEY,
         JSON.stringify({
-          coarena: { expiresAtMs: Date.now() + 300_000, reason: 'switched-off' },
+          cohere: { expiresAtMs: Date.now() + 300_000, reason: 'switched-off' },
         }),
       );
 
       const outageDir = await getWiresealDirectoryData();
-      expect(outageDir.offlineProviders).toEqual(['coarena']);
-      const gpt62DuringOutage = outageDir.models.find((m) => m.model.id === 'openai/gpt-6.2-sol');
-      expect(gpt62DuringOutage?.liveAvailable).toBe(false);
-      expect(gpt62DuringOutage?.verificationState).toBe('offline');
+      expect(outageDir.offlineProviders).toEqual(['cohere']);
+      const cohereDuringOutage = outageDir.models.find((m) => m.model.id === 'cohere/command-a-plus-05-2026');
+      expect(cohereDuringOutage?.liveAvailable).toBe(false);
+      expect(cohereDuringOutage?.verificationState).toBe('offline');
 
-      // Phase C: CoArena recovers in catalog:live:v2 and provider:outage:v1 expires, while models:status:latest still had offline
+      // Phase C: Cohere recovers in catalog:live:v2 and provider:outage:v1 expires, while models:status:latest still had offline
       resetWiresealDirectoryCacheForTests();
       const staleOfflineStatus = buildBaselineStatusSnapshot();
-      for (const id of coarenaExclusiveIds) {
+      for (const id of cohereExclusiveIds) {
         staleOfflineStatus[id] = {
           ...staleOfflineStatus[id]!,
           liveAvailable: false,
@@ -420,13 +417,13 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       kv.store.set(
         KV_PROVIDER_OUTAGES_KEY,
         JSON.stringify({
-          coarena: { expiresAtMs: Date.now() - 1_000, reason: 'switched-off' },
+          cohere: { expiresAtMs: Date.now() - 1_000, reason: 'switched-off' },
         }),
       );
 
       const recoveredDir = await getWiresealDirectoryData();
       expect(recoveredDir.offlineProviders).toEqual([]);
-      for (const id of coarenaExclusiveIds) {
+      for (const id of cohereExclusiveIds) {
         const entry = recoveredDir.models.find((m) => m.model.id === id);
         expect(entry?.liveAvailable).toBe(true);
         expect(entry?.verificationState).toBe('catalog-live');
@@ -486,17 +483,17 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify(buildBaselineStatusSnapshot()));
       kv.store.set(KV_CATALOG_LIVE_KEY, JSON.stringify({
         version: 2,
-        providers: { 'nous-portal': { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() } },
+        providers: { 'cloudflare-workers-ai': { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() } },
       }));
       mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
-      const id = 'upstage/solar-mini-4-5-free';
+      const id = 'google/gemma-4-26b-a4b-it:free';
       const models = async (filters: string) => {
         const res = await getModels(new Request('https://wireseal.dev/api/models?q=' + id + filters));
         return (await res.json() as { models: Array<{ id: string; liveAvailable: boolean }> }).models;
       };
-      expect((await models('&provider=nous-portal')).some(m => m.id === id)).toBe(false);
-      expect((await models('&provider=kilo-gateway')).find(m => m.id === id)?.liveAvailable).toBe(true);
-      expect((await models('&provider=nous-portal&include_offline=1')).some(m => m.id === id)).toBe(true);
+      expect((await models('&provider=cloudflare-workers-ai')).some(m => m.id === id)).toBe(false);
+      expect((await models('&provider=openrouter')).find(m => m.id === id)?.liveAvailable).toBe(true);
+      expect((await models('&provider=cloudflare-workers-ai&include_offline=1')).some(m => m.id === id)).toBe(true);
     });
 
     it('excludes liveAvailable: false models by default and returns them with ?include_offline=true', async () => {
@@ -508,7 +505,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         JSON.stringify({
           version: 2,
           providers: {
-            coarena: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
+            cohere: { ids: [], source: 'provider-offline', syncedAt: new Date().toISOString() },
           },
         }),
       );
@@ -523,12 +520,12 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         hiddenOfflineCount: number;
       };
 
-      expect(defaultJson.offlineProviders).toEqual(['coarena']);
-      expect(defaultJson.hiddenOfflineCount).toBe(3);
-      expect(defaultJson.models.length).toBe(ALL_MODELS.length - 3);
-      expect(defaultJson.models.some((m) => m.id === 'openai/gpt-6.2-sol')).toBe(false);
+      expect(defaultJson.offlineProviders).toEqual(['cohere']);
+      expect(defaultJson.hiddenOfflineCount).toBe(2);
+      expect(defaultJson.models.length).toBe(ALL_MODELS.length - 2);
+      expect(defaultJson.models.some((m) => m.id === 'cohere/command-a-plus-05-2026')).toBe(false);
       expect(defaultJson.models.every((m) => m.liveAvailable !== false)).toBe(true);
-      expect(defaultJson.optionalByokModelIds).not.toContain('openai/gpt-6.2-sol');
+      expect(defaultJson.optionalByokModelIds).not.toContain('cohere/command-a-plus-05-2026');
 
       const fullRes = await getModels(
         new Request('https://wireseal.dev/api/models?include_offline=true'),
@@ -541,16 +538,16 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
         hiddenOfflineCount: number;
       };
 
-      expect(fullJson.offlineProviders).toEqual(['coarena']);
+      expect(fullJson.offlineProviders).toEqual(['cohere']);
       expect(fullJson.hiddenOfflineCount).toBe(0);
       expect(fullJson.models.length).toBe(ALL_MODELS.length);
-      const offlineGpt = fullJson.models.find((m) => m.id === 'openai/gpt-6.2-sol');
-      expect(offlineGpt?.liveAvailable).toBe(false);
-      expect(fullJson.optionalByokModelIds).toContain('openai/gpt-6.2-sol');
+      const offlineCohere = fullJson.models.find((m) => m.id === 'cohere/command-a-plus-05-2026');
+      expect(offlineCohere?.liveAvailable).toBe(false);
+      expect(fullJson.optionalByokModelIds).toContain('cohere/command-a-plus-05-2026');
 
       // Detail pages query one ID, but still need the complete provider outage list
       // even for media IDs that have no matching LLM in the directory.
-      for (const id of ['openai/gpt-6.2-sol', MEDIA_MODELS[0]!.id]) {
+      for (const id of ['cohere/command-a-plus-05-2026', MEDIA_MODELS[0]!.id]) {
         const detail = await getModels(
           new Request(`https://wireseal.dev/api/models?include_offline=true&q=${encodeURIComponent(id)}`),
         );

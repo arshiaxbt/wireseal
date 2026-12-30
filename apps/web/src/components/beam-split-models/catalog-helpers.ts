@@ -140,14 +140,12 @@ export const TRENDING_MODEL_ORDER: readonly string[] = [
   'deepseek/deepseek-v4.1-flash-1214',
   'z-ai/glm-5.3:free',
   'qwen/qwen4-35b-a3b',
-  'openai/gpt-6.2-sol',
   'moonshotai/kimi-k3.1-pro',
   'google/gemini-4-hydrogen',
   'minimaxai/minimax-m3.1-flash',
   'thinkingmachines/inkling-2-small',
   'prime-intellect/intellect-4:free',
   'nvidia/nemotron-3-ultra-550b-a55b:free',
-  'meta/muse-glimmer-30b',
   'deepseek/deepseek-v4-pro',
   'reflection/beam-contributor',
   'qwen/qwen3.7-flash:free',
@@ -386,8 +384,7 @@ export const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-bolt-e4b',
-  // OpenAI — older 6.1 Sol & 6 Luna when live/offline-shown (+2 more)
-  'openai/gpt-6.1-sol',
+  // OpenAI — community pool variant
   'openai/gpt-6-luna',
   // Z.ai — older GLM-4.x Flash variants superseded by GLM 5.3 (+2 more)
   'z-ai/glm-4.7-flash',

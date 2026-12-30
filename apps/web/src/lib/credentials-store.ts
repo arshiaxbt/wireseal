@@ -438,26 +438,44 @@ export async function refreshStoredOAuthEnvelope(options: {
 
 export type CloudflareAccountDiscoveryResult =
   | { readonly ok: true; readonly accountId: string; readonly accountName: string | null }
-  | { readonly ok: false; readonly status: number; readonly error: string };
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly error: string;
+      readonly code?: 'multiple_accounts' | 'invalid_account_id';
+      readonly accountCount?: number;
+    };
 
 /**
- * Auto-discovers the first valid 32-hex Cloudflare Account ID for an API token or OAuth access token
- * via `GET https://api.cloudflare.com/client/v4/accounts`. Validates `accountId` strictly against
- * `CLOUDFLARE_ACCOUNT_ID_REGEX` (`^[a-f0-9]{32}$`) for SSRF safety.
+ * Discovers the single 32-hex Cloudflare Account ID for an API token or OAuth access token
+ * via `GET https://api.cloudflare.com/client/v4/accounts`. Fails closed with HTTP 409 if the
+ * token can access multiple accounts and no `preferredAccountId` is explicitly specified, so
+ * Wireseal never silently binds a Paid account (Workers spend limits exclude Workers AI).
+ * Validates `accountId` strictly against `CLOUDFLARE_ACCOUNT_ID_REGEX` (`^[a-f0-9]{32}$`).
  */
 export async function discoverCloudflareAccountId(
   apiToken: string,
   timeoutMs = 5_000,
   signal?: AbortSignal,
+  preferredAccountId?: string | null,
 ): Promise<CloudflareAccountDiscoveryResult> {
   const trimmedToken = apiToken.trim();
   if (!trimmedToken || trimmedToken.length < 8) {
     return { ok: false, status: 400, error: 'Invalid Cloudflare API token.' };
   }
+  const normalizedPreferred = preferredAccountId?.trim().toLowerCase() || null;
+  if (normalizedPreferred && !CLOUDFLARE_ACCOUNT_ID_REGEX.test(normalizedPreferred)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'invalid_account_id',
+      error: 'Cloudflare account_id must be a 32-character lowercase hexadecimal string.',
+    };
+  }
   try {
     const { response: res, rawResponseBody } = await fetchBoundedText(
       fetch,
-      'https://api.cloudflare.com/client/v4/accounts?per_page=10',
+      'https://api.cloudflare.com/client/v4/accounts?per_page=50',
       {
         method: 'GET',
         signal,
@@ -492,20 +510,61 @@ export async function discoverCloudflareAccountId(
     }
     const json = JSON.parse(rawResponseBody) as {
       readonly result?: ReadonlyArray<{ readonly id?: unknown; readonly name?: unknown }>;
+      readonly result_info?: { readonly total_count?: unknown };
     };
     const accounts = Array.isArray(json.result) ? json.result : [];
+    const validAccounts: Array<{ readonly accountId: string; readonly accountName: string | null }> = [];
+    const seenIds = new Set<string>();
     for (const acct of accounts) {
-      if (typeof acct?.id === 'string') {
-        const candidate = acct.id.trim().toLowerCase();
-        if (CLOUDFLARE_ACCOUNT_ID_REGEX.test(candidate)) {
-          const accountName =
-            typeof acct.name === 'string' && acct.name.trim().length > 0
-              ? acct.name.trim().slice(0, 80)
-              : null;
-          return { ok: true, accountId: candidate, accountName };
-        }
-      }
+      if (typeof acct?.id !== 'string') continue;
+      const candidate = acct.id.trim().toLowerCase();
+      if (!CLOUDFLARE_ACCOUNT_ID_REGEX.test(candidate) || seenIds.has(candidate)) continue;
+      seenIds.add(candidate);
+      const accountName =
+        typeof acct.name === 'string' && acct.name.trim().length > 0
+          ? acct.name.trim().slice(0, 80)
+          : null;
+      validAccounts.push({ accountId: candidate, accountName });
     }
+    const totalCountRaw = json.result_info?.total_count;
+    const totalCount =
+      typeof totalCountRaw === 'number' && Number.isFinite(totalCountRaw) && totalCountRaw > 0
+        ? Math.floor(totalCountRaw)
+        : validAccounts.length;
+
+    if (normalizedPreferred) {
+      const matched = validAccounts.find((a) => a.accountId === normalizedPreferred);
+      if (matched) {
+        return { ok: true, accountId: matched.accountId, accountName: matched.accountName };
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: 'invalid_account_id',
+        error:
+          'Selected Cloudflare account_id was not found in this token’s accessible accounts. Verify the 32-hex Free account ID or paste "<freeAccountId>:<apiToken>".',
+      };
+    }
+
+    if (validAccounts.length > 1 || totalCount > 1) {
+      const count = Math.max(validAccounts.length, totalCount);
+      return {
+        ok: false,
+        status: 409,
+        code: 'multiple_accounts',
+        accountCount: count,
+        error: `Multiple Cloudflare accounts (${count}) are accessible on this credential. Wireseal refuses to auto-pick accounts[0] because Cloudflare Workers spend limits exclude Workers AI and Paid accounts incur overage above 10,000 Neurons/day. Paste "<freeAccountId>:<apiToken>" for a Free account, or pass ?account_id=<32-hex-free-account-id> to Cloudflare OAuth.`,
+      };
+    }
+
+    if (validAccounts.length === 1) {
+      return {
+        ok: true,
+        accountId: validAccounts[0]!.accountId,
+        accountName: validAccounts[0]!.accountName,
+      };
+    }
+
     return {
       ok: false,
       status: 400,

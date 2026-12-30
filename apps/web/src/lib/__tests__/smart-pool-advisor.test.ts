@@ -6,6 +6,7 @@ import {
   LLM_PROVIDER_IDS,
   MEDIA_ONLY_PROVIDER_IDS,
   PROVIDER_LIST,
+  PROVIDER_METADATA,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
@@ -73,8 +74,9 @@ describe('computeSmartPoolAdvice', () => {
     expect([...connected]).toEqual(ZERO_SIGNUP_CLOUD_PROVIDER_IDS);
   });
 
-  it('uses the shared RPD for every provider when it is the last daily source available', () => {
+  it('uses the shared RPD for every active provider when it is the last daily source available', () => {
     for (const id of LLM_PROVIDER_IDS) {
+      if (PROVIDER_METADATA[id].suspendedReason) continue;
       const connected = providers.filter((provider) => provider !== id);
       const { recommendations } = computeSmartPoolAdvice(connected);
       expect(recommendations, id).toMatchObject([
@@ -98,39 +100,42 @@ describe('computeSmartPoolAdvice', () => {
   });
 
   it('returns just the summary for a fully connected catalog', () => {
+    const activeRpdTotal = (Object.entries(rates) as Array<[UpstreamProviderId, { rpd: number }]>)
+      .filter(([id]) => !PROVIDER_METADATA[id].suspendedReason)
+      .reduce((sum, [, quota]) => sum + quota.rpd, 0);
     expect(computeSmartPoolAdvice(providers)).toEqual({
       connectedProviders: PROVIDER_LIST.length,
       unlockedModels: new Set(catalog.map((m) => m.id)).size,
-      dailyRequests: Object.values(rates).reduce((sum, quota) => sum + quota.rpd, 0),
+      dailyRequests: activeRpdTotal,
       recommendations: [],
     });
   });
 
   it('credits overlapping suggestions independently and never double counts alternate routes', () => {
     const advice = computeSmartPoolAdvice(['requesty'], {
-      offlineProviders: offlineExcept('requesty', 'modelscope', 'coarena'),
+      offlineProviders: offlineExcept('requesty', 'modelscope', 'llmtr'),
       models: [
         entry('owned', 'requesty', 'modelscope'),
-        entry('shared', 'modelscope', 'modelscope', 'coarena'),
-        entry('extra', 'coarena'),
+        entry('shared', 'modelscope', 'modelscope', 'llmtr'),
+        entry('extra', 'llmtr'),
       ],
     });
     expect(advice.unlockedModels).toBe(1);
     expect(advice.recommendations).toMatchObject([
       { provider: { id: 'modelscope' }, newModels: 1, dailyRequests: rates.modelscope.rpd },
-      { provider: { id: 'coarena' }, newModels: 2, dailyRequests: rates.coarena.rpd },
+      { provider: { id: 'llmtr' }, newModels: 2, dailyRequests: rates.llmtr.rpd },
     ]);
   });
 
   it('keeps a degraded but live route, removing offline providers, routes and pruned models', () => {
     const advice = computeSmartPoolAdvice(['requesty', 'groq'], {
-      offlineProviders: offlineExcept('requesty', 'modelscope', 'coarena', 'waterfall'),
+      offlineProviders: offlineExcept('requesty', 'modelscope', 'llmtr', 'waterfall'),
       models: [
         { ...entry('degraded', 'requesty'), healthState: 'degraded' },
         { ...entry('partial', 'requesty', 'modelscope'), offlineRouteKeys: ['requesty:partial'] },
-        { ...entry('hidden', 'requesty', 'coarena'), liveAvailable: false },
+        { ...entry('hidden', 'requesty', 'llmtr'), liveAvailable: false },
         { ...entry('pruned', 'waterfall'), healthState: 'pruned' },
-        { ...entry('dead', 'coarena'), offlineRouteKeys: ['coarena:dead'] },
+        { ...entry('dead', 'llmtr'), offlineRouteKeys: ['llmtr:dead'] },
         entry('offline', 'groq', 'kado'),
       ],
     });
@@ -155,11 +160,11 @@ describe('computeSmartPoolAdvice', () => {
 
   it('reorders the same sources as their marginal model gains change', () => {
     const options = {
-      offlineProviders: offlineExcept('requesty', 'waterfall', 'coarena'),
+      offlineProviders: offlineExcept('requesty', 'waterfall', 'llmtr'),
       models: [
         entry('shared', 'requesty', 'waterfall'),
         entry('also-shared', 'requesty', 'waterfall'),
-        entry('unique', 'coarena'),
+        entry('unique', 'llmtr'),
       ],
     };
     const before = computeSmartPoolAdvice([], options);
@@ -167,19 +172,27 @@ describe('computeSmartPoolAdvice', () => {
     expect(before.recommendations.map((r) => r.provider.id)).toEqual([
       'requesty',
       'waterfall',
-      'coarena',
+      'llmtr',
     ]);
-    expect(after.recommendations.map((r) => r.provider.id)).toEqual(['coarena', 'waterfall']);
+    expect(after.recommendations.map((r) => r.provider.id)).toEqual(['llmtr', 'waterfall']);
   });
 
   it('prefers ZDR for equal gains and preserves catalog order when all factors tie', () => {
-    const options = {
-      offlineProviders: offlineExcept('requesty', 'munito', 'kitani'),
-      models: [entry('same', 'kitani', 'requesty', 'munito')],
+    const zdrOptions = {
+      offlineProviders: offlineExcept('opentyphoon', 'cloudflare-workers-ai'),
+      models: [entry('same', 'opentyphoon', 'cloudflare-workers-ai')],
+      oauthProviders: new Set<UpstreamProviderId>(),
     };
-    const advice = computeSmartPoolAdvice([], options);
-    expect(advice.recommendations.map((r) => r.provider.id)).toEqual([
-      'munito',
+    expect(computeSmartPoolAdvice([], zdrOptions).recommendations.map((r) => r.provider.id)).toEqual([
+      'cloudflare-workers-ai',
+      'opentyphoon',
+    ]);
+
+    const tieOptions = {
+      offlineProviders: offlineExcept('requesty', 'kitani'),
+      models: [entry('same', 'kitani', 'requesty')],
+    };
+    expect(computeSmartPoolAdvice([], tieOptions).recommendations.map((r) => r.provider.id)).toEqual([
       'requesty',
       'kitani',
     ]);
@@ -187,14 +200,14 @@ describe('computeSmartPoolAdvice', () => {
 
   it('only gives the OAuth bonus for a connection available in this deployment', () => {
     const options = {
-      offlineProviders: offlineExcept('modelscope', 'orcarouter', 'runcrate'),
-      models: [entry('same', 'modelscope', 'orcarouter', 'runcrate')],
+      offlineProviders: offlineExcept('modelscope', 'orcarouter', 'waterfall'),
+      models: [entry('same', 'modelscope', 'orcarouter', 'waterfall')],
     };
     const order = (oauthProviders: ReadonlySet<UpstreamProviderId>) =>
       computeSmartPoolAdvice([], { ...options, oauthProviders }).recommendations.map(
         (r) => r.provider.id,
       );
-    expect(order(new Set())).toEqual(['modelscope', 'runcrate', 'orcarouter']);
-    expect(order(new Set(['orcarouter']))).toEqual(['modelscope', 'orcarouter', 'runcrate']);
+    expect(order(new Set())).toEqual(['modelscope', 'waterfall', 'orcarouter']);
+    expect(order(new Set(['orcarouter']))).toEqual(['modelscope', 'orcarouter', 'waterfall']);
   });
 });

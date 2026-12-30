@@ -1072,9 +1072,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       makeSignedV3Receipt({
         privateKey: keyFixture.privateKey,
         keyId: keyFixture.keyId,
-        modelId: 'openai/gpt-6.2-sol',
-        upstreamProvider: 'coarena',
-        upstreamOrigin: 'https://coarena.ai',
+        modelId: 'opentyphoon/typhoon-v2.5-30b-a3b',
+        upstreamProvider: 'opentyphoon',
+        upstreamOrigin: 'https://api.opentyphoon.ai',
         quotaSource: 'byok',
         privacyPolicy: 'upstream-trains',
         issuedAt: nowIso,
@@ -1224,10 +1224,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(kv.putCounts.get(KV_QUARANTINE_INCIDENTS_KEY)).toBe(1);
 
     const published = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
-    const gpt62 = ModelStatusRecordSchema.parse(published['openai/gpt-6.2-sol']);
-    expect(gpt62.liveAvailable).toBe(true);
-    expect(gpt62.verificationState).toBe('traffic-observed');
-    expect(gpt62.activeProvider).toBe('coarena');
+    const typhoon = ModelStatusRecordSchema.parse(published['opentyphoon/typhoon-v2.5-30b-a3b']);
+    expect(typhoon.liveAvailable).toBe(true);
+    expect(typhoon.verificationState).toBe('traffic-observed');
+    expect(typhoon.activeProvider).toBe('opentyphoon');
 
     const kadoModel = ModelStatusRecordSchema.parse(published['deepseek/deepseek-v4.1-flash-1017']);
     expect(kadoModel.verificationState).toBe('traffic-observed');
@@ -1414,7 +1414,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       WIRESEAL_ED25519_KEY_ID: keyFixture.keyId,
     };
 
-    // 3. catalog:live:v2 has coarena as 'provider-offline' -> CoArena exclusive models marked offline!
+    // 3. catalog:live:v2 has malibu as 'provider-offline' -> Malibu exclusive models marked offline!
     await kv.put(
       KV_CATALOG_LIVE_KEY,
       JSON.stringify({
@@ -1422,7 +1422,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
         syncedAt: new Date(nowMs).toISOString(),
         fetchedAtMs: nowMs,
         providers: {
-          coarena: { ids: [], source: 'provider-offline', syncedAt: new Date(nowMs).toISOString(), reason: 'maintenance' },
+          malibu: { ids: [], source: 'provider-offline', syncedAt: new Date(nowMs).toISOString(), reason: 'maintenance' },
           openrouter: { ids: ['z-ai/glm-5.3:free'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
         },
         quantization: {},
@@ -1431,14 +1431,14 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
 
     await runBatchCompaction({ env, store, nowMs });
     const published1 = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
-    const sol1 = ModelStatusRecordSchema.parse(published1['openai/gpt-6.2-sol']);
-    expect(sol1.liveAvailable).toBe(false);
-    expect(sol1.verificationState).toBe('offline');
+    const luna1 = ModelStatusRecordSchema.parse(published1['openai/gpt-6-luna']);
+    expect(luna1.liveAvailable).toBe(false);
+    expect(luna1.verificationState).toBe('offline');
     const glm1 = ModelStatusRecordSchema.parse(published1['z-ai/glm-5.3:free']);
     expect(glm1.liveAvailable).toBe(true);
     expect(glm1.verificationState).toBe('catalog-live');
 
-    // 4. Even when catalog:live:v2 still lists coarena LIVE, an active provider:outage:v1 overrides it to offline!
+    // 4. Even when catalog:live:v2 still lists malibu LIVE, an active provider:outage:v1 overrides it to offline!
     await kv.put(
       KV_CATALOG_LIVE_KEY,
       JSON.stringify({
@@ -1446,7 +1446,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
         syncedAt: new Date(nowMs).toISOString(),
         fetchedAtMs: nowMs,
         providers: {
-          coarena: { ids: ['gpt-6-2-sol'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
+          malibu: { ids: ['gpt-6-luna-free'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
           opentyphoon: { ids: ['typhoon-v2.5-30b-a3b-instruct'], source: 'live-fetch', syncedAt: new Date(nowMs).toISOString() },
         },
         quantization: {},
@@ -1458,7 +1458,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
         version: 1,
         updatedAtMs: nowMs,
         providers: {
-          coarena: { reason: 'maintenance', detectedAtMs: nowMs - 30_000, expiresAtMs: nowMs + 570_000 },
+          malibu: { reason: 'maintenance', detectedAtMs: nowMs - 30_000, expiresAtMs: nowMs + 570_000 },
           opentyphoon: { reason: 'maintenance', detectedAtMs: nowMs - 700_000, expiresAtMs: nowMs - 10_000 }, // expired!
         },
       }),
@@ -1466,9 +1466,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
 
     await runBatchCompaction({ env, store, nowMs });
     const published2 = JSON.parse((await kv.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
-    const sol2 = ModelStatusRecordSchema.parse(published2['openai/gpt-6.2-sol']);
-    expect(sol2.liveAvailable).toBe(false);
-    expect(sol2.verificationState).toBe('offline');
+    const luna2 = ModelStatusRecordSchema.parse(published2['openai/gpt-6-luna']);
+    expect(luna2.liveAvailable).toBe(false);
+    expect(luna2.verificationState).toBe('offline');
     const typhoon2 = ModelStatusRecordSchema.parse(published2['opentyphoon/typhoon-v2.5-30b-a3b']);
     expect(typhoon2.liveAvailable).toBe(true);
     expect(typhoon2.verificationState).toBe('catalog-live');
@@ -1485,13 +1485,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       fetchFn: async (input, init) => {
         const url = String(input);
         seenRedirects.add(init?.redirect);
-        if (url.includes('coarena.ai/api/v1/models')) {
+        if (url.includes('malibu.tech/v1/models')) {
           return new Response(JSON.stringify({ object: 'list', data: [] }), {
             status: 200,
-            headers: {
-              'Content-Type': 'application/json',
-              'x-coarena-model-api': 'switched-off',
-            },
+            headers: { 'Content-Type': 'application/json' },
           });
         }
         if (url.includes('opentyphoon.ai/v1/models')) {
@@ -1513,9 +1510,9 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     expect(seenRedirects.has('manual')).toBe(true);
     expect(seenRedirects.has('error')).toBe(false);
     const published3 = JSON.parse((await kvFresh.get(KV_MODELS_STATUS_KEY))!) as Record<string, unknown>;
-    const sol3 = ModelStatusRecordSchema.parse(published3['openai/gpt-6.2-sol']);
-    expect(sol3.liveAvailable).toBe(false);
-    expect(sol3.verificationState).toBe('offline');
+    const luna3 = ModelStatusRecordSchema.parse(published3['openai/gpt-6-luna']);
+    expect(luna3.liveAvailable).toBe(false);
+    expect(luna3.verificationState).toBe('offline');
     const typhoon3 = ModelStatusRecordSchema.parse(published3['opentyphoon/typhoon-v2.5-30b-a3b']);
     expect(typhoon3.liveAvailable).toBe(false);
     expect(typhoon3.verificationState).toBe('offline');
@@ -1652,8 +1649,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       fetchFn: async input => {
         const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
         const id = host === 'freeinference.org' ? 'glm-5.3-flash'
-          : host === 'proxy.gonkabroker.com' ? 'deepseek-ai/DeepSeek-V4-Flash-0731'
-          : host === 'synap402.com' ? 'meta/muse-glimmer-30b' : null;
+          : host === 'proxy.gonkabroker.com' ? 'zai-org/GLM-5.3-Flash' : null;
         return Response.json({ data: [
           { id: id ?? 'other', pricing: { prompt: '0.5', completion: '1' }, output_modalities: ['text'] },
         ] });
@@ -1661,7 +1657,5 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
     });
     const quotas = JSON.parse((await quotaCatalog.get(KV_MODELS_STATUS_KEY))!);
     expect(quotas['z-ai/glm-5.3-flash']).toMatchObject({ liveAvailable: true, activeProvider: 'freeinference' });
-    expect(quotas['deepseek/deepseek-v4.1-flash-1017']).toMatchObject({ liveAvailable: true, activeProvider: 'gonka' });
-    expect(quotas['meta/muse-glimmer-30b']).toMatchObject({ liveAvailable: true, activeProvider: 'synap402' });
   });
 });

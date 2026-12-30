@@ -269,8 +269,48 @@ const nextConfig: NextConfig = {
       statusCode: 301,
     },
     {
+      source: '/providers/inferaft',
+      destination: '/providers',
+      statusCode: 301,
+    },
+    {
       source: '/models/openai/gpt-6.2-astra',
-      destination: '/models/openai/gpt-6.2-sol',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/openai/gpt-6.2-sol',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/openai/gpt-6.1-sol',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/openai/gpt-6.1-terra',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/meta/muse-glimmer-30b',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/meta/muse-spark-open',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/mistralai/devstral-2-123b',
+      destination: '/models',
+      statusCode: 301,
+    },
+    {
+      source: '/models/xiaomi/mimo-v2.6-pro',
+      destination: '/models',
       statusCode: 301,
     },
     {

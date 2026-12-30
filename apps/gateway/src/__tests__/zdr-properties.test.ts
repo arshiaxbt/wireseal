@@ -261,8 +261,9 @@ describe(':zdr across the shared catalog', () => {
     })).rejects.toMatchObject({ status: 422, code: 'zdr_route_unavailable' });
   });
 
-  it('fails closed for disconnected all-ZDR chains and presets', async () => {
-    const models = ALL_MODELS.filter(m => m.routes.every(r => r.privacyPolicy === 'zdr')).slice(0, 2);
+  it('fails closed for disconnected ZDR chains and presets', async () => {
+    const models = ALL_MODELS.filter(m => m.routes.some(r => r.privacyPolicy === 'zdr')).slice(0, 2);
+    expect(models.length).toBeGreaterThanOrEqual(2);
     const steps = models.map(m => ({ modelId: m.id }));
     const timestamp = new Date(nowMs).toISOString();
     for (const requestedModel of [models.map(m => m.id).join(',') + ':zdr', 'wireseal/combo/private']) {

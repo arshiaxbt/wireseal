@@ -120,7 +120,13 @@ async function setup(
     onApiKeyUsed: used,
     sleepImpl: async () => {},
     resolveUserCredentials: async () => providers.map((provider) => ({
-      provider, apiKey: 'fixture', keyLabel: 'personal', quotaSource: 'byok' as const,
+      provider,
+      apiKey:
+        provider === 'cloudflare-workers-ai'
+          ? 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_fixture'
+          : 'fixture',
+      keyLabel: 'personal',
+      quotaSource: 'byok' as const,
     })),
     ...options,
     fetchImpl,
@@ -2014,13 +2020,16 @@ describe('media alias constraints and cache provenance', () => {
   });
 
   it('prefers strict routes on multipart requests sorted by retention', async () => {
-    const { post } = await setup({ fetchImpl: async () => Response.json({ text: 'hello' }) }, ['groq', 'vaaya']);
+    const { post } = await setup(
+      { fetchImpl: async () => Response.json({ text: 'hello' }) },
+      ['groq', 'cloudflare-workers-ai'],
+    );
     const form = new FormData();
     form.set('model', 'openai/whisper-large-v3-turbo');
     form.set('file', new Blob(['wav'], { type: 'audio/wav' }), 'voice.wav');
     const res = await post('/v1/audio/transcriptions', form, { [H.SORT]: 'zdr' });
     expect(res.status).toBe(200);
-    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('vaaya');
+    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
   });
 
   it('does not use an unrelated connected provider for an unavailable media pin', async () => {

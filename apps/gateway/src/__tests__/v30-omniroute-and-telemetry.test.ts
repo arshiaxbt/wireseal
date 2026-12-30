@@ -335,7 +335,7 @@ describe('V3.0 Per-User Sharded QuotaCoordinatorDO, Unthrottled 1M/4M BYOK, Omni
     expect(receipt.failoverCount).toBe(2);
     expect(receipt.attemptedProviders).toEqual(['openrouter', 'vaaya']);
     expect(receipt.zdrEnforced).toBe(false);
-    expect(receipt.privacyPolicy).toBe('zdr');
+    expect(receipt.privacyPolicy).toBe('upstream-logs-no-train');
     expect(receipt.upstreamOrigin).toBe('https://vaaya.ai');
     expect(receipt.upstreamModelRequested).toBe('google/gemma-4-26b-a4b-it:free');
     expect(receipt.upstreamModelReturned).toBe('google/gemma-4-26b-a4b-it:free');

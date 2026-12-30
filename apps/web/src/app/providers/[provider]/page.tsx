@@ -236,10 +236,12 @@ export async function generateMetadata({ params }: ProviderPageProps): Promise<M
   const title = rawTitle.length <= 53 ? rawTitle : `${baseProviderName} Free API`;
   const description = buildProviderMetaDescription(provider, models.total);
   const fullTitle = `${title} · Wireseal`;
+  const isSuspended = Boolean(provider.suspendedReason);
 
   return {
     title,
     description,
+    ...(isSuspended ? { robots: { index: false, follow: true } } : {}),
     alternates: {
       canonical: canonicalPath,
     },
@@ -380,7 +382,14 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {access.oauthStartPath ? (
+            {provider.suspendedReason ? (
+              <Link prefetch={false}
+                href="/providers"
+                className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
+              >
+                <span>Browse Active Providers</span>
+              </Link>
+            ) : access.oauthStartPath ? (
               <a
                 href={access.oauthStartPath}
                 className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
@@ -447,7 +456,33 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
         </dl>
 
         {/* Subtle 1-Line Disclosures */}
-        {!liveStatus.hasAnyLiveRoute && (
+        {provider.suspendedReason && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-xl border border-degraded-border bg-degraded-bg/50 px-4 py-3 text-xs text-foreground"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-degraded" aria-hidden="true" />
+            <div className="min-w-0 space-y-1.5">
+              <p className="font-semibold text-degraded">
+                {provider.name} is currently suspended / quarantined from active routing.
+              </p>
+              <p className="text-secondary-foreground">
+                {provider.suspendedReason}{' '}
+                See{' '}
+                <Link prefetch={false} href="/providers" className="font-medium text-foreground underline underline-offset-2">
+                  Active Providers
+                </Link>{' '}
+                or route with{' '}
+                <code dir="ltr" className="font-mono text-foreground">
+                  wireseal/never-stop
+                </code>
+                .
+              </p>
+            </div>
+          </div>
+        )}
+
+        {!provider.suspendedReason && !liveStatus.hasAnyLiveRoute && (
           <div
             role="status"
             className="flex items-start gap-2 rounded-xl border border-failed-border bg-failed-bg/40 px-4 py-3 text-xs text-foreground"

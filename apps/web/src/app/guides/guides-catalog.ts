@@ -151,7 +151,7 @@ const EXISTING_GUIDE_MATRIX: Readonly<
   'zero-data-retention-free-llm-api': {
     group: 'setup',
     matrixEndpoint: `${SEO_API_URL}/v1 (:zdr)`,
-    matrixSlug: 'deepseek/deepseek-v4.1-flash-1214:zdr:redact',
+    matrixSlug: 'qwen/qwen3.8-27b:zdr:redact',
     matrixAdvantage: 'Zero-card ZDR pools · Fail-closed HTTP 422',
   },
 };
@@ -490,10 +490,10 @@ Model ID: wireseal/auto-code`,
         stepNumber: 1,
         title: 'Pin a model and capture a non-streaming response',
         description:
-          'Use a fresh private directory and a key with access to DeepSeek V4.1 Flash through a ZDR route such as Munito. Export WIRESEAL_API_KEY. Run these steps in the same shell with Node.js 20+, curl, jq and sha256sum. The persistence header requests later lookup and log inclusion. Check that X-Wireseal-Receipt-Persisted is true before continuing.',
+          'Use a fresh private directory and a key with access to Qwen3.8 27B through a verified ZDR route on Cloudflare Workers AI. Export WIRESEAL_API_KEY. Run these steps in the same shell with Node.js 20+, curl, jq and sha256sum. The persistence header requests later lookup and log inclusion. Check that X-Wireseal-Receipt-Persisted is true before continuing.',
         codeTitle: 'Shell — save the exact request, headers and response',
         code: `umask 077
-MODEL=deepseek/deepseek-v4.1-flash-1214
+MODEL=qwen/qwen3.8-27b
 jq -n --arg model "$MODEL" '{
   model: $model, stream: false,
   messages: [{role:"user", content:"Explain a unit test in one sentence."}]
@@ -652,7 +652,7 @@ jq -e --slurpfile original audit.json '
         stepNumber: 1,
         title: 'Mint a free key and connect 2–4 zero-card coding pools',
         description:
-          'Open /keys, link OpenRouter Free, Kilo Gateway, or Cloudflare Workers AI with 1-Click OAuth, and optionally add Groq, Google AI Studio, or Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
+          'Open /keys, link OpenRouter Free, Kilo Gateway, or Cloudflare Workers AI (ZDR) with 1-Click OAuth, and optionally add Groq, Google AI Studio, or Munito (1M TPD on DeepSeek V4.1 Flash, logs-no-train).',
       },
       {
         stepNumber: 2,
@@ -672,7 +672,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
           'Split heavy planning from fast commit messages and repo-map edits by combining a frontier coding model with a fast ZDR subagent model.',
         codeTitle: '~/.aider.conf.yml',
         code: `openai-api-base: https://api.wireseal.dev/v1
-model: openai/deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:compact:redact
+model: openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
 weak-model: openai/qwen/qwen3.8-27b:zdr:fast
 auto-commits: true`,
       },
@@ -730,7 +730,7 @@ auto-commits: true`,
       {
         question: 'Which free model works best as Aider’s weak-model?',
         answer:
-          'For short commit messages try qwen/qwen3.8-27b:zdr:fast with Cloudflare Workers AI or Synap402. For google/gemma-4-31b-it:free:zdr, connect CLōD.',
+          'For short commit messages with strict ZDR, use qwen/qwen3.8-27b:zdr:fast on Cloudflare Workers AI. Without :zdr, google/gemma-4-31b-it:free and groq-backed fast models also keep latency low.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -785,7 +785,7 @@ auto-commits: true`,
         stepNumber: 1,
         title: 'Create a $0.00 Wireseal key and link free pools',
         description:
-          'Generate a wsl_live_ key at /keys and connect 1-Click OAuth providers (OpenRouter, Kilo Gateway, Cloudflare Workers AI, Kado) plus any zero-card BYOK pools (Groq, Google AI Studio, NVIDIA NIM, CoArena).',
+          'Generate a wsl_live_ key at /keys and connect 1-Click OAuth providers (OpenRouter, Kilo Gateway, Cloudflare Workers AI, Kado) plus any zero-card BYOK pools (Groq, Google AI Studio, NVIDIA NIM, Munito).',
       },
       {
         stepNumber: 2,
@@ -809,7 +809,7 @@ wire_api = "responses"`,
           'Run codex inside any repository. Append :zdr on private codebases to enforce fail-closed Zero Data Retention (HTTP 422 if unavailable).',
         codeTitle: 'Terminal — Run Codex CLI on Wireseal',
         code: `export WIRESEAL_API_KEY="wsl_live_YOUR_KEY"
-codex --model "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact"`,
+codex --model "qwen/qwen3.8-27b:zdr:never-stop:redact"`,
       },
       {
         stepNumber: 4,
@@ -819,9 +819,9 @@ codex --model "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact"`,
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
-      'openai/gpt-6.2-sol',
       'deepseek/deepseek-v4.1-flash-1214',
       'z-ai/glm-5.3:free',
+      'qwen/qwen3.8-27b',
       'particle-ai/particle-1:free',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
     ],
@@ -858,9 +858,9 @@ codex --model "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact"`,
           'Yes. Wireseal implements POST https://api.wireseal.dev/v1/responses with SSE streaming, tool calling, all 8 composable modifiers, Anti-StealC tool validation, and Ed25519 receipts.',
       },
       {
-        question: 'Can I use GPT-6 models free with Codex CLI?',
+        question: 'Which free models work best with Codex CLI on Wireseal?',
         answer:
-          'Yes. Connect CoArena Free in /keys (explicit dataset-licensing opt-in, zero credit card) to route openai/gpt-6.2-sol, openai/gpt-6.1-terra, and openai/gpt-6-luna, or use ZDR models like DeepSeek V4.1 Flash and GLM-5.3 on private repos.',
+          'Use deepseek/deepseek-v4.1-flash-1214:never-stop:redact or z-ai/glm-5.3:free:never-stop:redact for heavy coding, or pin verified Cloudflare Workers AI :zdr models (such as qwen/qwen3.8-27b:zdr) for private repositories.',
       },
       {
         question: 'How do I switch Codex CLI between ZDR-only and all pools?',
@@ -1143,7 +1143,7 @@ models:
       {
         question: 'How do I stop autocomplete from burning my daily request budget?',
         answer:
-          'For autocomplete, try qwen/qwen3.8-27b:zdr:fast with Cloudflare Workers AI or Synap402. Set a per-key request limit in /keys.',
+          'For autocomplete with strict ZDR, use qwen/qwen3.8-27b:zdr:fast on Cloudflare Workers AI. Set a per-key request limit in /keys.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -1349,7 +1349,7 @@ endpoints:
       models:
         default:
           - "wireseal/never-stop:redact"
-          - "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop"
+          - "deepseek/deepseek-v4.1-flash-1214:never-stop"
           - "qwen/qwen3.8-27b:zdr"
           - "google/gemini-helium"
         fetch: true
@@ -1830,7 +1830,7 @@ console.log(res.choices[0]?.message.content);`,
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
-      'openai/gpt-6.2-sol',
+      'openai/gpt-6-luna',
       'deepseek/deepseek-v4.1-flash-1214',
       'google/gemini-helium',
       'z-ai/glm-5.3:free',
@@ -1935,7 +1935,7 @@ console.log(res.choices[0]?.message.content);`,
         stepNumber: 2,
         title: 'Add 3–4 high-allowance zero-card pools in /keys (no card required)',
         description:
-          'Stack legitimate recurring pools behind the same wsl_live_ key: Kado (1-Click OAuth, 1,000 RPD / 2M TPD), Cloudflare Workers AI (1-Click OAuth, 10,000 Neurons/day ZDR), Google AI Studio (~250–1,500 RPD LLMs + 10K RPD Decisions), Groq Free, Requesty Free (200 RPD), and Munito EU ZDR (1M TPD on DeepSeek V4.1 Flash).',
+          'Stack legitimate recurring pools behind the same wsl_live_ key: Kado (1-Click OAuth, 1,000 RPD / 2M TPD), Cloudflare Workers AI (1-Click OAuth, 10,000 Neurons/day ZDR), Google AI Studio (~250–1,500 RPD LLMs + 10K RPD Decisions), Groq Free, Requesty Free (200 RPD), and Munito (1M TPD on DeepSeek V4.1 Flash, logs-no-train).',
       },
       {
         stepNumber: 3,
@@ -2079,7 +2079,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
         stepNumber: 2,
         title: 'Keep OpenRouter as one pool instead of ripping it out',
         description:
-          'OpenRouter still offers unique :free releases. Connecting OpenRouter alongside Cloudflare Workers AI, Kilo Gateway, Groq, Google AI Studio, Munito EU ZDR, or Vaaya in /keys lets Wireseal use OpenRouter while healthy and roll over cleanly at request #51 without rewriting client code.',
+          'OpenRouter still offers unique :free releases. Connecting OpenRouter alongside Cloudflare Workers AI, Kilo Gateway, Groq, Google AI Studio, Munito, or Vaaya in /keys lets Wireseal use OpenRouter while healthy and roll over cleanly at request #51 without rewriting client code.',
       },
       {
         stepNumber: 3,
@@ -2331,7 +2331,7 @@ const PASSIVE_BYOK_IMMEDIATE_PRUNE_CODES = new Set<string>([
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
   -H "X-Wireseal-Persist-Receipt: true" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"deepseek/deepseek-v4.1-flash-1214:zdr","messages":[{"role":"user","content":"ping"}]}'
+  -d '{"model":"qwen/qwen3.8-27b:zdr","messages":[{"role":"user","content":"ping"}]}'
 
 npx wireseal-verify receipt "$RECEIPT_ID" --json
 npx wireseal-verify log-verify`,
@@ -3050,7 +3050,7 @@ pi --provider wireseal --model "wireseal/never-stop:zdr"`,
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
       'deepseek/deepseek-v4.1-flash-1214',
-      'openai/gpt-6.2-sol',
+      'openai/gpt-6-luna',
       'z-ai/glm-5.3:free',
       'qwen/qwen3.8-27b',
     ],
@@ -3227,7 +3227,7 @@ qwen`,
       {
         question: 'Can I keep Qwen models alongside DeepSeek and GLM in Qwen Code?',
         answer:
-          'Yes. Add any canonical Wireseal model ID (such as qwen/qwen3.8-27b:zdr or deepseek/deepseek-v4.1-flash-1214:zdr) to modelProviders.openai and switch live via /model.',
+          'Yes. Add any canonical Wireseal model ID (such as qwen/qwen3.8-27b:zdr or deepseek/deepseek-v4.1-flash-1214:never-stop) to modelProviders.openai and switch live via /model.',
       },
     ] satisfies readonly SeoFaqItem[],
   },
@@ -3476,7 +3476,7 @@ droid`,
     recommendedModelIds: [
       'deepseek/deepseek-v4.1-flash-1214',
       'z-ai/glm-5.3:free',
-      'openai/gpt-6.2-sol',
+      'openai/gpt-6-luna',
       'qwen/qwen3.8-27b',
     ],
     safetyTips: [
@@ -3996,7 +3996,7 @@ export const triageAgent = new Agent({
       'deepseek/deepseek-v4.1-flash-1214',
       'z-ai/glm-5.3:free',
       'qwen/qwen3.8-27b',
-      'openai/gpt-6.2-sol',
+      'openai/gpt-6-luna',
     ],
     safetyTips: [
       {
@@ -4224,7 +4224,7 @@ print(agent("Draft a minimal TypeScript retry helper with exponential backoff.")
       },
     ] satisfies readonly GuideStep[],
     recommendedModelIds: [
-      'openai/gpt-6.2-sol',
+      'openai/gpt-6-luna',
       'deepseek/deepseek-v4.1-flash-1214',
       'nvidia/nemotron-3-ultra-550b-a55b:free',
       'z-ai/glm-5.3:free',
@@ -4671,7 +4671,7 @@ curl -iS ${SEO_API_URL}/v1/chat/completions \\
     ],
     tldr: `Swap Helicone’s proxy URL (oai.helicone.ai/v1 or gateway.helicone.ai) and Helicone-Auth header for ${SEO_API_URL}/v1 and Authorization: Bearer $WIRESEAL_API_KEY — or bootstrap client configs with npx @wireseal/cli init --zdr. Wireseal keeps 0% BYOK markup, verifies routing with Ed25519 receipts without logging prompts, and fails closed on :zdr.`,
     matrixEndpoint: `${SEO_API_URL}/v1`,
-    matrixSlug: 'deepseek/deepseek-v4.1-flash-1214:zdr',
+    matrixSlug: 'qwen/qwen3.8-27b:zdr',
     matrixAdvantage: '0% BYOK markup · Ed25519 receipts without prompt logs · Fail-closed :zdr',
     quickSpecs: [
       {

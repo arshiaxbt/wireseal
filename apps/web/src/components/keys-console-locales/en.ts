@@ -274,7 +274,8 @@ export const EN_KEYS_UI: KeysUiStrings = {
   groupOptInTitle: 'Opt-In Regional Pools',
   groupMediaTitle: 'Audio / Media Pools',
   cfTokenTemplateLink: '1-Click Cloudflare Token Template',
-  cfAutoDiscoverHint: 'Paste token — Account ID auto-discovered.',
+  cfAutoDiscoverHint:
+    'Use a Free Cloudflare account (10,000 Neurons/day hard cap; Workers spend limits exclude Workers AI — Paid accounts can incur overage). Paste token (single-account) or "<freeAccountId>:<apiToken>".',
   slotsUnit: 'slots',
   addKeyInline: '+ Add key',
   keySingular: 'key',
@@ -399,6 +400,10 @@ export const EN_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuth token exchange failed. Please retry.',
     invalid_token: 'Empty credential returned. Please retry.',
     oauth_not_configured: '1-Click OAuth not configured — paste a free API key below.',
+    cloudflare_multiple_accounts:
+      'Multiple Cloudflare accounts detected. Wireseal refuses to auto-pick accounts[0] because Paid accounts incur Workers AI overage beyond 10,000 Neurons/day (Workers spend limits do not cover Workers AI). Paste "<freeAccountId>:<apiToken>" for a Free account below, or start OAuth with ?account_id=<32-hex-free-account-id>.',
+    invalid_account_id:
+      'Invalid Cloudflare account_id. Provide a 32-character lowercase hex Account ID from a Free Cloudflare account.',
   },
   complianceByGate: EN_COMPLIANCE_BY_GATE,
 };

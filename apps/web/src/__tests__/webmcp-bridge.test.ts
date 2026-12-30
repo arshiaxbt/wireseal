@@ -38,10 +38,12 @@ afterEach(() => {
 describe('WebMCP quota estimates', () => {
   it('uses the same request-weighted ZDR share and account limits as the portal', async () => {
     const { call } = mount();
-    const providers = ['openrouter', 'vaaya', 'openrouter'];
+    const providers = ['openrouter', 'cloudflare-workers-ai', 'openrouter'];
     const requests = PROVIDER_METADATA.openrouter.estimatedDailyRequests;
-    const strict = PROVIDER_METADATA.vaaya.estimatedDailyRequests * 2;
-    const tokens = PROVIDER_METADATA.openrouter.estimatedDailyTokens + PROVIDER_METADATA.vaaya.estimatedDailyTokens * 2;
+    const strict = PROVIDER_METADATA['cloudflare-workers-ai'].estimatedDailyRequests * 2;
+    const tokens =
+      PROVIDER_METADATA.openrouter.estimatedDailyTokens +
+      PROVIDER_METADATA['cloudflare-workers-ai'].estimatedDailyTokens * 2;
     expect(await call('calculate_free_quota', { providers, keys_per_provider: 2 })).toMatchObject({
       estimatedDailyRequests: requests + strict,
       estimatedDailyTokens: tokens,

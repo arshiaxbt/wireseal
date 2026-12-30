@@ -153,12 +153,27 @@ export function getLiveCatalogStats(): LiveCatalogStats {
 }
 
 export function getTopFlagshipModels(limit = 12): readonly WiresealModel[] {
-  return [...ALL_MODELS]
-    .sort((a, b) => {
-      const flagDiff = Number(Boolean(b.isFlagship)) - Number(Boolean(a.isFlagship));
-      return flagDiff !== 0 ? flagDiff : a.popularityRank - b.popularityRank;
-    })
-    .slice(0, limit);
+  const sorted = [...ALL_MODELS].sort((a, b) => {
+    const flagDiff = Number(Boolean(b.isFlagship)) - Number(Boolean(a.isFlagship));
+    return flagDiff !== 0 ? flagDiff : a.popularityRank - b.popularityRank;
+  });
+  const top = sorted.slice(0, limit);
+  const hasMixedZdr = top.some(
+    (m) =>
+      m.routes.some((r) => r.privacyPolicy === 'zdr') &&
+      m.routes.some((r) => r.privacyPolicy !== 'zdr'),
+  );
+  if (!hasMixedZdr && top.length > 0) {
+    const topMixedZdr = sorted.find(
+      (m) =>
+        m.routes.some((r) => r.privacyPolicy === 'zdr') &&
+        m.routes.some((r) => r.privacyPolicy !== 'zdr'),
+    );
+    if (topMixedZdr && !top.some((m) => m.id === topMixedZdr.id)) {
+      top[top.length - 1] = topMixedZdr;
+    }
+  }
+  return top;
 }
 
 export function getProviderModelCounts(): Readonly<
@@ -886,7 +901,7 @@ const client = new OpenAI({
 });
 
 const res = await client.chat.completions.create({
-  model: "deepseek/deepseek-v4.1-flash-1214:zdr:never-stop:redact",
+  model: "qwen/qwen3.8-27b:zdr:never-stop:redact",
   messages: [{ role: "user", content: "Audit these firewall rules." }],
 });`,
     faqs: [
@@ -955,7 +970,7 @@ export const GUIDE_PAGES: readonly GuidePageData[] = [
         stepNumber: 1,
         title: 'Get a free key & connect a ZDR pool',
         description:
-          'For wireseal/auto-code:zdr, connect Munito or TokenRouter in /keys. Create a scoped key with ZDR-Only and Redact enabled, then export it as WIRESEAL_API_KEY.',
+          'For wireseal/auto-code:zdr, connect Cloudflare Workers AI (Free account, 10,000 Neurons/day stateless ZDR) in /keys. Create a scoped key with ZDR-Only and Redact enabled, then export it as WIRESEAL_API_KEY.',
       },
       {
         stepNumber: 2,
@@ -1077,7 +1092,7 @@ OpenAI API Key:            wsl_live_YOUR_SCOPED_KEY
 # Add any of these custom model slugs in Cursor → Models → + Add model:
 # Modifiers are independent: :redact scrubs secrets, :zdr enforces retention, :never-stop fails over.
 wireseal/never-stop:zdr:redact
-deepseek/deepseek-v4.1-flash-1214:never-stop:zdr:redact
+deepseek/deepseek-v4.1-flash-1214:never-stop:redact
 qwen/qwen3.8-27b:zdr:redact`,
       },
       {
@@ -1107,7 +1122,6 @@ qwen/qwen3.8-27b:zdr:redact`,
     recommendedModelIds: [
       'deepseek/deepseek-v4.1-flash-1214',
       'z-ai/glm-5.3:free',
-      'openai/gpt-6.1-terra',
       'google/gemini-4-hydrogen',
       'deepseek/deepseek-v4.1-flash-1017',
       'qwen/qwen3.8-27b',
@@ -1359,7 +1373,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
       {
         stepNumber: 1,
         title: 'Connect one or more verified Zero Data Retention (ZDR) free providers',
-        description: `Check the route list for your model in /models, then connect a matching provider in /keys. For the DeepSeek example below, use Munito or TokenRouter. Wireseal excludes Groq and OpenRouter from :zdr because a connected account alone does not establish retention settings for each endpoint.`,
+        description: `Check the route list for your model in /models, then connect Cloudflare Workers AI (Free account, 10,000 Neurons/day stateless ZDR) in /keys. Wireseal excludes Groq, OpenRouter, and unverified non-ZDR aggregators from :zdr unless a provider documents zero prompt retention for that endpoint.`,
       },
       {
         stepNumber: 2,
@@ -1372,7 +1386,7 @@ aider --model openai/deepseek/deepseek-v4.1-flash-1214:never-stop:compact:redact
   -H "X-Wireseal-Persist-Receipt: true" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "deepseek/deepseek-v4.1-flash-1214:zdr:redact:never-stop",
+    "model": "qwen/qwen3.8-27b:zdr:redact:never-stop",
     "messages": [
       {"role": "user", "content": "Remove the contact address dev@example.org."}
     ]

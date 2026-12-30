@@ -10,7 +10,7 @@ import { createInstrumentedKV } from './test-helpers.js';
 
 const day = 86_400_000;
 const nowMs = Date.parse('2026-12-24T11:00:00Z');
-const solo = ALL_MODELS.find(m => m.routes.length === 1 && m.routes[0]?.provider === 'coarena')!;
+const solo = ALL_MODELS.find(m => m.routes.length === 1 && m.routes[0]?.provider === 'opentyphoon')!;
 const route = solo.routes[0]!;
 
 function fixture(payload: unknown) {
@@ -36,7 +36,7 @@ describe('catalog and health agreement', () => {
   );
 
   it.each([nowMs - day, nowMs + day])('expires an invalid catalog timestamp %d before the health sweep', async fetchedAtMs => {
-    const data = { version: 2, fetchedAtMs, providers: { coarena: { source: 'provider-offline', ids: [] } } };
+    const data = { version: 2, fetchedAtMs, providers: { opentyphoon: { source: 'provider-offline', ids: [] } } };
     expect(isCatalogLiveV2Fresh(parseCatalogLiveV2(JSON.stringify(data)), nowMs)).toBe(false);
     const { env } = fixture(data);
     const sweep = await runZeroSignupHealthSweep({ env, nowMs, models: [solo], maxProbes: 0 });
@@ -44,7 +44,7 @@ describe('catalog and health agreement', () => {
   });
 
   it('treats a malformed timestamp as missing evidence, keeping undated legacy arrays compatible', () => {
-    const providers = { coarena: [route.upstreamModelId] };
+    const providers = { opentyphoon: [route.upstreamModelId] };
     expect(isCatalogLiveV2Fresh(parseCatalogLiveV2(JSON.stringify({ providers, syncedAt: 'bad' })), nowMs)).toBe(false);
     expect(isCatalogLiveV2Fresh(parseCatalogLiveV2(JSON.stringify({ providers })), nowMs)).toBe(true);
   });
@@ -52,7 +52,7 @@ describe('catalog and health agreement', () => {
   it('expires only carried observations in an otherwise fresh KV payload', async () => {
     const { env, kv, store } = fixture({
       version: 2, fetchedAtMs: nowMs, providers: {
-        coarena: { source: 'provider-offline', ids: [], syncedAt: new Date(nowMs - day).toISOString() },
+        opentyphoon: { source: 'provider-offline', ids: [], syncedAt: new Date(nowMs - day).toISOString() },
         blockrun: { source: 'kv-cache', ids: ['active'] },
       },
     });
@@ -68,7 +68,7 @@ describe('catalog and health agreement', () => {
   it('never applies an expired exclusion after an unsuccessful provider refresh', async () => {
     const { env, kv, store } = fixture({
       version: 2, fetchedAtMs: nowMs - 2 * day,
-      providers: { coarena: { source: 'provider-offline', ids: [] } },
+      providers: { opentyphoon: { source: 'provider-offline', ids: [] } },
     });
     await runBatchCompaction({ env, store, nowMs, fetchFn: async () => new Response(null, { status: 404 }) });
     const status = JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!);
@@ -78,11 +78,11 @@ describe('catalog and health agreement', () => {
   it('never lets a legacy live override contradict an active provider outage', async () => {
     const { env, kv, store } = fixture({
       version: 2, fetchedAtMs: nowMs,
-      providers: { coarena: { source: 'live-fetch', ids: [route.upstreamModelId] } },
+      providers: { opentyphoon: { source: 'live-fetch', ids: [route.upstreamModelId] } },
       models: { [solo.id]: { liveAvailable: true } },
     });
     kv.store.set(KV_PROVIDER_OUTAGES_KEY, JSON.stringify({
-      version: 1, providers: { coarena: { expiresAtMs: nowMs + 1000 } },
+      version: 1, providers: { opentyphoon: { expiresAtMs: nowMs + 1000 } },
     }));
     await runBatchCompaction({ env, store, nowMs });
     const status = JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!);

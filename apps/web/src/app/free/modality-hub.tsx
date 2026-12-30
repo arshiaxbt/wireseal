@@ -114,7 +114,7 @@ print(audio.meta.receipt_id, audio.meta.served_provider)`,
       {
         question: 'Which free TTS models support Zero Data Retention (ZDR)?',
         answer:
-          'Try deepgram/aura-2-en:zdr on Cloudflare Workers AI or vaaya/kokoro-82m:zdr on Vaaya. You can also use wireseal/tts:zdr to choose among eligible routes.',
+          'Try deepgram/aura-2-en:zdr on Cloudflare Workers AI, or use wireseal/tts:zdr to route strictly to verified ZDR TTS providers (non-ZDR pools like Vaaya are excluded on :zdr).',
       },
       {
         question: 'Is Wireseal TTS drop-in compatible with OpenAI audio.speech?',
@@ -176,7 +176,7 @@ curl ${SEO_API_URL}/v1/audio/transcriptions \\
       {
         question: 'How can I run Whisper Large v3 Turbo free without a credit card?',
         answer:
-          'POST audio to /v1/audio/transcriptions with openai/whisper-large-v3-turbo:zdr to use eligible Cloudflare Workers AI or Vaaya routes. The standard Whisper model also supports Groq.',
+          'POST audio to /v1/audio/transcriptions with openai/whisper-large-v3-turbo:zdr to route strictly through Cloudflare Workers AI (stateless ZDR). Without :zdr, Wireseal can also route through Groq or Vaaya.',
       },
       {
         question: 'Which free STT models handle long recordings or multilingual audio?',
@@ -234,7 +234,7 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
       {
         question: 'Which free OCR APIs support Zero Data Retention for sensitive documents?',
         answer:
-          'Wireseal lists Cloudflare Workers AI and Moondream for moondream/moondream3.1-9b-a2b:zdr. Check that the selected provider and account meet your document handling requirements.',
+          'Wireseal routes moondream/moondream3.1-9b-a2b:zdr strictly to Cloudflare Workers AI (stateless ZDR). Non-ZDR OCR providers such as Moondream Cloud, OpenTyphoon, and NVIDIA NIM are automatically excluded when :zdr is active.',
       },
       {
         question: 'Can I cache repeated OCR calls or redact PII from OCR prompts?',
@@ -244,7 +244,7 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
       {
         question: 'What are the highest-throughput free OCR tiers on Wireseal?',
         answer:
-          'OpenTyphoon (SCB 10X) provides 200 RPM / 5 RPS on Typhoon OCR v1.5, NVIDIA NIM offers ~40 RPM on Nemotron OCR v2, and Moondream 3.1 stacks Cloudflare Workers AI + Moondream ZDR.',
+          'OpenTyphoon (SCB 10X) provides 200 RPM / 5 RPS on Typhoon OCR v1.5, NVIDIA NIM offers ~40 RPM on Nemotron OCR v2, and Moondream 3.1 stacks Cloudflare Workers AI (ZDR) + Moondream Cloud (logs-no-train).',
       },
     ],
   },
@@ -369,7 +369,7 @@ print(len(emb.data["data"][0]["embedding"]), ranked.data["results"])`,
       {
         question: 'Which free embedding & reranker models support Zero Data Retention (ZDR)?',
         answer:
-          'For embeddings, use qwen/qwen3-embedding-8b:free:zdr with Vaaya or google/embeddinggemma-2:zdr with Cloudflare Workers AI. For reranking, try baai/bge-reranker-base-v2:zdr on Cloudflare Workers AI.',
+          'For strict ZDR embeddings, use google/embeddinggemma-2:zdr on Cloudflare Workers AI. For strict ZDR reranking, use baai/bge-reranker-base-v2:zdr on Cloudflare Workers AI.',
       },
       {
         question: 'Does Wireseal support edge caching and secret redaction on RAG endpoints?',

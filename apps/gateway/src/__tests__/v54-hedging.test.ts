@@ -36,7 +36,10 @@ const messages = [{ role: 'user' as const, content: 'hello' }];
 const credentials = (...providers: UpstreamProviderId[]) =>
   providers.map((provider) => ({
     provider,
-    apiKey: 'fixture-' + provider,
+    apiKey:
+      provider === 'cloudflare-workers-ai'
+        ? 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf-fixture-token'
+        : 'fixture-' + provider,
     quotaSource: 'byok' as const,
   }));
 
@@ -252,10 +255,13 @@ describe(':fast before first response', () => {
   it.each(['disabled', 'no modifier', 'ZDR', 'kill switch'])(
     'does not race when gated by %s',
     async (gate) => {
-      const base = await plan(gate === 'no modifier' ? model : model + ':fast', [
-        'munito',
-        'orcarouter',
-      ]);
+      const base =
+        gate === 'ZDR'
+          ? await plan('qwen/qwen3.8-27b:fast', ['cloudflare-workers-ai', 'groq'])
+          : await plan(gate === 'no modifier' ? model : model + ':fast', [
+              'munito',
+              'orcarouter',
+            ]);
       const routePlan = {
         ...base,
         // Deliberately pass a mixed plan to exercise the execution guard independently.
@@ -396,7 +402,7 @@ describe('winning provider headers and signed receipts', () => {
     });
     const bindings = createBindings();
     const { executionCtx, flushWaitUntil } = createMockExecutionContext();
-    const requested = 'deepseek/deepseek-v4.1:zdr:fast';
+    const requested = 'deepseek/deepseek-v4.1:fast';
     const request = app.request(
       path,
       {
@@ -423,7 +429,7 @@ describe('winning provider headers and signed receipts', () => {
     expect(res.headers.get('X-Wireseal-Hedge-Delay-Ms')).toBe('2200');
     expect(res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('tokenrouter');
     expect(res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe(model);
-    expect(res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    expect(res.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
     expect(await res.text()).toContain('winner');
     expect(signals.map((signal) => signal.aborted)).toEqual([true, false]);
     await flushWaitUntil();

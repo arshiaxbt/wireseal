@@ -118,7 +118,6 @@ const STREAM_OPTIONS_CAPABLE_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'siliconflow',
   'llm-kiwi',
   'z-ai',
-  'inferaft',
 ]);
 
 /** Providers that accept `reasoning_effort` across reasoning-capable models. */
@@ -207,7 +206,6 @@ const STRICT_TOOL_REJECTING_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'siliconflow',
   'llm-kiwi',
   'z-ai',
-  'inferaft',
 ]);
 
 /** Strict providers that reject `seed` and `user` request parameters. */
@@ -247,7 +245,6 @@ const SEED_USER_UNSUPPORTED_PROVIDERS = new Set<OpenAiCompatProviderId>([
   'siliconflow',
   'llm-kiwi',
   'z-ai',
-  'inferaft',
 ]);
 
 /** Providers whose OpenAI compatibility layer rejects `parallel_tool_calls` (HTTP 422). */
@@ -292,7 +289,6 @@ const COERCE_NULL_ASSISTANT_CONTENT_PROVIDERS = new Set<OpenAiCompatProviderId>(
   'siliconflow',
   'llm-kiwi',
   'z-ai',
-  'inferaft',
 ]);
 
 const CLOUDFLARE_DEFAULT_MAX_TOKENS = 4096;
@@ -344,7 +340,6 @@ const DEFAULT_ENDPOINTS: Record<OpenAiCompatProviderId, string> = {
   siliconflow: 'https://api.siliconflow.cn/v1/chat/completions',
   'llm-kiwi': 'https://api.llm.kiwi/v1/chat/completions',
   'z-ai': 'https://api.z.ai/api/paas/v4/chat/completions',
-  inferaft: 'https://inferaft.com/v1/chat/completions',
 };
 
 const BALANCE_EXHAUSTED_TEXT_REGEX =

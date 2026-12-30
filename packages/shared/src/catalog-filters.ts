@@ -46,6 +46,7 @@ export const BANNED_PROVIDER_IDS = [
   'speechmatics',
   'sybil',
   'inception-labs',
+  'inferaft',
 ] as const;
 
 export const BANNED_PROVIDER_SET: ReadonlySet<string> = new Set<string>(BANNED_PROVIDER_IDS);

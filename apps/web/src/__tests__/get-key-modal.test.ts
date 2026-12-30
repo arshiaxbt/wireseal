@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
   owner: '', pending: false, site: '', strict: false, blocked: false,
   save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(),
 }));
-const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
 vi.mock('@/components/app-providers', () => ({
   useWireseal: () => ({
     apiBaseUrl: 'https://gateway.test', setLastMintedKey: state.save, turnstileSiteKey: state.site,

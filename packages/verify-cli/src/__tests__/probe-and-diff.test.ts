@@ -769,7 +769,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       'https://api.siliconflow.cn/v1/chat/completions',
       'https://api.llm.kiwi/v1/chat/completions',
       'https://api.z.ai/api/paas/v4/chat/completions',
-      'https://inferaft.com/v1/chat/completions',
     ]);
 
     const mockFetch: FetchLike = async (input, init) => {
@@ -930,11 +929,11 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'clod/gemma-4-31b-it',
       ],
       [
-        'deepseek/deepseek-v4.1-flash-1017',
+        'z-ai/glm-5.3-flash',
         'freeinference',
         'freeinference-local-key',
         'https://freeinference.org/v1/chat/completions',
-        'deepseek-v4-flash',
+        'glm-5.3-flash',
       ],
       [
         'deepseek/deepseek-v4.1-flash-1214',
@@ -972,7 +971,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'deepseek-ai/DeepSeek-V4.1-Flash-1214',
       ],
       [
-        'openai/gpt-6.2-sol',
+        'gpt-6-2-sol',
         'coarena',
         'coarena-local-key',
         'https://coarena.ai/api/v1/chat/completions',
@@ -1056,21 +1055,21 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'evren/deepseek-v4.1-flash-tr',
       ],
       [
-        'deepseek/deepseek-v4.1-flash-1017',
+        'z-ai/glm-5.3-flash',
         'gonka',
         'gonka-local-key',
         'https://proxy.gonkabroker.com/v1/chat/completions',
-        'deepseek-ai/DeepSeek-V4-Flash-0731',
+        'zai-org/GLM-5.3-Flash',
       ],
       [
-        'deepseek/deepseek-v4.1-flash-1214',
+        'deepseek-ai/DeepSeek-V4.1-Flash-1214',
         'runcrate',
         'rc_live_local_key',
         'https://api.runcrate.ai/v1/chat/completions',
         'deepseek-ai/DeepSeek-V4.1-Flash-1214',
       ],
       [
-        'google/gemma-4-26b-a4b-it:free',
+        'gemma-4-26b-a4b-it-luminous:free',
         'routeway',
         'routeway-local-key',
         'https://api.routeway.ai/v1/chat/completions',
@@ -1091,7 +1090,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'typhoon-v2.5-30b-a3b-instruct',
       ],
       [
-        'nvidia/nemotron-3.5-lightning:free',
+        'plugsky-micro',
         'plugsky',
         'plugsky-local-key',
         'https://api.plugsky.com/v1/chat/completions',
@@ -1105,7 +1104,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'deepseek-v4.1-flash-1214-free',
       ],
       [
-        'qwen/qwen3.8-27b',
+        'qwen3-coder-30b',
         'synap402',
         'synap402-local-key',
         'https://synap402.com/v1/chat/completions',
@@ -1146,13 +1145,6 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'https://api.z.ai/api/paas/v4/chat/completions',
         'GLM-4.7-Flash',
       ],
-      [
-        'deepseek/deepseek-v4.1-flash-1214',
-        'inferaft',
-        'rl_inferaft_local_key',
-        'https://inferaft.com/v1/chat/completions',
-        'deepseek-v4.1-flash',
-      ],
     ];
 
     for (const [model, provider, key] of cases) {
@@ -1176,7 +1168,7 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
       expect(code).toBe(0);
     }
 
-    expect(officialCalls).toHaveLength(42);
+    expect(officialCalls).toHaveLength(41);
     cases.forEach(([_model, provider, key, expectedUrl, expectedModel], idx) => {
       const call = officialCalls[idx]!;
       expect(call.url).toBe(expectedUrl);

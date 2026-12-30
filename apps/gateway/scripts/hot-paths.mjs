@@ -5,7 +5,7 @@ import { planRouteExecution } from '../src/lib/router.ts';
 import { createSafeEgressOpenAiSseStream } from '../src/lib/tool-safety.ts';
 
 const model = 'deepseek/deepseek-v4.1-flash-1214';
-const credentials = ['inferaft', 'munito', 'tokenrouter', 'openrouter', 'kilo-gateway', 'blockrun']
+const credentials = ['munito', 'tokenrouter', 'openrouter', 'kilo-gateway', 'blockrun']
   .map(provider => ({ provider, apiKey: 'fixture', quotaSource: 'byok' }));
 const plan = requestedModel => planRouteExecution({
   requestedModel, allowFallback: true, env: { ENVIRONMENT: 'test' },

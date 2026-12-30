@@ -11,7 +11,7 @@ import {
 import { getModelDirectOAuthStart, isModelOAuthAccessible } from '../catalog-utils';
 import type { EnrichedModelEntry } from '../wireseal-data';
 
-const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
 const strict = model.routes.find(r => r.privacyPolicy === 'zdr')!;
 const standard = model.routes.find(r => r.privacyPolicy !== 'zdr')!;
 const key = (route: Pick<typeof strict, 'provider' | 'upstreamModelId'>) =>

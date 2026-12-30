@@ -25,12 +25,14 @@ describe('V97 GSC & Bing Webmaster SEO indexing fixes', () => {
     expect(built).toContain('http-equiv="content-language"');
   });
 
-  it('redirects /playground and retired /models/openai/gpt-6.2-astra permanently (301) and avoids global /api/ links in layout.tsx', async () => {
+  it('redirects /playground, /providers/inferaft, and retired /models/openai/gpt-6.2-astra permanently (301) and avoids global /api/ links in layout.tsx', async () => {
     const nextConfigSrc = await fs.readFile(path.join(WEB_ROOT, 'next.config.ts'), 'utf8');
     expect(nextConfigSrc).toContain("source: '/playground'");
     expect(nextConfigSrc).toContain("destination: '/chat'");
     expect(nextConfigSrc).toContain("source: '/models/openai/gpt-6.2-astra'");
-    expect(nextConfigSrc).toContain("destination: '/models/openai/gpt-6.2-sol'");
+    expect(nextConfigSrc).toContain("destination: '/models'");
+    expect(nextConfigSrc).toContain("source: '/providers/inferaft'");
+    expect(nextConfigSrc).toContain("destination: '/providers'");
 
     const layoutSrc = await fs.readFile(path.join(WEB_ROOT, 'src/app/layout.tsx'), 'utf8');
     expect(layoutSrc).not.toContain('href="/api/incidents?format=rss"');

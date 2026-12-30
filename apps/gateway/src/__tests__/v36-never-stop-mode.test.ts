@@ -541,32 +541,33 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. User has Vaaya (402, ZDR) + Google AI Studio (NON-ZDR!) + CLoD (ZDR):
-    //    deepseek/deepseek-v4.1-flash-1017:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR CLoD!
+    // 1. User has Cloudflare Workers AI (primary key 402 + backup key 200, ZDR) + Google AI Studio (NON-ZDR!):
+    //    qwen/qwen3.8-27b:never-stop:zdr MUST skip Google AI Studio and fail over ONLY to ZDR Cloudflare Workers AI!
     const urls1: string[] = [];
+    let cfCalls = 0;
     const app1 = createGatewayApp({
       now: () => 1_798_000_000_000,
       sleepImpl: async () => {},
       fetchImpl: async (input, init) => {
         const url = String(input);
         urls1.push(url);
-        if (url.includes('vaaya.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Vaaya quota exhausted' } }), {
+        if (url.includes('generativelanguage.googleapis.com')) {
+          throw new Error('SECURITY VIOLATION: non-ZDR Google AI Studio was called under :zdr!');
+        }
+        if (url.includes('api.cloudflare.com') && ++cfCalls === 1) {
+          return new Response(JSON.stringify({ error: { message: 'Primary slot exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
           });
         }
-        if (url.includes('generativelanguage.googleapis.com')) {
-          throw new Error('SECURITY VIOLATION: non-ZDR Google AI Studio was called under :zdr!');
-        }
         const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
-        return makeOpenAiOk(body.model ?? 'nvidia/nemotron-3-ultra-550b-a55b:free', 'ZDR failover ok');
+        return makeOpenAiOk(body.model ?? '@cf/qwen/qwen3.8-27b', 'ZDR failover ok');
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'vaaya',
-          apiKey: 'vaaya_sk_zdr_1',
-          keyLabel: 'default',
+          provider: 'cloudflare-workers-ai',
+          apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_zdr_primary_1',
+          keyLabel: 'primary',
           quotaSource: 'byok',
         },
         {
@@ -576,9 +577,9 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           quotaSource: 'byok',
         },
         {
-          provider: 'clod',
-          apiKey: 'clod-safe',
-          keyLabel: 'default',
+          provider: 'cloudflare-workers-ai',
+          apiKey: 'b1b2c3d4e5f60718293a4b5c6d7e8f90:cf_zdr_backup_2',
+          keyLabel: 'backup',
           quotaSource: 'byok',
         },
       ],
@@ -593,7 +594,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'deepseek/deepseek-v4.1-flash-1017:never-stop:zdr',
+          model: 'qwen/qwen3.8-27b:never-stop:zdr',
           messages: [{ role: 'user', content: 'Confidential repo refactor.' }],
         }),
       },
@@ -603,11 +604,11 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(res1.status).toBe(200);
     expect(res1.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
     expect(res1.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
-    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('clod');
+    expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
     expect(res1.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(urls1.some((u) => u.includes('googleapis.com'))).toBe(false);
 
-    // 2. User has ONLY Vaaya (402, ZDR) + Google AI Studio (NON-ZDR):
+    // 2. User has ONLY Cloudflare Workers AI (402, ZDR) + Google AI Studio (NON-ZDR):
     //    MUST fail closed without EVER touching Google AI Studio!
     const urls2: string[] = [];
     const app2 = createGatewayApp({
@@ -616,8 +617,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input) => {
         const url = String(input);
         urls2.push(url);
-        if (url.includes('vaaya.ai')) {
-          return new Response(JSON.stringify({ error: { message: 'Vaaya quota exhausted' } }), {
+        if (url.includes('api.cloudflare.com')) {
+          return new Response(JSON.stringify({ error: { message: 'Cloudflare quota exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -626,8 +627,8 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       },
       resolveUserCredentials: async () => [
         {
-          provider: 'vaaya',
-          apiKey: 'vaaya_sk_zdr_2',
+          provider: 'cloudflare-workers-ai',
+          apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_zdr_only_2',
           keyLabel: 'default',
           quotaSource: 'byok',
         },
@@ -649,14 +650,16 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'deepseek/deepseek-v4.1-flash-1017:zdr:never-stop',
+          model: 'qwen/qwen3.8-27b:zdr:never-stop',
           messages: [{ role: 'user', content: 'Strict ZDR private code.' }],
         }),
       },
       env,
     );
     expect(res2.status).toBe(402);
-    expect(urls2).toEqual(['https://vaaya.ai/api/llm/v1/chat/completions']);
+    expect(urls2).toEqual([
+      'https://api.cloudflare.com/client/v4/accounts/a1b2c3d4e5f60718293a4b5c6d7e8f90/ai/v1/chat/completions',
+    ]);
 
     // 3. The only connected ZDR fallback is cooling down. Never call Google.
     const res3 = await app2.request(

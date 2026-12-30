@@ -115,8 +115,8 @@ function buildProvidersDirectoryJsonLd(
         '@type': 'ItemList',
         '@id': `${pageUrl}#itemlist`,
         name: 'Zero-Card Free AI API Providers',
-        numberOfItems: UPSTREAM_PROVIDER_IDS.length,
-        itemListElement: UPSTREAM_PROVIDER_IDS.map((providerId, index) => {
+        numberOfItems: UPSTREAM_PROVIDER_IDS.filter((id) => !PROVIDER_METADATA[id].suspendedReason).length,
+        itemListElement: UPSTREAM_PROVIDER_IDS.filter((id) => !PROVIDER_METADATA[id].suspendedReason).map((providerId, index) => {
           const provider = PROVIDER_METADATA[providerId];
           const models = getProviderModels(providerId);
           return {
@@ -137,7 +137,7 @@ function buildProvidersDirectoryJsonLd(
             name: 'Do any listed providers require a credit card or finite starter credits?',
             acceptedAnswer: {
               '@type': 'Answer',
-              text: `No. All ${UPSTREAM_PROVIDER_IDS.length} providers listed on Wireseal offer strictly recurring $0.00 zero-card access without credit-card gates or one-time starter-credit traps, spanning ${counts.oauthCount} 1-Click OAuth providers, ${counts.zeroSignupCount} zero-signup remote cloud pools, and recurring BYOK tiers covering ${counts.totalModels} verified models.`,
+              text: `No. All ${UPSTREAM_PROVIDER_IDS.filter((id) => !PROVIDER_METADATA[id].suspendedReason).length} active providers listed on Wireseal offer strictly recurring $0.00 zero-card access without credit-card gates or one-time starter-credit traps, spanning ${counts.oauthCount} 1-Click OAuth providers, ${counts.zeroSignupCount} zero-signup remote cloud pools, and recurring BYOK tiers covering ${counts.totalModels} verified models.`,
             },
           },
           {
@@ -168,7 +168,9 @@ export default function ProvidersDirectoryPage() {
   const rawAppUrl = getPublicAppUrl().replace(/\/+$/, '');
   const jsonLdAppUrl = rawAppUrl.includes('.workers.dev') ? PRODUCTION_APP_URL : rawAppUrl;
 
-  const allProviders: ProviderMetadata[] = UPSTREAM_PROVIDER_IDS.map((id) => PROVIDER_METADATA[id]);
+  const allProviders: ProviderMetadata[] = UPSTREAM_PROVIDER_IDS.map((id) => PROVIDER_METADATA[id]).filter(
+    (p) => !p.suspendedReason,
+  );
   const providersByGroup = new Map<ProviderGroup, ProviderMetadata[]>();
   for (const group of PROVIDER_GROUP_ORDER) {
     providersByGroup.set(group, []);

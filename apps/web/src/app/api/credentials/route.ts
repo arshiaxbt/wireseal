@@ -272,12 +272,16 @@ async function handlePost(request: Request) {
     ? PROVIDER_METADATA[provider].zeroSignupDefaultSecret!
     : rawSecret;
 
-  // Cloudflare Workers AI: auto-discover 32-hex accountId if user pasted a bare API token without `:`
+  // Cloudflare Workers AI: auto-discover single 32-hex accountId if user pasted a bare API token without `:`.
+  // Multi-account tokens fail closed (HTTP 409) so Paid accounts are never silently selected.
   if (provider === 'cloudflare-workers-ai') {
     if (!secretToStore.includes(':')) {
       const discovered = await discoverCloudflareAccountId(secretToStore);
       if (!discovered.ok) {
-        return NextResponse.json({ error: discovered.error }, { status: 400 });
+        return NextResponse.json(
+          { error: discovered.error, ...(discovered.code ? { code: discovered.code } : {}) },
+          { status: discovered.status === 409 ? 409 : 400 },
+        );
       }
       secretToStore = `${discovered.accountId}:${secretToStore}`;
     }

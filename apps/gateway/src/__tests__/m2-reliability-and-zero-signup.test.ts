@@ -180,12 +180,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
       rpd: 200,
       defaultCooldownSeconds: 60,
     });
-    expect(PROVIDER_RATE_WINDOW_DEFAULTS.inferaft).toEqual({
-      rpm: 1200,
-      rpd: 1200,
-      defaultCooldownSeconds: 30,
-    });
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(46);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
 
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_m2_new_providers_1';
@@ -272,7 +267,6 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     ['llm-kiwi', 'minimax/minimax-m3', 'minimax-m3'],
     ['z-ai', 'z-ai/glm-4.7-flash', 'GLM-4.7-Flash'],
     ['z-ai', 'z-ai/glm-4.6v-flash', 'GLM-4.6V-Flash'],
-    ['inferaft', 'deepseek/deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash'],
   ] as const)('routes %s BYOK for %s and blocks :zdr before dispatch', async (provider, id, slug) => {
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_opt_in_byok';
@@ -352,9 +346,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     expect(calls).toEqual([{
       url: provider === 'llm-kiwi'
         ? 'https://api.llm.kiwi/v1/chat/completions'
-        : provider === 'inferaft'
-          ? 'https://inferaft.com/v1/chat/completions'
-          : 'https://api.z.ai/api/paas/v4/chat/completions',
+        : 'https://api.z.ai/api/paas/v4/chat/completions',
       auth: `Bearer ${apiKey}`,
       model: slug,
     }]);
@@ -875,7 +867,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
     expect(mmJson.error.code).toBe('user_credential_required');
     expect(mmJson.error.message).not.toContain('connect 1-Click OpenRouter OAuth');
     expect(mmJson.error.wireseal?.requiredProviders).toContain('modelscope');
-    expect(mmJson.error.wireseal?.requiredProviders).toContain('runcrate');
+    expect(mmJson.error.wireseal?.requiredProviders).toContain('llm-kiwi');
     expect(mmJson.error.wireseal?.connectedProviders).toContain('openrouter');
     expect(mmJson.error.wireseal?.supportsOAuth).toBe(false);
 

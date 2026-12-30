@@ -240,7 +240,7 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
   });
 
   it.each(['rpc', 'http'])('keeps strict live proof routing and receipt claims consistent over %s', async (transport) => {
-    const modelId = 'upstage/solar-mini-4-5-free';
+    const modelId = 'google/gemma-4-26b-a4b-it:free';
     const forwarded: string[] = [];
     let attested = true;
     const respond = (input: { modelId: string; nonce: string }) => {
@@ -248,7 +248,7 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
       return {
         ok: true as const, passed: true, nonce: input.nonce,
         receipt: {
-          ...liveProofReceipt(input.modelId, 'nous-portal'), zdrEnforced: attested,
+          ...liveProofReceipt(input.modelId, 'cloudflare-workers-ai'), zdrEnforced: attested,
         },
       };
     };
@@ -264,7 +264,11 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
       new Request('https://wireseal.dev/api/verify/live', {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json', [WIRESEAL_HEADERS.PROVIDER_KEY]: 'fixture',
+          'Content-Type': 'application/json',
+          [WIRESEAL_HEADERS.PROVIDER_KEY]:
+            upstreamOverride === 'cloudflare-workers-ai'
+              ? 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_fixture'
+              : 'fixture',
           'cf-connecting-ip': transport === 'rpc' ? '192.0.2.1' : '192.0.2.2',
         },
         body: JSON.stringify({
@@ -273,13 +277,13 @@ describe('Codex Audit #3 Security & Reliability Hardening (apps/web)', () => {
         }),
       }),
     );
-    expect((await post('kilo-gateway', false)).status).toBe(422);
+    expect((await post('openrouter', false)).status).toBe(422);
     expect(forwarded).toEqual([]);
-    const valid = await post('nous-portal', false);
+    const valid = await post('cloudflare-workers-ai', false);
     expect(valid.status).toBe(200);
     expect(await valid.json()).toMatchObject({ zdrEnforced: true });
     attested = false;
-    const mismatch = await post('nous-portal', true);
+    const mismatch = await post('cloudflare-workers-ai', true);
     expect(mismatch.status).toBe(422);
     expect(forwarded).toEqual([modelId + ':zdr', modelId + ':zdr']);
   });

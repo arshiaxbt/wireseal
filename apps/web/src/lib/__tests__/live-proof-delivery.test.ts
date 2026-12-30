@@ -22,7 +22,7 @@ vi.mock('../runtime-env', () => ({
 }));
 
 const modelId = ALL_MODELS.find(m => m.routes.some(r => r.provider === 'openrouter'))!.id;
-const mixed = 'upstage/solar-mini-4-5-free';
+const mixed = 'google/gemma-4-26b-a4b-it:free';
 const nonce = 'probe-test-nonce';
 const request = (body: object, headers?: Record<string, string>) => new Request('https://portal.test/api/verify/live', {
   method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
@@ -108,7 +108,7 @@ describe.each(['rpc', 'http'])('live proof delivery via %s', (mode) => {
   });
 
   it('fails closed without dispatch for a strict pool with no eligible credential', async () => {
-    vault('kilo-gateway', 'oauth-kilo');
+    vault('openrouter', 'oauth-openrouter');
     const res = await batch(request({ modelIds: [mixed], zdrOnly: true }));
     expect(res.status).toBe(422);
     expect(history).toHaveLength(0);
@@ -116,7 +116,7 @@ describe.each(['rpc', 'http'])('live proof delivery via %s', (mode) => {
   });
 
   it('keeps strict suffixes on both transports, with one probe for repeated aliases', async () => {
-    vault('nous-portal', 'byok');
+    vault('cloudflare-workers-ai', 'byok');
     const res = await batch(request({ modelIds: [mixed, mixed + ':ZDR:fast', mixed], zdrOnly: false }));
     expect(res.status).toBe(200);
     expect(history.map(p => p.modelId)).toEqual([mixed + ':zdr']);
@@ -125,7 +125,7 @@ describe.each(['rpc', 'http'])('live proof delivery via %s', (mode) => {
   });
 
   it('does not claim a strict result when the verifier omits the privacy attestation', async () => {
-    vault('nous-portal', 'byok');
+    vault('cloudflare-workers-ai', 'byok');
     respond = input => {
       const result = reply(input);
       return { ...result, receipt: { ...result.receipt, zdrEnforced: false } };
@@ -140,7 +140,7 @@ it('preserves a paused provider response over RPC even if only the error message
   const ordinary = await single(request({ modelId, nonce }));
   expect(ordinary.status).toBe(503);
   expect(await ordinary.json()).toMatchObject({ code: 'route_unavailable' });
-  vault('nous-portal', 'byok');
+  vault('cloudflare-workers-ai', 'byok');
   const strict = await batch(request({ modelIds: [mixed], zdrOnly: true }));
   expect(strict.status).toBe(422);
   expect(await strict.json()).toMatchObject({ code: 'zdr_unavailable' });
@@ -180,7 +180,7 @@ it('returns 422 for a strict suffix even on an empty pool', async () => {
 });
 
 it('does not send credentials when an out-of-date vault response no longer matches a strict route', async () => {
-  vault('kilo-gateway', 'oauth-kilo');
+  vault('openrouter', 'oauth-openrouter');
   const res = await single(request({ modelId: mixed + ':zdr', nonce }));
   expect(res.status).toBe(422);
   expect(history).toHaveLength(0);

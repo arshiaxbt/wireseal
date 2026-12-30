@@ -212,7 +212,6 @@ const PROVIDER_BRAND_KEYS: Readonly<Record<UpstreamProviderId, BrandKey>> = {
   siliconflow: 'siliconflow',
   'llm-kiwi': 'llm-kiwi',
   'z-ai': 'z-ai',
-  inferaft: 'inferaft',
 };
 
 const COMPLIANCE_DISCLOSURES: Readonly<

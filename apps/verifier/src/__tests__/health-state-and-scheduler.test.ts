@@ -621,7 +621,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     const passiveObs = parsePassiveTelemetryObservations(
       await kv.get(KV_OBSERVATORY_TELEMETRY_KEY),
     );
-    expect(passiveObs).toHaveLength(6);
+    expect(passiveObs).toHaveLength(5);
 
     const env: VerifierEnv = {
       ENVIRONMENT: 'test',
@@ -680,9 +680,9 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(health1!.models['minimax/minimax-m3']?.state).toBe('pruned');
     expect(health1!.models['minimax/minimax-m3']?.healthyRoutes).toBe(0);
 
-    // z-ai/glm-5.3:free had only openrouter pruned via passive paid_flip -> 2 healthy routes remain!
+    // z-ai/glm-5.3:free had only openrouter pruned via passive paid_flip -> 1 healthy route remains!
     expect(health1!.models['z-ai/glm-5.3:free']?.state).toBe('healthy');
-    expect(health1!.models['z-ai/glm-5.3:free']?.healthyRoutes).toBe(2);
+    expect(health1!.models['z-ai/glm-5.3:free']?.healthyRoutes).toBe(1);
     expect(
       health1!.models['z-ai/glm-5.3:free']?.routes['openrouter:z-ai/glm-5.3:free']?.state,
     ).toBe('pruned');
@@ -706,7 +706,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(minimaxStatus.verificationState).toBe('offline');
     const glmStatus = ModelStatusRecordSchema.parse(statusMap1['z-ai/glm-5.3:free']);
     expect(glmStatus.liveAvailable).toBe(true);
-    expect(glmStatus.activeProvider).toBe('runcrate'); // skipped pruned openrouter route!
+    expect(glmStatus.activeProvider).toBe('waterfall'); // skipped pruned openrouter route!
 
     // Verify rotating batches across 4 ticks cover all 23 zero-signup routes with <= 8 probes per tick
     const tick2 = await runScheduledTask({
@@ -742,7 +742,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(tick4.probesExecuted).toBe(8);
 
     const uniqueProbed = new Set(probedPairs);
-    expect(uniqueProbed.size).toBe(23); // All 23 zero-signup routes rotated through cleanly!
+    expect(uniqueProbed.size).toBe(22); // All 22 zero-signup routes rotated through cleanly!
 
     // stepfun/step-5-preview failed 1st time in tick3 -> degraded, then prioritized in tick4 and failed 2nd time -> its blockrun route is pruned (while nim/modelscope keep the model healthy)!
     const health4 = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));

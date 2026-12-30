@@ -67,9 +67,9 @@ afterEach(async () => {
 });
 
 it('offers only live setup providers and ZDR-capable alternatives after a route outage', async () => {
-  const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+  const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
   const strict = model.routes.find(r => r.privacyPolicy === 'zdr')!;
-  const standard = model.routes.find(r => r.provider === 'kilo-gateway')!;
+  const standard = model.routes.find(r => r.provider === 'openrouter')!;
   const current = { ...model, routes: [strict, standard] };
   const keyOf = (route: typeof strict) => route.provider + ':' + route.upstreamModelId;
   const setOffline = (route: typeof strict) => {
@@ -85,8 +85,8 @@ it('offers only live setup providers and ZDR-capable alternatives after a route 
   setOffline(standard);
   await probe.render();
   const hrefs = () => probe.all().map(el => String(el.props.href ?? ''));
-  expect(hrefs().some(href => href.startsWith('/api/oauth/kilo/'))).toBe(false);
-  expect(hrefs().some(href => href.includes('provider=' + strict.provider))).toBe(true);
+  expect(hrefs().some(href => href.startsWith('/api/oauth/openrouter/'))).toBe(false);
+  expect(hrefs().some(href => href.includes('provider=' + strict.provider) || href.startsWith('/api/oauth/cloudflare/'))).toBe(true);
   expect(probe.all().some(el => String(el.props.code).includes('X-Provider-Key'))).toBe(true);
   state.params.set('zdr', '1');
   setOffline(strict);

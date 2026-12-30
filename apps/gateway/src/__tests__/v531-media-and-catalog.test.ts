@@ -37,6 +37,11 @@ async function mediaFixture() {
       { provider: 'nvidia-nim', apiKey: 'fixture', quotaSource: 'byok' },
       { provider: 'openrouter', apiKey: 'fixture', quotaSource: 'byok' },
       { provider: 'vaaya', apiKey: 'fixture', quotaSource: 'byok' },
+      {
+        provider: 'cloudflare-workers-ai',
+        apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_fixture_token',
+        quotaSource: 'byok',
+      },
     ],
   });
   const post = (path: string, body: unknown, provider = 'nvidia-nim') =>
@@ -137,14 +142,14 @@ it('retains the last good BlockRun list on parse errors but closes an unavailabl
 it.each(['maintenance', 'quarantine', 'cooldown'])('reports %s on connected ZDR media and chat routes', async (reason) => {
   const { post, env, kv, fetchImpl } = await mediaFixture();
   const media = MEDIA_MODELS.find(m => m.modality === 'embeddings' &&
-    m.routes.some(r => r.provider === 'vaaya' && r.privacyPolicy === 'zdr'))!;
-  const chat = ALL_MODELS.find(m => m.routes.some(r => r.provider === 'vaaya' && r.privacyPolicy === 'zdr'))!;
+    m.routes.some(r => r.provider === 'cloudflare-workers-ai' && r.privacyPolicy === 'zdr'))!;
+  const chat = ALL_MODELS.find(m => m.routes.some(r => r.provider === 'cloudflare-workers-ai' && r.privacyPolicy === 'zdr'))!;
   if (reason === 'cooldown') {
     await setProviderCooldown(env, {
-      userId: 'user_test_1', provider: 'vaaya', keyLabel: 'primary', durationSeconds: 60, reason: 'upstream_429', nowMs,
+      userId: 'user_test_1', provider: 'cloudflare-workers-ai', keyLabel: 'primary', durationSeconds: 60, reason: 'upstream_429', nowMs,
     });
   } else if (reason === 'maintenance') {
-    await recordProviderMaintenanceOutage(env, 'vaaya', 'maintenance', nowMs);
+    await recordProviderMaintenanceOutage(env, 'cloudflare-workers-ai', 'maintenance', nowMs);
   } else {
     const trustScore = computeTrustScore({
       proofTier: 'T1-Audited', passRate7d: 0.4, toolCallF1: 0.5, needleRecallScore: 0.5,
@@ -154,13 +159,13 @@ it.each(['maintenance', 'quarantine', 'cooldown'])('reports %s on connected ZDR 
     kv.seed(KV_MODELS_STATUS_KEY, Object.fromEntries([media, chat].map(({ id }) => [id, {
       modelId: id, proofTier: 'T1-Audited', status: 'quarantined', trustScore,
       lastProbedAt: new Date(nowMs).toISOString(), passRate24h: 0, passRate7d: 0.4,
-      consecutiveFailures: 2, quarantinedProviders: ['vaaya'], medianTtftMs: null, medianTokensPerSec: null,
+      consecutiveFailures: 2, quarantinedProviders: ['cloudflare-workers-ai'], medianTtftMs: null, medianTokensPerSec: null,
     }])));
   }
   const chatResult = await post('/v1/chat/completions', {
     model: chat.id + ':zdr', messages: [{ role: 'user', content: 'hi' }],
-  }, 'vaaya');
-  const mediaResult = await post(media.endpoint, { model: media.id + ':zdr', input: 'hi' }, 'vaaya');
+  }, 'cloudflare-workers-ai');
+  const mediaResult = await post(media.endpoint, { model: media.id + ':zdr', input: 'hi' }, 'cloudflare-workers-ai');
   for (const result of [chatResult, mediaResult]) {
     expect(result.status).toBe(reason === 'cooldown' ? 429 : 503);
     if (reason === 'cooldown') expect(result.headers.get('Retry-After')).toBe('60');

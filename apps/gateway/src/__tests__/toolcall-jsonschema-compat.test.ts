@@ -398,9 +398,14 @@ async function runGateway(
     fetchImpl,
     receiptStore: store,
     resolveUserCredentials: async () => [
-      { provider: 'clod', keyLabel: 'strict', apiKey: 'clod-test', quotaSource: 'byok' },
+      {
+        provider: 'cloudflare-workers-ai',
+        keyLabel: 'strict',
+        apiKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90:cf_test_token',
+        quotaSource: 'byok',
+      },
       { provider: 'openrouter', keyLabel: 'main', apiKey: 'example', quotaSource: 'byok' },
-      { provider: 'runcrate', keyLabel: 'other', apiKey: 'second', quotaSource: 'byok' },
+      { provider: 'waterfall', keyLabel: 'other', apiKey: 'second', quotaSource: 'byok' },
     ],
   });
   const ctx = createMockExecutionContext();
@@ -491,7 +496,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         return toolResponse('```json\n' + JSON.stringify({ path }).slice(0, -1) + ',}\n```');
       },
       {
-        model: 'google/gemma-4-31b-it:free:zdr:redact',
+        model: 'google/gemma-4-26b-a4b-it:free:zdr:redact',
         messages: [
           { role: 'system', content: 'Keep prior instructions.' },
           { role: 'user', content: email },
@@ -503,7 +508,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         },
       },
       'chat/completions',
-      { [WIRESEAL_HEADERS.REDACT_MODE]: mode, [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'clod' },
+      { [WIRESEAL_HEADERS.REDACT_MODE]: mode, [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'cloudflare-workers-ai' },
     );
     expect(result.status).toBe(200);
     expect(urls).toHaveLength(2);
@@ -525,7 +530,7 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
       zdrEnforced: true,
       privacyPolicy: 'zdr',
       upstreamRequestId: 'final',
-      upstreamProvider: 'clod',
+      upstreamProvider: 'cloudflare-workers-ai',
     });
     expect(result.headers.get(WIRESEAL_HEADERS.SIGNATURE)).toBe(result.receipt?.signature);
   });
@@ -537,17 +542,17 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         urls.push(String(url));
         return rejectFormat();
       },
-      { ...request, model: 'google/gemma-4-31b-it:free:zdr' },
+      { ...request, model: 'google/gemma-4-26b-a4b-it:free:zdr' },
       'chat/completions',
       {
-        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'clod,openrouter',
+        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'cloudflare-workers-ai,openrouter',
       },
     );
     expect(result.status).toBe(400);
     expect(result.headers.get(compatHeader)).toBe('json_schema');
     expect(urls).toHaveLength(2);
     expect(urls[0]).toBe(urls[1]);
-    expect(urls[0]).toContain('clod.io');
+    expect(urls[0]).toContain('api.cloudflare.com');
   });
 
   it('does not re-enter schema negotiation after a short rate limit on the retry', async () => {
@@ -568,16 +573,16 @@ describe('gateway compatibility headers, privacy and signed receipts', () => {
         sent.push(JSON.parse(String(init?.body)));
         return sent.length <= 2 ? rejectFormat() : completion();
       },
-      { ...request, provider: { order: ['openrouter', 'runcrate'] } },
+      { ...request, provider: { order: ['openrouter', 'waterfall'] } },
       'chat/completions',
       {
-        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,runcrate',
+        [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,waterfall',
       },
     );
     expect(result.status).toBe(200);
     expect(sent.map((b) => b.response_format)).toEqual([format, { type: 'json_object' }, format]);
     expect(sent[2]!.messages).toEqual(messages);
-    expect(result.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('runcrate');
+    expect(result.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('waterfall');
     expect(result.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
     expect(result.headers.has(compatHeader)).toBe(false);
   });
@@ -818,11 +823,11 @@ describe('completion envelope integrity', () => {
       ? completion({ content: null, tool_calls: [null] })
       : completion({ content: 'done' }), {
         model: model + ':redact', messages: [{ role: 'user', content: 'reader@example.test' }], tools,
-        provider: { order: ['openrouter', 'runcrate'] },
-      }, 'chat/completions', { [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,runcrate' });
+        provider: { order: ['openrouter', 'waterfall'] },
+      }, 'chat/completions', { [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'openrouter,waterfall' });
     expect(result.status).toBe(200);
     expect(calls).toBe(2);
-    expect(result.receipt).toMatchObject({ upstreamProvider: 'runcrate', failoverCount: 1, toolCallSafety: 'no-tools' });
+    expect(result.receipt).toMatchObject({ upstreamProvider: 'waterfall', failoverCount: 1, toolCallSafety: 'no-tools' });
   });
 });
 

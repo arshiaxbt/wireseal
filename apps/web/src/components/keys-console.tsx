@@ -393,7 +393,6 @@ const NON_ZDR_HIGH_QUOTA_BYOK_IDS: readonly UpstreamProviderId[] = [
   'freeinference',
   'inpherio',
   'llm-kiwi',
-  'inferaft',
 ];
 
 const OPTIN_REGIONAL_BYOK_IDS: readonly UpstreamProviderId[] = [
@@ -405,15 +404,15 @@ const OPTIN_REGIONAL_BYOK_IDS: readonly UpstreamProviderId[] = [
 
 const CORE_CLOUD_BYOK_PROVIDERS: readonly ProviderMetadata[] = CORE_CLOUD_BYOK_IDS.map(
   (id) => PROVIDER_METADATA[id],
-);
+).filter((p) => !p.suspendedReason);
 const NON_ZDR_HIGH_QUOTA_BYOK_PROVIDERS: readonly ProviderMetadata[] =
-  NON_ZDR_HIGH_QUOTA_BYOK_IDS.map((id) => PROVIDER_METADATA[id]);
+  NON_ZDR_HIGH_QUOTA_BYOK_IDS.map((id) => PROVIDER_METADATA[id]).filter((p) => !p.suspendedReason);
 const OPTIN_REGIONAL_BYOK_PROVIDERS: readonly ProviderMetadata[] = OPTIN_REGIONAL_BYOK_IDS.map(
   (id) => PROVIDER_METADATA[id],
-);
+).filter((p) => !p.suspendedReason);
 const MEDIA_BYOK_PROVIDERS: readonly ProviderMetadata[] = MEDIA_ONLY_PROVIDER_IDS.map(
   (id) => PROVIDER_METADATA[id],
-);
+).filter((p) => !p.suspendedReason);
 
 const ALL_BYOK_PROVIDERS: readonly ProviderMetadata[] = [
   ...CORE_CLOUD_BYOK_PROVIDERS,
@@ -428,40 +427,40 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   openrouter: PROVIDER_METADATA.openrouter.freeLimits,
   'google-ai-studio': '~250–1,500 RPD + 10K Decisions · Midnight PT',
   groq: '100 RPD/model · 8K TPM + 2h/d Whisper & Orpheus',
-  'cloudflare-workers-ai': '10,000 Neurons/day (~750K tok) · 00:00 UTC',
+  'cloudflare-workers-ai': '10,000 Neurons/day ZDR · Free account only · 00:00 UTC',
   requesty: '200 RPD · 20 RPM · 00:00 UTC',
   'nvidia-nim': '~40 RPM shared eval pool · SMS verify',
   'kilo-gateway': 'OAuth 2.1 CIMD · Auto-refresh · Rolling 24h',
   cohere: '1,000 req/mo + north-mini-code $0 · Monthly',
   vaaya: '30 RPM · 200K TPD chat + 1M embed + Kokoro TTS · 18:30 UTC',
-  clod: '50 RPD · 200K TPD ZDR + 5 img & 3 vid/day · 00:00 UTC',
+  clod: '50 RPD · 200K TPD + 5 img & 3 vid/day · 00:00 UTC',
   freeinference: 'Harvard SEAS 1M-ctx daily flagship · 00:00 UTC',
   orcarouter: 'PKCE OAuth (90d) · 10 RPM · 50 RPD · 00:00 UTC',
   bazaarlink: 'PKCE OAuth · 10 RPM · 60 weighted units/day · 00:00 UTC',
-  'nous-portal': '~50 RPM · 500K TPM :free ZDR · Rolling 24h',
+  'nous-portal': '~50 RPM · 500K TPM :free (Non-ZDR) · Rolling 24h',
   'amd-token-factory': 'AMD ROCm daily points · 20–30 RPM · 2d retention, non-ZDR · 00:00 CST',
   modelscope: '2,000 req/day · 500/model · CN KYC',
-  coarena: '30 RPM · 2 concurrent · Google sign-in · Data licensing',
+  coarena: 'Suspended — requires written approval for non-personal API use',
   kado: '60 RPM · 1,000 RPD / 2M TPD · Ad-Funded $0 · 00:00 UTC',
   aihorde: '90 RPM · Remote volunteer GPUs · Anonymous 0000000000',
   blockrun: '10 RPM · 100 RPH · HF0/NVIDIA keyless',
-  munito: 'Paris EU ZDR · 1M TPD DeepSeek V4.1 · 00:00 UTC',
-  tokenrouter: 'PaleBlueDot ZDR GPU Cloud · $0/$0 routes · 00:00 UTC',
+  munito: 'Paris EU · 1M TPD DeepSeek V4.1 (Logs · No Train) · 00:00 UTC',
+  tokenrouter: 'PaleBlueDot GPU Cloud · $0/$0 routes (Logs · No Train) · 00:00 UTC',
   'dl-new': '10M tok/week DeepSeek V4.1 (1M ctx) · Mon 00:00 UTC',
   kitani: 'Bittensor SN132 · 20 RPM · 200 RPD · 00:00 UTC',
   tokenharbor: '60 RPM · 1,800 RPH · Rolling 7d :free pool',
   zro: 'MoonMath bare-metal · 256K ctx daily · 00:00 UTC',
   waterfall: 'Community daily limits · 00:00 UTC',
   llmtr: 'Daily per-model limits · 00:00 UTC',
-  gonka: '1M–1.2M chat tok/mo + 6M embed · Monthly reset',
-  runcrate: 'Weekly recurring free workspace · Mon 00:00 UTC',
-  routeway: '5–20 RPM · 200 RPD :free router · 00:00 UTC',
-  merkium: 'EU Lab ZDR · 30 RPM · Charon 1.2 (1M) & Neptune 1.1',
+  gonka: '1M–1.2M chat tok/mo · Monthly reset',
+  runcrate: 'Suspended — live catalog lists paid pricing',
+  routeway: 'Suspended — upstream alias mismatch',
+  merkium: 'EU Lab · 30 RPM · Charon 1.2 (1M) & Neptune 1.1',
   opentyphoon: 'SCB 10X Lab · 200 RPM · Typhoon v2.5 & OCR v1.5',
-  plugsky: '30 RPM · 100–500 RPD permanent $0 · 00:00 UTC',
+  plugsky: 'Suspended — opaque branded aliases & training terms',
   malibu: 'Community Apple Silicon · 1M TPD · 00:00 UTC',
-  synap402: 'US self-hosted ZDR · 10 RPM · 30K–100K TPD · 00:00 UTC',
-  moondream: 'HIPAA ZDR Vision/OCR · $5/mo recurring credits',
+  synap402: 'Suspended — upstream model-identity mismatch',
+  moondream: 'Vision/OCR · $5/mo recurring credits (Logs · No Train)',
   elevenlabs: '10,000 credits/mo (~10m TTS / 4.5h STT)',
   cartesia: '20,000 credits/mo Sonic 3.6 & Ink-2',
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
@@ -470,7 +469,6 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   'llm-kiwi': 'Recurring free access · Fair-use throttling',
   'z-ai': 'Permanent $0 input and output · Regional opt-in',
   siliconflow: 'Permanent ¥0 / $0.00 free open-weight & VLM pool · CN KYC',
-  inferaft: 'Up to 10M TPD (4M / 5h) · 2 conc. · Non-ZDR · Zero card',
 };
 
 function formatMediaModalityTag(modality: MediaModality): string {
@@ -2257,7 +2255,11 @@ export function KeysConsole({
     if (!oauthErrorParam) return null;
     const base =
       ui.oauthErrors[oauthErrorParam] ??
-      formatMessage(ui.oauthGenericError, { code: oauthErrorParam });
+      (oauthErrorParam === 'cloudflare_multiple_accounts'
+        ? 'Multiple Cloudflare accounts detected. Wireseal refuses to auto-pick accounts[0] because Paid accounts incur Workers AI overage above 10,000 Neurons/day (Workers spend limits exclude Workers AI). Paste "<freeAccountId>:<apiToken>" for a Free account below, or pass ?account_id=<32-hex-free-account-id> to Cloudflare OAuth.'
+        : oauthErrorParam === 'invalid_account_id'
+          ? 'Invalid Cloudflare account_id. Provide a 32-character lowercase hex Account ID from a Free Cloudflare account.'
+          : formatMessage(ui.oauthGenericError, { code: oauthErrorParam }));
     if (focusedProviderParam && oauthErrorParam === 'oauth_not_configured') {
       return `${formatProviderName(focusedProviderParam)}: ${base}`;
     }
@@ -6294,20 +6296,31 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                 </div>
               </div>
 
-              {/* Special 1-Click Cloudflare API Token Template Helper */}
+              {/* Special 1-Click Cloudflare API Token Template Helper + Free-Account Safeguard */}
               {providerMeta.id === 'cloudflare-workers-ai' && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-verified-border/60 bg-verified-bg/30 px-3.5 py-2.5 text-xs">
-                  <span className="text-secondary-foreground">{ui.cfAutoDiscoverHint}</span>
-                  <a
-                    href={CLOUDFLARE_TOKEN_TEMPLATE_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-verified hover:underline underline-offset-4 instrument-press"
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-verified-border/60 bg-verified-bg/30 px-3.5 py-2.5 text-xs">
+                    <span className="text-secondary-foreground">{ui.cfAutoDiscoverHint}</span>
+                    <a
+                      href={CLOUDFLARE_TOKEN_TEMPLATE_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex shrink-0 items-center gap-1.5 font-semibold text-verified hover:underline underline-offset-4 instrument-press"
+                    >
+                      <Zap className="size-3 shrink-0" aria-hidden="true" />
+                      <span>{ui.cfTokenTemplateLink}</span>
+                      <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                    </a>
+                  </div>
+                  <div
+                    role="note"
+                    className="flex items-start gap-2 rounded-lg border border-degraded-border/70 bg-degraded-bg/30 px-3 py-2 text-[11px] leading-snug text-degraded"
                   >
-                    <Zap className="size-3 shrink-0" aria-hidden="true" />
-                    <span>{ui.cfTokenTemplateLink}</span>
-                    <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-                  </a>
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Free-account safeguard: Cloudflare Workers spend limits do not cover Workers AI — Paid accounts can be billed above 10,000 Neurons/day. Multi-account OAuth/tokens fail closed unless you target a Free account via <code dir="ltr" className="font-mono">&lt;freeAccountId&gt;:&lt;apiToken&gt;</code>.
+                    </span>
+                  </div>
                 </div>
               )}
 

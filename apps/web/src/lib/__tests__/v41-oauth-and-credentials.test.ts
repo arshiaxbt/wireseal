@@ -559,6 +559,117 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     expect(cfTestJson.detail).toContain('auto-discovered');
   });
 
+  it('fails closed on multi-account Cloudflare OAuth, bare-token POST, and test unless explicit account_id is provided', async () => {
+    process.env.CLOUDFLARE_OAUTH_CLIENT_ID = 'cf_client_multi';
+    const acctFree = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const acctPaid = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    // 1) Cloudflare OAuth without ?account_id MUST fail closed on 2 accounts (never auto-pick accounts[0])
+    const startNoAcct = await cloudflareStart(
+      new Request('http://localhost:3000/api/oauth/cloudflare/start', {
+        headers: { host: 'localhost:3000' },
+      }),
+    );
+    const stateNoAcct = new URL(startNoAcct.headers.get('location')!).searchParams.get('state')!;
+    const cookieNoAcct = extractCookiePair(startNoAcct, 'wireseal_oauth_pkce');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url === 'https://dash.cloudflare.com/oauth2/token') {
+          return new Response(
+            JSON.stringify({
+              access_token: 'cf_multi_oauth_tok',
+              refresh_token: 'cf_multi_rt',
+              expires_in: 3600,
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.startsWith('https://api.cloudflare.com/client/v4/accounts')) {
+          return new Response(
+            JSON.stringify({
+              result: [
+                { id: acctPaid, name: 'Paid Production' },
+                { id: acctFree, name: 'Free Personal' },
+              ],
+              result_info: { total_count: 2 },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('not found', { status: 404 });
+      }),
+    );
+
+    const cbBlocked = await cloudflareCallback(
+      new Request(
+        `http://localhost:3000/api/oauth/cloudflare/callback?code=cf_code_multi&state=${encodeURIComponent(stateNoAcct)}`,
+        { headers: { host: 'localhost:3000', cookie: cookieNoAcct } },
+      ),
+    );
+    expect(cbBlocked.status).toBe(303);
+    const cbBlockedUrl = new URL(cbBlocked.headers.get('location')!);
+    expect(cbBlockedUrl.searchParams.get('oauth_error')).toBe('cloudflare_multiple_accounts');
+    expect(getDemoCredsStore().get('demo-user-local') ?? []).toHaveLength(0);
+
+    // 2) Cloudflare OAuth WITH explicit ?account_id=<freeAccountId> succeeds and binds ONLY the chosen account
+    const startWithAcct = await cloudflareStart(
+      new Request(`http://localhost:3000/api/oauth/cloudflare/start?account_id=${acctFree}`, {
+        headers: { host: 'localhost:3000' },
+      }),
+    );
+    const stateWithAcct = new URL(startWithAcct.headers.get('location')!).searchParams.get('state')!;
+    const cookieWithAcct = extractCookiePair(startWithAcct, 'wireseal_oauth_pkce');
+
+    const cbAllowed = await cloudflareCallback(
+      new Request(
+        `http://localhost:3000/api/oauth/cloudflare/callback?code=cf_code_ok&state=${encodeURIComponent(stateWithAcct)}`,
+        { headers: { host: 'localhost:3000', cookie: cookieWithAcct } },
+      ),
+    );
+    expect(cbAllowed.status).toBe(303);
+    expect(new URL(cbAllowed.headers.get('location')!).searchParams.get('connected')).toBe(
+      'cloudflare-workers-ai',
+    );
+    const savedCf = (getDemoCredsStore().get('demo-user-local') ?? []).find(
+      (c) => c.provider === 'cloudflare-workers-ai',
+    );
+    expect(savedCf?.keyHint).toContain('aaaaaa');
+
+    // 3) Bare-token POST /api/credentials on multi-account token returns 409 multiple_accounts
+    const postBlocked = await postCredentials(
+      new Request('http://localhost:3000/api/credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'cloudflare-workers-ai',
+          apiKey: 'cf_multi_bare_token_123456',
+        }),
+      }),
+    );
+    expect(postBlocked.status).toBe(409);
+    const postBlockedJson = (await postBlocked.json()) as { code?: string; error?: string };
+    expect(postBlockedJson.code).toBe('multiple_accounts');
+    expect(postBlockedJson.error).toContain('10,000 Neurons/day');
+
+    // 4) Bare-token /api/credentials/test on multi-account token fails closed
+    const testBlocked = await postCredentialsTest(
+      new Request('http://localhost:3000/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: 'cloudflare-workers-ai',
+          apiKey: 'cf_multi_bare_token_123456',
+        }),
+      }),
+    );
+    const testBlockedJson = (await testBlocked.json()) as { valid: boolean; error?: string };
+    expect(testBlockedJson.valid).toBe(false);
+    expect(testBlockedJson.error).toContain('Multiple Cloudflare accounts');
+  });
+
   it('formats new V4.1 makers, privacy badges, and zero-reg OAuth start routes cleanly', () => {
     expect(formatModelMaker({ id: 'openai/gpt-6.2-sol' })).toBe('OpenAI');
     expect(formatModelMaker({ id: 'xiaomi/mimo-v2.6-flash:free' })).toBe('Xiaomi');

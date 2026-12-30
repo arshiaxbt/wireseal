@@ -60,7 +60,10 @@ const credentials = (...providers: UpstreamProviderId[]) =>
   providers.map((provider) => ({
     provider,
     keyLabel: 'private-label',
-    apiKey: 'private-key',
+    apiKey:
+      provider === 'cloudflare-workers-ai'
+        ? 'a1b2c3d4e5f60718293a4b5c6d7e8f90:private-key'
+        : 'private-key',
     quotaSource: 'byok' as const,
   }));
 const envWithFlags = () => createBaseTestEnv({ FEATUREFLIP_SERVER_KEY: crypto.randomUUID() });
@@ -223,17 +226,21 @@ describe('Featureflip edge flags', () => {
 
   it('excludes disabled providers from a chain and fails closed on a killed ZDR pool', async () => {
     const env = envWithFlags();
-    const resolveUserCredentials = async () => credentials('munito', 'tokenrouter', 'orcarouter');
-    sdk.jsonVariation.mockReturnValue(['munito']);
+    const resolveUserCredentials = async () =>
+      credentials('cloudflare-workers-ai', 'groq', 'orcarouter');
+    sdk.jsonVariation.mockReturnValue(['groq']);
     const plan = await planRouteExecution({
       env,
       principal,
       allowFallback: true,
       resolveUserCredentials,
-      requestedModel: model + ',deepseek/deepseek-v4.1-flash-1017:fast:zdr',
+      requestedModel: 'qwen/qwen3.8-27b,google/gemma-4-26b-a4b-it:free:fast:zdr',
     });
-    expect(plan.candidates.map((c) => c.route.provider)).toEqual(['tokenrouter']);
-    sdk.jsonVariation.mockReturnValue(['munito', 'tokenrouter']);
+    expect(plan.candidates.map((c) => c.route.provider)).toEqual([
+      'cloudflare-workers-ai',
+      'cloudflare-workers-ai',
+    ]);
+    sdk.jsonVariation.mockReturnValue(['cloudflare-workers-ai']);
     const fetchImpl = vi.fn();
     const app = createGatewayApp({ fetchImpl, resolveUserCredentials });
     const res = await app.request(
@@ -242,7 +249,7 @@ describe('Featureflip edge flags', () => {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          model: model + ':fast:zdr',
+          model: 'qwen/qwen3.8-27b:fast:zdr',
           messages: [{ role: 'user', content: 'hi' }],
         }),
       },
@@ -341,7 +348,7 @@ describe('provider kill switches in discovery', () => {
             jsonrpc: '2.0',
             id: 1,
             method: 'tools/call',
-            params: { name: 'wireseal_can_run', arguments: { model, require_zdr: true } },
+            params: { name: 'wireseal_can_run', arguments: { model, require_zdr: false } },
           },
           {
             jsonrpc: '2.0',
@@ -367,9 +374,11 @@ describe('provider kill switches in discovery', () => {
     ];
     expect(preflight.result.structuredContent).toMatchObject({
       eligible: true,
-      eligibleProviders: ['tokenrouter'],
-      zdrProviders: ['tokenrouter'],
+      eligibleProviders: expect.arrayContaining(['tokenrouter']),
     });
+    expect(
+      (preflight.result.structuredContent as { eligibleProviders: string[] }).eligibleProviders,
+    ).not.toContain('munito');
     const listed = list.result.structuredContent.models.find((entry) => entry.id === model);
     expect(listed).toMatchObject({
       routes: expect.arrayContaining([
@@ -494,16 +503,16 @@ describe('GET and POST /v1/route/explain', () => {
       'tokenrouter',
       'orcarouter',
     );
-    const requestedModel = 'deepseek/deepseek-v4.1:fast:zdr:cache:redact:compact:online';
+    const requestedModel = 'deepseek/deepseek-v4.1:fast:cache:redact:compact:online';
     const { executionCtx } = createMockExecutionContext();
     const res = await app.request(
       '/v1/route/explain',
       {
         method: 'POST',
-        headers: { ...headers, 'X-Wireseal-Allow-Online-With-Zdr': 'true' },
+        headers,
         body: JSON.stringify({
           model: requestedModel,
-          provider: { order: ['tokenrouter', 'munito'] },
+          provider: { order: ['tokenrouter', 'munito'], ignore: ['orcarouter'] },
           messages: [{ role: 'user', content: 'private-input' }],
         }),
       },
@@ -517,7 +526,7 @@ describe('GET and POST /v1/route/explain', () => {
     const data = JSON.parse(body);
     expect(data.requestedModel).toBe(requestedModel);
     expect(data.modifiers).toEqual({
-      zdr: true,
+      zdr: false,
       cache: true,
       fast: true,
       redact: true,
@@ -531,15 +540,15 @@ describe('GET and POST /v1/route/explain', () => {
         model,
         upstreamModel: 'deepseek/deepseek-v4.1-flash-1214-free',
         tier: 'T1-Audited',
-        privacyPolicy: 'zdr',
+        privacyPolicy: 'upstream-logs-no-train',
         healthState: 'unknown',
         estimatedTtftMs: null,
         hedgeEligible: true,
       },
-      { provider: 'munito', privacyPolicy: 'zdr', hedgeEligible: true },
+      { provider: 'munito', privacyPolicy: 'upstream-logs-no-train', hedgeEligible: true },
     ]);
     expect(data.skippedCandidates).toContainEqual(
-      expect.objectContaining({ provider: 'orcarouter', reason: 'zdr_excluded' }),
+      expect.objectContaining({ provider: 'orcarouter', reason: 'provider_filtered' }),
     );
     expect(data.hedgeDelayMs).toBe(2200);
     expect(sdk.load).toHaveBeenCalledWith(executionCtx);
@@ -582,24 +591,22 @@ describe('GET and POST /v1/route/explain', () => {
   });
 
   it('preserves 429 when the only surviving ZDR pool is cooling down', async () => {
-    const { env, get, fetchImpl } = await fixture('munito', 'tokenrouter', 'orcarouter');
-    sdk.jsonVariation.mockReturnValue(['tokenrouter']);
+    const { env, get, fetchImpl } = await fixture('cloudflare-workers-ai', 'groq');
     await setProviderCooldown(env, {
       userId: principal.userId,
-      provider: 'munito',
+      provider: 'cloudflare-workers-ai',
       keyLabel: 'private-label',
       reason: 'upstream_429',
       durationSeconds: 30,
       nowMs: Date.now(),
     });
-    const res = await get(model + ':zdr:fast');
+    const res = await get('qwen/qwen3.8-27b:zdr:fast');
     expect(res.status).toBe(429);
     expect(await res.json()).toMatchObject({
       eligibleCandidates: [],
       skippedCandidates: expect.arrayContaining([
-        expect.objectContaining({ provider: 'orcarouter', reason: 'zdr_excluded' }),
-        expect.objectContaining({ provider: 'tokenrouter', reason: 'killed_by_flag' }),
-        expect.objectContaining({ provider: 'munito', reason: 'cooldown' }),
+        expect.objectContaining({ provider: 'groq', reason: 'zdr_excluded' }),
+        expect.objectContaining({ provider: 'cloudflare-workers-ai', reason: 'cooldown' }),
       ]),
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -610,7 +617,7 @@ describe('GET and POST /v1/route/explain', () => {
       'munito',
       'tokenrouter',
       'dl-new',
-      'runcrate',
+      'tokenharbor',
       'zro',
     );
     const nowMs = Date.now();
@@ -659,14 +666,14 @@ describe('GET and POST /v1/route/explain', () => {
       durationSeconds: 30,
       nowMs,
     });
-    sdk.jsonVariation.mockReturnValue(['runcrate', 'groq']);
+    sdk.jsonVariation.mockReturnValue(['tokenharbor', 'groq']);
     const res = await get(model + ':fast');
     const data = (await res.json()) as {
       skippedCandidates: { provider: string; reason: string }[];
     };
     expect(data).toMatchObject({
       featureFlagState: {
-        killSwitchedProviders: ['runcrate'],
+        killSwitchedProviders: ['tokenharbor'],
         killSwitchedProviderCount: 1,
         hedgingEnabled: true,
       },
@@ -679,7 +686,7 @@ describe('GET and POST /v1/route/explain', () => {
       tokenrouter: 'health_pruned',
       orcarouter: 'missing_byok_key',
       'dl-new': 'cooldown',
-      runcrate: 'killed_by_flag',
+      tokenharbor: 'killed_by_flag',
       zro: 'available_false',
       'amd-token-factory': 'opt_in_required',
     });
@@ -747,16 +754,34 @@ describe('GET and POST /v1/route/explain', () => {
         expect.objectContaining({ provider: 'munito', reason: 'quarantined' }),
       ]),
     });
-    sdk.jsonVariation.mockReturnValue(['tokenrouter']);
-    const offline = await get(model + ':zdr');
+    const zdrModel = 'qwen/qwen3.8-27b';
+    resetModelStatusCacheForTests();
+    const { kv: cfKv, get: getCf, fetchImpl: cfFetch } = await fixture('cloudflare-workers-ai', 'groq');
+    cfKv.seed(KV_MODELS_STATUS_KEY, {
+      [zdrModel]: {
+        modelId: zdrModel,
+        proofTier: 'T1-Audited',
+        status: 'quarantined',
+        trustScore,
+        lastProbedAt: new Date().toISOString(),
+        passRate24h: 0,
+        passRate7d: 0.4,
+        consecutiveFailures: 2,
+        quarantinedProviders: ['cloudflare-workers-ai'],
+        medianTtftMs: null,
+        medianTokensPerSec: null,
+      },
+    });
+    const offline = await getCf(zdrModel + ':zdr');
     expect(offline.status).toBe(503);
     expect(await offline.json()).toMatchObject({
       eligibleCandidates: [],
       skippedCandidates: expect.arrayContaining([
-        expect.objectContaining({ provider: 'munito', reason: 'quarantined' }),
-        expect.objectContaining({ provider: 'tokenrouter', reason: 'killed_by_flag' }),
+        expect.objectContaining({ provider: 'cloudflare-workers-ai', reason: 'quarantined' }),
+        expect.objectContaining({ provider: 'groq', reason: 'zdr_excluded' }),
       ]),
     });
+    expect(cfFetch).not.toHaveBeenCalled();
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

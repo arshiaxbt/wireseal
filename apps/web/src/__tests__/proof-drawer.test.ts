@@ -25,10 +25,10 @@ vi.mock('@/lib/verify-client', async (original) => ({
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
 
-const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
+const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
 const target = (latestReceipt: WiresealReceipt | null = null) => ({
   modelEntry: {
-    model, activeProvider: 'kilo-gateway', aliasIds: [], liveAvailable: true,
+    model, activeProvider: 'openrouter', aliasIds: [], liveAvailable: true,
     verificationState: 'traffic-observed', passive: createEmptyPassiveModelMetrics(),
     trustScore: null, hourly24h: [], quantization: null, latestReceipt,
   },
@@ -41,7 +41,7 @@ const respond = (overrides: Record<string, unknown> = {}) => {
   const request = requestAt(fetchProof.mock.calls.length - 1);
   return Response.json({
     ok: true, passed: true, nonce: request.nonce,
-    receipt: liveProofReceipt(model.id, 'nous-portal'), outputPreview: 'observed result', ...overrides,
+    receipt: liveProofReceipt(model.id, 'cloudflare-workers-ai'), outputPreview: 'observed result', ...overrides,
   });
 };
 let probe: ReturnType<typeof componentProbe>;
@@ -81,7 +81,7 @@ it('keeps strict intent on the proof request when global ZDR is off', async () =
   state.proofTarget = { ...target(), requireZdr: true };
   await probe.render();
   fetchProof.mockImplementationOnce(async () =>
-    respond({ receipt: liveProofReceipt(model.id + ':zdr', 'nous-portal') }));
+    respond({ receipt: liveProofReceipt(model.id + ':zdr', 'cloudflare-workers-ai') }));
   await run();
   expect(requestAt().zdrOnly).toBe(true);
   expect(state.minted.mock.calls.length).toBe(1);
@@ -141,7 +141,7 @@ it.each(['nonce', 'model', 'zdr'])('does not apply an unrelated live response (%
   await probe.render();
   fetchProof.mockImplementationOnce(async () => {
     if (mode === 'nonce') return respond({ nonce: 'unrelated' });
-    const receipt = liveProofReceipt(mode === 'model' ? 'other' : model.id + ':zdr', 'nous-portal');
+    const receipt = liveProofReceipt(mode === 'model' ? 'other' : model.id + ':zdr', 'cloudflare-workers-ai');
     return respond({ receipt: { ...receipt, zdrEnforced: false } });
   });
   await run();
@@ -172,8 +172,8 @@ it('keeps strict route and model selection on credential setup links', async () 
   const setup = hrefs.map(path => new URL(path, 'https://portal.test')).find(url =>
     url.searchParams.get('model') === model.id && url.searchParams.get('zdr') === '1');
   expect(setup).toBeDefined();
-  expect(setup!.pathname).not.toContain('kilo');
-  expect(setup!.searchParams.get('provider')).not.toBe('kilo-gateway');
+  expect(setup!.pathname).not.toContain('openrouter');
+  expect(setup!.searchParams.get('provider')).not.toBe('openrouter');
 });
 
 it('drops stale output on a new challenge and disables invalid nonce values', async () => {

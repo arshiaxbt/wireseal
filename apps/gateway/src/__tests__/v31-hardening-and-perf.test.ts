@@ -827,14 +827,14 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     const now = Date.parse(updatedAt);
     kv.seed(KV_CATALOG_LIVE_KEY, {
       version: 2, fetchedAtMs: now, syncedAt: updatedAt, quantization: {},
-      providers: { coarena: { source: 'provider-offline', ids: [], syncedAt: updatedAt } },
+      providers: { malibu: { source: 'provider-offline', ids: [], syncedAt: updatedAt } },
     });
     const live = 'prime-intellect/intellect-4:free';
     kv.seed(KV_MODELS_STATUS_KEY, { updatedAt, [live]: makeV3ModelRecord(live) });
     const app = createGatewayApp({ now: () => now, fetchImpl: async () => new Response(null, { status: 503 }) });
     const response = await app.request('http://api.wireseal.dev/v1/status', {}, env);
     const body = await response.json() as { models: Record<string, ModelStatusRecord> };
-    expect(body.models['openai/gpt-6.2-sol']).toMatchObject({
+    expect(body.models['openai/gpt-6-luna']).toMatchObject({
       liveAvailable: false, verificationState: 'offline', trustScore: null,
     });
     expect(body.models[live]!.passive.observedCalls24h).toBe(10);
@@ -1654,7 +1654,9 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(ALL_MODELS.length).toBeGreaterThan(0);
   });
 
-  it('V5.2 SEO: serves explicit Disallow-all /robots.txt and X-Robots-Tag: noindex, nofollow on all gateway responses', async () => {
+  it('V5.2 SEO: serves crawlable Allow-all /robots.txt so Googlebot observes X-Robots-Tag: noindex, nofollow on all gateway responses', async () => {
+    // Google Search Central requires crawlable Allow: / so Googlebot can fetch headers,
+    // observe X-Robots-Tag: noindex, nofollow, and clear "Indexed, though blocked by robots.txt".
     const env = createBaseTestEnv();
     const app = createGatewayApp({
       fetchImpl: async () =>
@@ -1669,7 +1671,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(robotsRes.headers.get('content-type')).toBe('text/plain; charset=utf-8');
     expect(robotsRes.headers.get('cache-control')).toBe('public, max-age=3600');
     expect(robotsRes.headers.get('x-robots-tag')).toBe('noindex, nofollow');
-    expect(await robotsRes.text()).toBe('User-agent: *\nDisallow: /\n');
+    expect(await robotsRes.text()).toBe('User-agent: *\nAllow: /\n');
 
     const healthRes = await app.request('http://api.wireseal.dev/health', {}, env);
     expect(healthRes.status).toBe(200);

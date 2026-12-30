@@ -830,7 +830,7 @@ export const ru: Messages = {
       copyCommand: 'Копировать команду',
       copyConfig: 'Копировать конфиг',
       claudeConnectorTitle: 'Коннектор Claude.ai Web и Desktop',
-      claudeConnectorStep: 'Settings → Connectors → Add custom connector',
+      claudeConnectorStep: 'Настройки → Коннекторы → Добавить свой коннектор',
       claudeStdioHint: 'Используете claude_desktop_config.json?',
       switchToLocalStdio: 'Переключить на локальный Stdio',
       chatgptStepsTitle: 'Пользовательский коннектор ChatGPT (3 шага)',

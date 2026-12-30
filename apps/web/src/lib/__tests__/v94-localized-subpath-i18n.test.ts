@@ -43,6 +43,7 @@ import {
   isRtlLocale,
   SUPPORTED_LOCALES,
 } from '@/lib/i18n/types';
+import { loadKeysUiStrings } from '@/components/keys-console-locales/server';
 import { getServerMessages } from '@/lib/i18n/server';
 import { getServerPagesCopy } from '@/lib/i18n/pages';
 import {
@@ -166,6 +167,24 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
   });
 
   describe('2. Localized route metadata & complete translation parity (14 routes x 12 locales = 168)', () => {
+    it.each(SUPPORTED_LOCALES)('keeps portal and key-setup translation placeholders usable in %s', async locale => {
+      function fields(value: unknown): unknown {
+        if (typeof value === 'string') return value.trim() ? (value.match(/\{[a-zA-Z0-9_]+\}/g) ?? []).sort() : null;
+        return Object.fromEntries(Object.entries(value as object).map(([name, text]) => [name, fields(text)]));
+      }
+      const copy = getServerMessages(locale);
+      const base = getServerMessages('en');
+      expect(fields(copy)).toEqual(fields(base));
+      expect(fields(await loadKeysUiStrings(locale))).toEqual(fields(await loadKeysUiStrings('en')));
+      expect(copy.chat.starterImagine.startsWith('/imagine ')).toBe(true);
+      if (locale === 'en') return;
+      expect(copy.chat.starterImagine).not.toBe(base.chat.starterImagine);
+      expect(copy.home.upstreamOffline).not.toBe(base.home.upstreamOffline);
+      for (const field of ['remoteHttp', 'localStdio', 'claudeConnectorStep'] as const) {
+        expect(copy.extras.mcp[field]).not.toBe(base.extras.mcp[field]);
+      }
+    });
+
     it('emits distinct native titles, descriptions, OG locales, 13-way hreflang, and self-canonicals for all 168 combos', () => {
       for (const route of LOCALIZED_ROUTES) {
         const titles = new Set<string>();

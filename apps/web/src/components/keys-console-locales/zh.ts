@@ -332,7 +332,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   reloadPools: '重新加载资源池设置',
   poolUnknown: '暂不可用',
   catalogReachable: '目录可访问',
-  multiKeyRotation: '多密钥轮换（{count} 个槽位）',
+  multiKeyRotation: '多密钥轮换（{count} {unit}）',
   cfTokenPlaceholder: 'Cloudflare API Token（或 accountId:apiToken）',
   coarenaPreSelectWarning:
     '非 ZDR：CoArena 会记录并授权提示词用于训练。勿传机密 · :zdr 自动拦截。',

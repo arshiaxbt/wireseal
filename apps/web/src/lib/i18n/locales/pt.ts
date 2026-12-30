@@ -130,7 +130,7 @@ export const pt: Messages = {
     autoSwitchChain: 'Cadeia de troca automática',
     authenticity: 'Autenticidade',
     checkingEd25519: 'Verificando Ed25519...',
-    upstreamOffline: 'Upstream offline',
+    upstreamOffline: 'Provedor indisponível',
     checkLive: 'Testar ao vivo',
     runAgain: 'Executar novamente',
     signedReceipt: 'Recibo assinado',

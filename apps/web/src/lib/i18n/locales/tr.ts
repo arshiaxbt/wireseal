@@ -543,7 +543,7 @@ export const tr: Messages = {
     starterCode: 'Bağımlılıksız, TTL süreli bir TypeScript LRU önbelleği ve birim testlerini yaz.',
     starterReason: 'RFC 6962 Merkle dahil etme kanıtları ile hash zincirlerini 5 net maddede karşılaştır.',
     starterOnline: 'Bu ay yayımlanan en yeni açık ağırlıklı kodlama modellerini özetle.',
-    starterImagine: '/imagine minimalist monochrome brutalist server room, architectural photography',
+    starterImagine: '/imagine brütalist tarzda sade bir sunucu odasının siyah beyaz mimari fotoğrafı',
     connectProvidersHint: '/keys sayfasını aç',
     regenerateAttachmentMissing:
       'Ekli orijinal görüntü yerel depolamadan okunamadı. Yeniden denemek için görüntüyü tekrar gönderin.',

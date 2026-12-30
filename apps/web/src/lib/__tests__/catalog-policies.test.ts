@@ -21,6 +21,7 @@ import { SUPPORTED_LOCALES } from '../i18n';
 import { getServerPagesCopy } from '../i18n/pages';
 import { getModelPageHref, modelIdToSlugSegments } from '../model-slugs';
 import { buildSearchCorpus } from '../site-search-corpus';
+import { stripHtmlTags } from './strip-html-tags';
 import PrivacyPage from '@/app/privacy/page';
 import TermsPage from '@/app/terms/page';
 import { renderRouteMarkdown } from '../markdown-pages';
@@ -56,8 +57,8 @@ describe('catalog policy in public examples', () => {
   });
 
   it('keeps strict provider lists consistent across Terms, Privacy, the setup guide and discovery text', async () => {
-    const terms = renderToStaticMarkup(React.createElement(TermsPage)).replace(/<[^>]*>/g, '');
-    const privacy = renderToStaticMarkup(React.createElement(PrivacyPage)).replace(/<[^>]*>/g, '');
+    const terms = stripHtmlTags(renderToStaticMarkup(React.createElement(TermsPage)));
+    const privacy = stripHtmlTags(renderToStaticMarkup(React.createElement(PrivacyPage)));
     const guide = renderRouteMarkdown('/guides/zero-data-retention-free-llm-api').markdown;
     const full = await (await llmsFull()).text();
     const eligible = PROVIDER_LIST.filter(p => p.privacyPolicy === 'zdr');
@@ -179,7 +180,7 @@ describe('per-route privacy in generated model listings', () => {
     for (const row of rows) {
       expect(row.includes('dir="ltr">:zdr<')).toBe(true);
       const label = getServerPagesCopy(locale).freeAiApi.useZdr;
-      expect(row.replace(/<[^>]*>/g, '').includes(label)).toBe(true);
+      expect(stripHtmlTags(row).includes(label)).toBe(true);
     }
   });
 

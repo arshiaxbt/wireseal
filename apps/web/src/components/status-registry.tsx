@@ -370,10 +370,13 @@ export function StatusRegistry() {
             data-incident-state={
               incidentsLoaded ? 'ready' : incidentFeedFailed ? 'error' : 'loading'
             }
-            className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums"
+            className="mt-1 flex min-h-7 flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums"
           >
             {!incidentsLoaded ? (
-              <>
+              <span
+                key={incidentFeedFailed ? 'error' : 'loading'}
+                className="inline-flex flex-wrap items-baseline gap-2"
+              >
                 <span className="text-muted-foreground">
                   {incidentFeedFailed ? '—' : t.common.loading}
                 </span>
@@ -387,9 +390,9 @@ export function StatusRegistry() {
                     className="h-3 w-14 self-center rounded bg-surface-hover motion-safe:animate-pulse"
                   />
                 )}
-              </>
+              </span>
             ) : (
-              <>
+              <span key="ready" className="inline-flex flex-wrap items-baseline gap-2">
                 <span
                   className={
                     incidentCount === 0
@@ -404,7 +407,7 @@ export function StatusRegistry() {
                 <span className="text-xs font-normal text-muted-foreground">
                   {silentSwapCount} {t.status.swaps}
                 </span>
-              </>
+              </span>
             )}
           </div>
         </div>

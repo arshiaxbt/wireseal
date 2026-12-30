@@ -226,7 +226,7 @@ for (const dialog of ['key', 'proof', 'compare']) {
     if (dialog === 'key') {
       await page
         .locator('[data-workspace-strip]')
-        .getByRole('button', { name: fa.common.getFreeKey })
+        .getByRole('button', { name: fa.common.getKey })
         .click();
     } else if (dialog === 'proof') {
       await page.locator('[data-model-row] button[aria-expanded=false]').first().click();

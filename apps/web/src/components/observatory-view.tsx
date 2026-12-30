@@ -3,7 +3,7 @@
 
 import { isObservatorySnapshot, type ObservatorySnapshot } from '@/lib/observatory-snapshot';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
 import * as React from 'react';
@@ -224,26 +224,20 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
                 </th>
               </tr>
             </thead>
-            <AnimatePresence initial={false}>
-              {visible.map((row) => {
-                const name = row.provider
-                  ? (names.get(row.provider) ?? row.provider)
-                  : labels.modelOnly;
-                return (
-                  <motion.tbody
-                    {...fadeMotion(reduced, 0.18, 0.13)}
-                    key={row.provider ?? row.modelId}
-                    className="tabular-nums"
-                  >
-                    {renderRow(row, name)}
-                    {!row.modelId &&
-                      (expanded ? row.flaggedRoutes : row.flaggedRoutes.slice(0, 1)).map((route) =>
-                        renderRow(route),
-                      )}
-                  </motion.tbody>
-                );
-              })}
-            </AnimatePresence>
+            {visible.map((row) => {
+              const name = row.provider
+                ? (names.get(row.provider) ?? row.provider)
+                : labels.modelOnly;
+              return (
+                <tbody key={row.provider ?? row.modelId} className="tabular-nums">
+                  {renderRow(row, name)}
+                  {!row.modelId &&
+                    (expanded ? row.flaggedRoutes : row.flaggedRoutes.slice(0, 1)).map((route) =>
+                      renderRow(route),
+                    )}
+                </tbody>
+              );
+            })}
           </table>
         )}
         {canExpand && (

@@ -43,7 +43,7 @@ export function WorkspaceHeaderStrip({
   );
 }
 
-// Switch only the visible copy. Keep the full accessible name on the button.
+// Keep the accessible name aligned with whichever visible label fits the strip (WCAG 2.5.3).
 export function StripActionLabel({ short, children }: { short: string; children: ReactNode }) {
   return (
     <>

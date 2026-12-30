@@ -8,6 +8,7 @@ import { McpConnectShowcase } from '@/components/mcp-connect-showcase';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import { ConnectGuide } from '@/components/connect-guide';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
+import { stripHtmlTags } from './strip-html-tags';
 
 globalThis.React = React;
 
@@ -53,13 +54,13 @@ describe('Connect app studio', () => {
   ])('keeps the %s examples compatible with %s', (client, endpoint, expected) => {
     const model = MEDIA_MODELS.find(m => m.endpoint === endpoint)!;
     const html = renderStudio(new URLSearchParams({ client, model: model.id }).toString());
-    const code = html.replace(/<[^>]*>/g, '').replaceAll('&quot;', '"');
+    const code = stripHtmlTags(html).replaceAll('&quot;', '"');
     expect(code.includes(expected)).toBe(true);
   });
 
   it('keeps strict SDK flags and reports an explicit search conflict on the initial render', () => {
     const html = renderStudio('client=py-sdk&model=wireseal/auto-code:online:ZDR:fast');
-    const text = html.replace(/<[^>]*>/g, '');
+    const text = stripHtmlTags(html);
     expect(text).toContain('wireseal/auto-code:zdr:fast');
     expect(text).toContain('zdr=True');
     expect(text).toContain('fast=True');

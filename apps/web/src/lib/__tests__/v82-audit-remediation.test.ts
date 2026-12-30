@@ -16,6 +16,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
+import { stripHtmlTags } from './strip-html-tags';
 import type { MaskedApiKeyRecord } from '@/lib/credentials-store';
 
 const WEB_ROOT = resolve(import.meta.dirname, '../../..');
@@ -611,7 +612,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         expect(html.includes('Use :redact')).toBe(false);
       }
       expect(html.includes(`href="/connect?model=${encodeURIComponent(sample.id)}"`)).toBe(true);
-      const example = html.split('id="family-snippets-heading"')[1]!.split('</section>')[0]!.replace(/<[^>]*>/g, '');
+      const example = stripHtmlTags(html.split('id="family-snippets-heading"')[1]!.split('</section>')[0]!);
       expect(example.includes(sample.id + (strict ? ':zdr' : '') + ':never-stop:redact')).toBe(true);
     });
 

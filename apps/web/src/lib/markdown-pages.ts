@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { SETUP_ANALYTICS_DISCLOSURE, WIRESEAL_FUNNEL_EVENTS } from '@/lib/analytics';
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import {
   ACCOUNT_HELP,
@@ -772,7 +773,8 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/privacy': {
         title: 'Wireseal Privacy Policy',
         summary:
-          'Effective December 27, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact/stream), local IndexedDB /chat storage, DNT/GPC-honoring Clarity & cookieless PostHog EU/US analytics disclosure, separate 7-day receipt vs public cache vs transparency-log metadata retention, session IP/user-agent disclosure, and privacy@wireseal.dev contact. Loops or Resend may deliver one-time links. Contact sync sends verified email and first name when available. New Loops contacts are subscribed by default. Updates preserve opt-outs. Sentry may receive error classes, page sections, numeric references and bundle positions. Wireseal excludes Groq and OpenRouter from :zdr routing.',
+          'Effective December 27, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact/stream), local IndexedDB /chat storage, DNT/GPC-honoring Clarity & cookieless PostHog EU/US analytics disclosure, separate 7-day receipt vs public cache vs transparency-log metadata retention, session IP/user-agent disclosure, and privacy@wireseal.dev contact. Loops or Resend may deliver one-time links. Contact sync sends verified email and first name when available. New Loops contacts are subscribed by default. Updates preserve opt-outs. Sentry may receive error classes, page sections, numeric references and bundle positions. Wireseal excludes Groq and OpenRouter from :zdr routing. ' +
+          SETUP_ANALYTICS_DISCLOSURE + ' Event names include ' + WIRESEAL_FUNNEL_EVENTS.join(', ') + '.',
       },
       '/terms': {
         title: 'Wireseal Terms of Service',

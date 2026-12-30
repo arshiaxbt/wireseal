@@ -706,6 +706,7 @@ export async function runCli(
         const clientRaw = getStringFlag(parsed.flags, 'client');
         const liveFlag = getBooleanFlag(parsed.flags, 'live');
         const doctorUrl = getStringFlag(parsed.flags, 'url');
+        if (parsed.flags.url !== undefined && !doctorUrl?.trim()) throw new Error('Missing value for --url.');
         if (clientRaw !== undefined || liveFlag || doctorUrl !== undefined) {
           if (clientRaw !== undefined && !isSupportedDoctorClient(clientRaw)) {
             io.stderr(
@@ -713,11 +714,12 @@ export async function runCli(
             );
             return 1;
           }
-          const targetUrl = doctorUrl ?? apiBaseUrl;
+          let targetUrl = doctorUrl ?? apiBaseUrl;
           let doctorKey = explicitKey;
           if (liveFlag && !doctorKey) {
             try {
-              const saved = await resolveSavedApiKey(credentials);
+              const saved = await resolveSavedApiKey({ ...credentials, apiBaseUrl: targetUrl });
+              targetUrl = saved.apiBaseUrl;
               doctorKey = saved.apiKey;
             } catch {
               doctorKey = undefined;

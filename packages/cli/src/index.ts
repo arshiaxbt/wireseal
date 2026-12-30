@@ -184,8 +184,7 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
     }
     const clientRaw = getStringFlag(flags, 'client');
     const liveFlag = getBooleanFlag(flags, 'live');
-    const urlFlag = getStringFlag(flags, 'url');
-    if (clientRaw !== undefined || liveFlag || urlFlag !== undefined) {
+    if (clientRaw !== undefined || liveFlag || flags.url !== undefined) {
       if (clientRaw !== undefined && !_isSupportedDoctorClient(clientRaw)) {
         const stderr = io?.stderr ?? console.error;
         stderr(

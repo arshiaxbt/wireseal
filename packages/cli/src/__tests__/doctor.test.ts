@@ -355,6 +355,26 @@ describe('wireseal doctor', () => {
     },
   );
 
+  it('refuses an empty doctor target before any network request', async () => {
+    const { invoke, fetchFn } = setup();
+    const { code } = await invoke('doctor', '--url', '--live', '--json', '--key', crypto.randomUUID());
+    expect(code).toBe(1);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('binds authorized client probes to the saved endpoint (override %s)', async override => {
+    const targets = new Set<string>();
+    const { invoke, homeDir } = setup(async (input, init) => {
+      if (new Headers(init?.headers).has('Authorization')) targets.add(new URL(String(input)).origin);
+      return Response.json({}, { status: 503 });
+    });
+    write(join(homeDir, '.wireseal/config.json'), JSON.stringify({
+      apiKey: crypto.randomUUID(), apiBaseUrl: 'https://saved.test/v1',
+    }));
+    await invoke('doctor', '--client', 'opencode', '--live', '--json', ...(override ? ['--url', 'https://other.test'] : []));
+    expect([...targets]).toEqual(override ? [] : ['https://saved.test']);
+  });
+
   it('supports Idea #5 --client offline checks via @wireseal/cli wrapper with zero secret leakage', async () => {
     const { invoke, fetchFn } = setup();
     const { code, stdout } = await invoke('doctor', '--client', 'grok-build', '--json');

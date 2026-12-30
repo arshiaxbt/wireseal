@@ -1541,7 +1541,7 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
       !cachedHit && emitGatewayTelemetryAndObservability({
         ...usage,
         env: c.env,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
         protocol: 'openai',
         operationName: candidate?.model.modality,
         silentSwapDetected,

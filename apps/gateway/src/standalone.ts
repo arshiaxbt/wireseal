@@ -7,6 +7,7 @@ import { diagnosticErrorType } from '@wireseal/shared/telemetry/sentry';
 import type { GatewayBindings } from './env.js';
 import { createGatewayApp } from './index.js';
 import { getSigningKeyMaterial } from './lib/signing.js';
+import { createStandaloneSsrfSafeFetch } from './lib/standalone-ssrf-fetch.js';
 
 const SHUTDOWN_TIMEOUT_MS = 8_000;
 const MAX_REQUEST_BODY_BYTES = 12 * 1024 * 1024;
@@ -160,7 +161,10 @@ export function startStandaloneServer(options?: {
   if (procEnv.WIRESEAL_SELFHOST_API_KEY && (bindings.WIRESEAL_SELFHOST_API_KEY?.length ?? 0) < 16) {
     throw new Error('WIRESEAL_SELFHOST_API_KEY must be at least 16 characters.');
   }
-  const app = createGatewayApp({ standalone: true });
+  const app = createGatewayApp({
+    standalone: true,
+    userOutboundFetchImpl: createStandaloneSsrfSafeFetch({ requireHttps: true }),
+  });
   const execCtx = createStandaloneExecutionContext();
   let closing: Promise<void> | undefined;
 

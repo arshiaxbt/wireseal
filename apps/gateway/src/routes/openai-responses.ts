@@ -2089,7 +2089,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
       ]).then(() =>
         emitGatewayTelemetryAndObservability({
           env: c.env,
-          fetchImpl: runtime.fetchImpl,
+          fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
           nowMs: runtime.now(),
           receiptId: signedReceipt.receiptId,
           userId: auth.principal.userId,
@@ -2425,7 +2425,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         finishReasons: telemetry.finishReasons,
         cacheReadInputTokens: telemetry.cachedTokens,
         env: c.env,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
         nowMs: runtime.now(),
         receiptId: signedReceipt.receiptId,
         userId: auth.principal.userId,

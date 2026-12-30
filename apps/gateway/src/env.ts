@@ -215,6 +215,8 @@ export type ApiKeyUsedHook = (info: {
 
 export interface GatewayRuntimeDeps {
   readonly fetchImpl: typeof globalThis.fetch;
+  /** DNS-pinned fetch for user-supplied outbound URLs (injected on self-hosted Node). */
+  readonly userOutboundFetchImpl?: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;

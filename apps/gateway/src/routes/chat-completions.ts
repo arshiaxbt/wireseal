@@ -1387,7 +1387,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
       ]).then(() =>
         emitGatewayTelemetryAndObservability({
           env: c.env,
-          fetchImpl: runtime.fetchImpl,
+          fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
           nowMs: runtime.now(),
           receiptId: signedReceipt.receiptId,
           userId: auth.principal.userId,
@@ -1720,7 +1720,7 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
         finishReasons: telemetry.finishReasons,
         cacheReadInputTokens: telemetry.cachedTokens,
         env: c.env,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
         nowMs: runtime.now(),
         receiptId: signedReceipt.receiptId,
         userId: auth.principal.userId,

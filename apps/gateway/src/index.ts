@@ -38,6 +38,8 @@ import { transparencyRoute } from './routes/transparency.js';
 export interface CreateGatewayAppOptions {
   readonly standalone?: boolean;
   readonly fetchImpl?: typeof globalThis.fetch;
+  /** DNS-pinned fetch for user-supplied outbound URLs (injected by `standalone.ts`). */
+  readonly userOutboundFetchImpl?: typeof globalThis.fetch;
   readonly receiptStore?: ReceiptStore;
   readonly resolveProviderCredential?: ProviderCredentialResolver;
   readonly resolveUserCredentials?: UserCredentialsListResolver;
@@ -142,6 +144,9 @@ function sanitizeIdempotencyKey(raw: string | undefined): string | null {
 export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
   const runtimeDeps: GatewayRuntimeDeps = {
     fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
+    ...(options.userOutboundFetchImpl
+      ? { userOutboundFetchImpl: options.userOutboundFetchImpl }
+      : {}),
     ...(options.receiptStore ? { receiptStore: options.receiptStore } : {}),
     ...(options.resolveProviderCredential
       ? { resolveProviderCredential: options.resolveProviderCredential }

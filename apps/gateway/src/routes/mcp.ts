@@ -2458,7 +2458,7 @@ async function handleDelegateSubtaskTool(
     ]).then(() =>
       emitGatewayTelemetryAndObservability({
         env: c.env,
-        fetchImpl: runtime.fetchImpl,
+        fetchImpl: runtime.userOutboundFetchImpl ?? runtime.fetchImpl,
         nowMs: runtime.now(),
         receiptId: signedReceipt.receiptId,
         userId: effectivePrincipal.userId,
@@ -2684,7 +2684,7 @@ async function handleTranscribeAudioTool(
     try {
       // Workers runtime invariant: use manual redirect mode and reject 3xx explicitly
       parent.throwIfAborted();
-      fetched = await fetchUpstreamHeaders(runtime.fetchImpl, audioUrl, {
+      fetched = await fetchUpstreamHeaders(runtime.userOutboundFetchImpl ?? runtime.fetchImpl, audioUrl, {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
@@ -2747,9 +2747,15 @@ async function handleTranscribeAudioTool(
         );
       }
       audioBytes = buf;
-    } catch {
+    } catch (err) {
       if (parent.aborted) {
         return mcpToolErrorResult(id, 'Audio download cancelled.', { code: 'client_aborted', status: 499 });
+      }
+      if (err instanceof Error && err.name === 'SsrfBlockedError') {
+        return mcpToolErrorResult(id, 'Disallowed audio_url target.', {
+          code: 'ssrf_blocked',
+          status: 400,
+        });
       }
       return mcpToolErrorResult(
         id,

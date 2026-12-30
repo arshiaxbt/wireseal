@@ -109,10 +109,7 @@ async function mockKeyAccount(page: Page) {
   await page.route('**/api/credentials', (r) => r.fulfill({ json: { credentials: [] } }));
 }
 
-test('a slow first call keeps Cancel in place and returns to the chosen editor after a verified retry', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await mockKeyAccount(page);
+async function mockActivationReceipt(page: Page) {
   const model = 'wireseal/auto-code:zdr:redact';
   const pair = await generateEd25519KeyPair();
   const jwk = await exportPublicJwk(pair.publicKey, 'preview');
@@ -123,9 +120,40 @@ test('a slow first call keeps Cancel in place and returns to the chosen editor a
     requestSha256: await sha256Hex('request'), responseSha256: await sha256Hex('response'),
     promptTokens: 1, completionTokens: 2, latencyMs: 125, ttftMs: 40, zdrEnforced: true, privacyPolicy: 'zdr',
   }, pair.privateKey);
+  await page.route('**/api/jwks', r => r.fulfill({ json: { keys: [jwk] } }));
+  return { receipt, model };
+}
+
+test('inspect proof reserves the receipt space without moving the model filters', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const { receipt } = await mockActivationReceipt(page);
+  const loaded = Promise.withResolvers<void>();
+  await page.route('**/api/receipts/' + receipt.receiptId, async route => {
+    await loaded.promise;
+    await route.fulfill({ json: receipt });
+  });
+  const filter = page.getByRole('button', { name: /^OpenRouter \(/ });
+  const offset = () => filter.evaluate(el => el.getBoundingClientRect().top + scrollY);
+  await page.goto('/verify?receipt=' + receipt.receiptId, { waitUntil: 'domcontentloaded' });
+  let before: number;
+  try {
+    await expect(page.locator('[role=status][aria-busy=true]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    before = await offset();
+  } finally {
+    loaded.resolve();
+  }
+  await expect(page.locator('[data-seal-closed=false] path[data-joined=true]')).toHaveCount(1);
+  expect(Math.abs((await offset()) - before)).toBeLessThan(20);
+});
+
+test('a slow first call keeps Cancel in place and returns to the chosen editor after a verified retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockKeyAccount(page);
+  const { receipt, model } = await mockActivationReceipt(page);
   const slow = Promise.withResolvers<void>();
   const calls: unknown[] = [];
-  await page.route('**/api/jwks', r => r.fulfill({ json: { keys: [jwk] } }));
   await page.route('**/api/keys', async r => {
     if (r.request().method() === 'GET') return r.fulfill({ json: { mode: 'neon', keys: [] } });
     const { action, model, zdrOnly } = r.request().postDataJSON() as Record<string, unknown>;

@@ -100,6 +100,30 @@ it('removes a verdict as soon as the receipt ID changes', async () => {
   expect(seal()).toBeUndefined();
 });
 
+it('shows the linked receipt on the first frame and never shows the prior proof on navigation', async () => {
+  const frames: unknown[] = [];
+  await probe.unmount();
+  probe = componentProbe(VerifyLedger, () => {
+    frames.push([input().props.value, !!probe.find('aria-busy', true), !!seal()]);
+  });
+  state.params.set('receipt', original.receiptId);
+  await probe.render();
+  expect(frames[0]).toEqual([original.receiptId, true, false]);
+  expect(seal()).toBeDefined();
+
+  frames.length = 0;
+  state.params.set('receipt', second.receiptId);
+  lookup.mockImplementationOnce(async () => Response.json(second));
+  await probe.render();
+  expect(frames[0]).toEqual([second.receiptId, true, false]);
+  expect(seal()).toBeDefined();
+
+  frames.length = 0;
+  state.params.delete('receipt');
+  await probe.render();
+  expect(frames[0]).toEqual(['', false, false]);
+});
+
 it('aborts in-flight lookup when edited and ignores a late reply even if the transport ignores abort', async () => {
   const delayed = Promise.withResolvers<Response>();
   lookup.mockReturnValueOnce(delayed.promise);

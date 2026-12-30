@@ -312,8 +312,17 @@ export function VerifyLedger({
   });
 
   // Receipt Lookup by ID (`rcpt_...`)
-  const [lookupId, setLookupId] = React.useState('');
-  const [lookupState, setLookupState] = React.useState<ReceiptLookupState>({ status: 'idle' });
+  const receiptParam = searchParams.get('receipt')?.trim() || '';
+  const [lookupId, setLookupId] = React.useState(receiptParam);
+  const initialLookup: ReceiptLookupState = { status: receiptParam ? 'loading' : 'idle' };
+  const [lookupState, setLookupState] = React.useState(initialLookup);
+  const [lookupLink, setLookupLink] = React.useState(receiptParam);
+  // Clear a previous verdict before the new URL can paint, keeping edits on the same link.
+  if (lookupLink !== receiptParam) {
+    setLookupLink(receiptParam);
+    setLookupId(receiptParam);
+    setLookupState(initialLookup);
+  }
   const lastHandledReceiptRef = React.useRef<string | null>(null);
   const sampleState = React.useRef<'preview' | 'settled' | null>(null);
 
@@ -555,7 +564,6 @@ export function VerifyLedger({
     [apiBaseUrl, directory.jwks, showSample, t.workspace.lookupError],
   );
 
-  const receiptParam = searchParams.get('receipt')?.trim() ?? null;
   const sampleParam = searchParams.get('sample')?.trim() ?? null;
   React.useEffect(() => {
     let cancelled = false;
@@ -906,7 +914,7 @@ export function VerifyLedger({
         {/* A new lookup must remove the old verdict synchronously. */}
         <div role="status" aria-busy={lookupState.status === 'loading'} className="min-h-5">
           {lookupState.status === 'loading' && (
-            <div className="min-h-32 text-xs text-muted-foreground">
+            <div className="min-h-96 text-xs text-muted-foreground sm:min-h-64">
               {t.common.loading}
             </div>
           )}

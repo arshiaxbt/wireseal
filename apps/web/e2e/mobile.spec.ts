@@ -37,6 +37,18 @@ test.use({
 
 async function visit(page: Page, locale: Locale, route: string): Promise<string> {
   const targetRoute = localizePath(route, locale);
+  const publication = route === '/status' ? 'stale' : route === '/verify' ? 'pending'
+    : route === '/observatory' ? 'overdue' : null;
+  if (publication) {
+    // Exercise time-based labels and layout without calling a live gateway from CI.
+    const now = Date.now();
+    const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+    await page.route('**/v1/transparency/publication', r => r.fulfill({ json: {
+      observedAt: ago(0), pendingKnown: true, status: 'current',
+      checkpoint: { treeSize: 123456789, storedAt: ago(publication === 'stale' ? 45 : 10) },
+      oldestPendingAt: publication === 'stale' ? null : ago(publication === 'pending' ? 3 : 35),
+    } }));
+  }
   const url = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
   await page.context().addCookies([{ name: LOCALE_COOKIE_NAME, value: locale, url }]);
   const response = await page.goto(targetRoute, { waitUntil: 'domcontentloaded' });
@@ -46,6 +58,11 @@ async function visit(page: Page, locale: Locale, route: string): Promise<string>
   const language = LOCALE_META[locale].nativeName;
   await expect(page.locator(`button[aria-label$="${language}"]:visible`).first()).toBeVisible();
   await expect(page.locator('main').first()).toBeVisible();
+  if (publication) {
+    const status = page.locator(`[data-publication="${publication}"]`);
+    await expect(status.getByText(getServerMessages(locale).extras.publication[publication], { exact: true })).toBeVisible();
+    await expect(status.getByText('#123456789')).toBeVisible();
+  }
   await page.evaluate(async () => {
     await document.fonts.ready;
   });

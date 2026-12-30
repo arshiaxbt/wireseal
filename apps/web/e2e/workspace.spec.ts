@@ -277,6 +277,33 @@ test('Verify waits for the incident feed, handles failure and recovers on refres
   await expect(health.getByText(/0 swaps/)).toBeVisible();
 });
 
+function liveDirectory() {
+  return {
+    source: 'gateway-live', generatedAt: new Date().toISOString(), offlineProviders: [],
+    models: ALL_MODELS.map(({ id }) => ({
+      id, liveAvailable: true, verificationState: 'catalog-live',
+    })),
+    incidents: [], incidentsLoaded: true,
+  };
+}
+
+test('Status shows unknown availability until a failed directory feed recovers', async ({ page }) => {
+  let restored = false;
+  await page.route('**/api/models?**', route => route.fulfill(restored
+    ? { json: liveDirectory() }
+    : { status: 503, json: {} }));
+  await page.goto('/status');
+  const retry = page.getByRole('button', { name: 'Retry live availability check' });
+  await expect(retry).toBeVisible();
+  const online = page.locator('tbody').getByText('Online', { exact: true });
+  await expect(online).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Online', exact: true })).toHaveAttribute('disabled', '');
+  restored = true;
+  await retry.click();
+  await expect(online).toHaveCount(ALL_MODELS.length);
+  await expect(retry).toHaveCount(0);
+});
+
 test('workspace hydration keeps the main content and footer stable', async ({ page }) => {
   // Hold Next's async chunks until the entire server layout has painted. This
   // isolates hydration from viewport resizing and partially parsed HTML.
@@ -296,13 +323,7 @@ test('workspace hydration keeps the main content and footer stable', async ({ pa
     );
   await page.route('**/api/models?**', (route) =>
     route.fulfill({
-      json: {
-        source: 'gateway-live', generatedAt: new Date().toISOString(), offlineProviders: [],
-        models: ALL_MODELS.map(({ id }) => ({
-          id, liveAvailable: true, verificationState: 'catalog-live',
-        })),
-        incidents: [], incidentsLoaded: true,
-      },
+      json: liveDirectory(),
     }),
   );
   // A retry row must occupy the same space as the loading state.

@@ -14,6 +14,7 @@ import {
   ExternalLink,
   KeyRound,
   Rss,
+  RefreshCw,
   Search,
   Shield,
   X,
@@ -170,11 +171,13 @@ function formatCompactLimitSummary(
 
 export function StatusRegistry() {
   const { directory, openKeyModal, openProofForModel } = useWireseal();
-  const { incidentsLoaded, incidentFeedFailed } = useDirectory();
+  const { incidentsLoaded, incidentFeedFailed, liveError, retryLiveFeed } = useDirectory();
+  const availabilityKnown = directory.source !== 'static-catalog' && !liveError;
   const { t, locale } = useI18n();
   const reduceMotion = useReducedMotion();
 
-  const [filter, setFilter] = React.useState<StatusFilter>('all');
+  const [selectedFilter, setFilter] = React.useState<StatusFilter>('all');
+  const filter = !availabilityKnown && selectedFilter === 'online' ? 'all' : selectedFilter;
   const [searchQuery, setSearchQuery] = React.useState('');
   const deferredSearchQuery = React.useDeferredValue(searchQuery);
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -208,19 +211,10 @@ export function StatusRegistry() {
 
   const summary = React.useMemo(() => {
     let online = 0;
-    let offline = 0;
-    let pruned = 0;
     for (const entry of directory.models) {
-      if (entry.healthState === 'pruned') {
-        pruned++;
-        offline++;
-      } else if (entry.liveAvailable) {
-        online++;
-      } else {
-        offline++;
-      }
+      if (entry.liveAvailable && entry.healthState !== 'pruned') online++;
     }
-    return { online, offline, pruned };
+    return { online, offline: directory.models.length - online };
   }, [directory.models]);
 
   const catalogCounts = React.useMemo(
@@ -277,6 +271,28 @@ export function StatusRegistry() {
       .sort((a, b) => getStatusSortRank(a) - getStatusSortRank(b));
   }, [directory.models, filter, deferredSearchQuery, offlineProviderSet]);
 
+  function routeStatus(entry: EnrichedModelEntry) {
+    const offline = !entry.liveAvailable || entry.healthState === 'pruned';
+    const degraded = entry.healthState === 'degraded';
+    return (
+      <>
+        <span aria-hidden="true" className={cn(
+          'size-1.5 shrink-0 rounded-full',
+          !availabilityKnown ? 'bg-muted-foreground' : offline ? 'bg-failed' : degraded ? 'bg-degraded' : 'bg-verified',
+        )} />
+        {!availabilityKnown ? (
+          <span className="text-muted-foreground">{t.extras.publication.unknown}</span>
+        ) : offline ? (
+          <span className="text-failed">{t.common.offline}</span>
+        ) : degraded ? (
+          <span className="text-degraded">{t.extras.status.degraded}</span>
+        ) : (
+          <span className="text-verified">{t.common.online}</span>
+        )}
+      </>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
     <div className={workspaceLayout}>
@@ -329,42 +345,60 @@ export function StatusRegistry() {
       <section className="grid grid-cols-1 gap-6 border-b border-border pb-5 sm:grid-cols-3">
         <div>
           <div className="text-xs text-muted-foreground">{t.extras.status.onlineModels}</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span dir="ltr" className="text-verified">
-              {summary.online}/{totalLlmDenominator} LLMs
-            </span>
-            <span className="text-[11px] font-normal text-muted-foreground">
-              (
-              <bdi dir="ltr">
-                {catalogCounts.liveTotal}/{catalogCounts.totalCatalog}
-              </bdi>{' '}
-              {t.workspace.total})
-            </span>
-            {summary.offline > 0 && (
-              <span className="text-xs font-normal text-failed">
-                {summary.offline} {t.common.offline}
+          {availabilityKnown ? (
+            <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+              <span dir="ltr" className="text-verified">
+                {summary.online}/{totalLlmDenominator} LLMs
               </span>
-            )}
-          </div>
+              <span className="text-[11px] font-normal text-muted-foreground">
+                (
+                <bdi dir="ltr">
+                  {catalogCounts.liveTotal}/{catalogCounts.totalCatalog}
+                </bdi>{' '}
+                {t.workspace.total})
+              </span>
+              {summary.offline > 0 && (
+                <span className="text-xs font-normal text-failed">
+                  {summary.offline} {t.common.offline}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="mt-1 flex min-h-7 items-center text-muted-foreground">
+              {liveError ? (
+                <button type="button" onClick={retryLiveFeed} aria-label={t.status.liveRetry}
+                  className="inline-flex min-h-7 cursor-pointer items-center gap-2 text-xs hover:underline instrument-press">
+                  {t.status.liveUnavailable}
+                  <RefreshCw aria-hidden="true" className="size-3" />
+                </button>
+              ) : <span className="text-xs leading-7">{t.status.liveChecking}</span>}
+            </div>
+          )}
         </div>
 
         <div>
           <div className="text-xs text-muted-foreground">{t.extras.status.activeProviders}</div>
-          <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
-            <span
-              dir="ltr"
-              className={
-                activeProvidersCount === totalProviders ? 'text-verified' : 'text-foreground'
-              }
-            >
-              {activeProvidersCount}/{totalProviders}
-            </span>
-            {totalProviders - activeProvidersCount > 0 && (
-              <span className="text-xs font-normal text-failed">
-                {totalProviders - activeProvidersCount} {t.common.offline}
+          {availabilityKnown ? (
+            <div className="mt-1 flex flex-wrap items-baseline gap-2 font-mono text-lg font-semibold tabular-nums">
+              <span
+                dir="ltr"
+                className={
+                  activeProvidersCount === totalProviders ? 'text-verified' : 'text-foreground'
+                }
+              >
+                {activeProvidersCount}/{totalProviders}
               </span>
-            )}
-          </div>
+              {totalProviders - activeProvidersCount > 0 && (
+                <span className="text-xs font-normal text-failed">
+                  {totalProviders - activeProvidersCount} {t.common.offline}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="mt-1 flex min-h-7 items-center text-muted-foreground">
+              <span className="text-xs leading-7">{t.extras.publication.unknown}</span>
+            </div>
+          )}
         </div>
 
         <div>
@@ -443,9 +477,10 @@ export function StatusRegistry() {
                   key={tab.id}
                   type="button"
                   aria-pressed={active}
+                  disabled={!availabilityKnown && tab.id === 'online'}
                   onClick={() => setFilter(tab.id)}
                   className={cn(
-                    'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 instrument-press',
+                    'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 instrument-press',
                     active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -509,8 +544,6 @@ export function StatusRegistry() {
             const limitLine = formatCompactLimitSummary(entry, primaryMeta);
             const routeCountExtra =
               entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
-            const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
-            const isDegraded = !isOffline && entry.healthState === 'degraded';
 
             return (
               <article key={entry.model.id} className="space-y-2.5 py-3.5">
@@ -559,20 +592,7 @@ export function StatusRegistry() {
                     title={entry.prunedReason ?? undefined}
                     className="inline-flex cursor-pointer items-center gap-1.5 font-mono hover:underline underline-offset-4 instrument-press"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        'size-1.5 shrink-0 rounded-full',
-                        isOffline ? 'bg-failed' : isDegraded ? 'bg-degraded' : 'bg-verified',
-                      )}
-                    />
-                    {isOffline ? (
-                      <span className="text-failed">{t.common.offline}</span>
-                    ) : isDegraded ? (
-                      <span className="text-degraded">{t.extras.status.degraded}</span>
-                    ) : (
-                      <span className="text-verified">{t.common.online}</span>
-                    )}
+                    {routeStatus(entry)}
                   </button>
 
                   <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
@@ -648,10 +668,10 @@ export function StatusRegistry() {
                   <th className="sticky start-0 z-10 bg-background py-2.5 pe-4 text-start font-medium">
                     {t.status.colModel}
                   </th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  <th className="w-28 whitespace-nowrap px-3 py-2.5 text-start font-medium">
                     {t.status.colStatus}
                   </th>
-                  <th className="whitespace-nowrap px-3 py-2.5 text-start font-medium">
+                  <th className="w-32 whitespace-nowrap px-3 py-2.5 text-start font-medium">
                     {t.status.colSparkline}
                   </th>
                   <th className="whitespace-nowrap px-3 py-2.5 text-end font-medium">
@@ -677,7 +697,6 @@ export function StatusRegistry() {
                   const routeCountExtra =
                     entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
                   const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
-                  const isDegraded = !isOffline && entry.healthState === 'degraded';
 
                   return (
                     <tr
@@ -720,36 +739,21 @@ export function StatusRegistry() {
                             title={entry.prunedReason ?? undefined}
                             className="inline-flex cursor-pointer items-center gap-1.5 font-mono text-xs hover:underline underline-offset-4 instrument-press"
                           >
-                            <span
-                              aria-hidden="true"
-                              className={cn(
-                                'size-1.5 shrink-0 rounded-full',
-                                isOffline
-                                  ? 'bg-failed'
-                                  : isDegraded
-                                    ? 'bg-degraded'
-                                    : 'bg-verified',
-                              )}
-                            />
-                            {isOffline ? (
-                              <span className="text-failed">{t.common.offline}</span>
-                            ) : isDegraded ? (
-                              <span className="text-degraded">{t.extras.status.degraded}</span>
-                            ) : (
-                              <span className="text-verified">{t.common.online}</span>
-                            )}
+                            {routeStatus(entry)}
                           </button>
                         </div>
                       </td>
 
                       {/* 24h Sparkline */}
                       <td className="whitespace-nowrap px-3 py-3">
-                        <Sparkline24h
-                          buckets={entry.hourly24h}
-                          modelName={entry.model.name}
-                          liveAvailable={!isOffline}
-                          variant="compact"
-                        />
+                        {availabilityKnown ? (
+                          <Sparkline24h
+                            buckets={entry.hourly24h}
+                            modelName={entry.model.name}
+                            liveAvailable={!isOffline}
+                            variant="compact"
+                          />
+                        ) : '—'}
                       </td>
 
                       {/* Speed & Latency */}

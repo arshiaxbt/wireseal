@@ -122,6 +122,18 @@ describe('Server workspace parity', () => {
     );
   });
 
+  it('does not present a static catalog as live observations before a route feed arrives', () => {
+    const html = render(
+      React.createElement(ServerDirectoryProvider, null, React.createElement(StatusRegistry)),
+    );
+    const copy = getServerMessages('en');
+    expect(html.includes(`${ALL_MODELS.length}/${ALL_MODELS.length} LLMs`)).toBe(false);
+    expect(html.includes(`>${copy.common.online}</span>`)).toBe(false);
+    expect(html.includes('catalog live, awaiting observed calls')).toBe(false);
+    expect(html.includes(copy.status.liveChecking)).toBe(true);
+    expect(html.includes(ALL_MODELS[0]!.name)).toBe(true);
+  });
+
   it('renders the status summary at full contrast before hydration', () => {
     const html = render(
       React.createElement(ServerDirectoryProvider, null, React.createElement(StatusRegistry)),

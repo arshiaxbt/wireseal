@@ -332,24 +332,40 @@ jobs:
         run: |
           HOUR=$(date -u +%H)
           MIN=$(date -u +%M)
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ $((10#$HOUR % 6)) -eq 0 ] && [ $((10#$MIN)) -lt 30 ]; }; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ $((10#$HOUR % 6)) -eq 0 ] && [ $((10#$MIN)) -lt 45 ]; }; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Verify live C2SP Merkle transparency log (6h cadence or manual)
+        id: log_verify
         if: steps.log_verify_gate.outputs.run == 'true'
         run: timeout 120s npx --yes wireseal-verify@4.6.0 log-verify --api https://api.wireseal.dev
 
       - name: Manage uptime alert issue on failure or recovery
         if: always()
+        env:
+          LOG_VERIFY_OUTCOME: ${{ steps.log_verify.outcome }}
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const fs = require('node:fs');
-            if (!fs.existsSync('/tmp/uptime-results.json')) return;
-            const { results, failures } = JSON.parse(fs.readFileSync('/tmp/uptime-results.json', 'utf8'));
+            const logVerifyFailed = process.env.LOG_VERIFY_OUTCOME === 'failure';
+            if (!fs.existsSync('/tmp/uptime-results.json') && !logVerifyFailed) return;
+            const { results, failures } = fs.existsSync('/tmp/uptime-results.json')
+              ? JSON.parse(fs.readFileSync('/tmp/uptime-results.json', 'utf8'))
+              : { results: [], failures: [] };
+            if (logVerifyFailed) {
+              const entry = {
+                name: 'C2SP Merkle transparency log-verify',
+                url: 'https://api.wireseal.dev/v1/transparency/checkpoint',
+                error: 'wireseal-verify log-verify step failed',
+                latencyMs: 0,
+              };
+              results.push({ ...entry, ok: false });
+              failures.push(entry);
+            }
             const title = '[Uptime Alert] Wireseal synthetic probe failure';
             const openIssues = await github.rest.issues.listForRepo({
               owner: context.repo.owner,

@@ -6,9 +6,6 @@
   "ignoreBinaries": [
     "ffmpeg"
   ],
-  "ignoreDependencies": [
-    "@playwright/test"
-  ],
   "ignoreExportsUsedInFile": true,
   "workspaces": {
     ".": {

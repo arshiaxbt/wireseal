@@ -211,6 +211,7 @@ export function stripWiresealReceiptTrailer(sseText: string): string {
  *   and injects `: wireseal-receipt {"id":"...","kid":"...","sig":"...","sha256":"...","toolCallSafety":"..."}\n\n`.
  */
 const FINISH_REASON_NON_NULL_RE = /"finish_reason"\s*:\s*"/;
+const USAGE_OBJECT_RE = /"usage"\s*:\s*\{/;
 
 export function createReceiptHashingStream(options: {
   readonly source: ReadableStream<Uint8Array>;
@@ -277,7 +278,7 @@ export function createReceiptHashingStream(options: {
       data.includes('"stop_reason"') ||
       data.includes('response.completed') ||
       data.includes('response.incomplete') ||
-      data.includes('"usage"') ||
+      USAGE_OBJECT_RE.test(data) ||
       data.includes('\\u') ||
       data.includes('\\U');
     if (!needsJson) {

@@ -303,6 +303,31 @@ describe('tool and stream lifecycles', () => {
     expect(cancel).toHaveBeenCalledOnce();
   });
 
+  it('skips JSON.parse on post-TTFT chunks with null usage/finish_reason while parsing usage objects', async () => {
+    const first = 'data: {"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}],"usage":null}\n\n';
+    const middle = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":null}],"usage":null}\n\n';
+    const last = 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":2}}\n\n';
+    const parseSpy = vi.spyOn(JSON, 'parse');
+    try {
+      const hashed = createReceiptHashingStream({
+        source: stream([first, middle, last, done]),
+        startedAtMs: 1,
+        now: () => 5,
+      });
+      const output = await new Response(hashed.readable).text();
+      expect(output).toBe(first + middle + last + done);
+      expect(await hashed.telemetryPromise).toMatchObject({
+        ttftMs: 4,
+        promptTokens: 5,
+        completionTokens: 2,
+        finishReasons: ['stop'],
+      });
+      expect(parseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
   it('#7 guards the direct Anthropic translator at errors and DONE within a single read', async () => {
     for (const end of [done, data({ error: { message: 'lost' } })]) {
       const cancel = vi.fn();

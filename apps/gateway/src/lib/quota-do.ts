@@ -3763,7 +3763,7 @@ export class FallbackInMemoryQuotaLimiter {
           if (!key.endsWith(day)) counters.delete(key);
         }
       }
-      const cutoffDay = subtractDaysFromDayBucket(day, 32);
+      const cutoffDay = subtractDaysFromDayBucket(day, TELEMETRY_RETENTION_DAYS);
       for (const key of this.dailyTelemetry.keys()) {
         const sep = key.lastIndexOf(':');
         if (sep !== -1 && key.slice(sep + 1) < cutoffDay) this.dailyTelemetry.delete(key);

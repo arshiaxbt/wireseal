@@ -191,10 +191,7 @@ jobs:
         env:
           NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
           NEXT_PUBLIC_API_BASE_URL: https://api.wireseal.dev
-        run: |
-          pnpm --filter @wireseal/shared build
-          pnpm --filter @wireseal/db build
-          pnpm --filter @wireseal/web build
+        run: pnpm exec turbo run build --filter=@wireseal/web...
 
       - name: Cache Playwright Chromium browser
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4

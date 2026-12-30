@@ -7,14 +7,12 @@ import {
   fetchBoundedText,
   hasCatalogModelRows,
   isBlockRunFreeRow,
-  extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
   extractLiveModelScopeIds,
   extractLiveNvidiaNimIds,
   extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
   extractLiveRequestyFreeIds,
-  extractLiveRuncrateFreeIds,
   parseModelHealthSnapshotV1,
   PROVIDER_LIST,
   QuantizationSummarySchema,
@@ -28,43 +26,24 @@ import {
 import type { GatewayBindings, KVNamespaceLike } from '../env.js';
 
 export {
-  extractLiveBlockRunFreeIds,
   extractLiveKiloGatewayFreeIds,
   extractLiveModelScopeIds,
   extractLiveNvidiaNimIds,
   extractLiveOpenAiCompatFreeIds,
   extractLiveOpenRouterFreeIds,
   extractLiveRequestyFreeIds,
-  extractLiveRuncrateFreeIds,
 };
 
 export const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
 export const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
-export const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
 export const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
 export const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
 export const VAAYA_MODELS_API_URL = 'https://vaaya.ai/api/llm/v1/models';
 export const CLOD_MODELS_API_URL = 'https://api.clod.io/v1/models';
-export const FREEINFERENCE_MODELS_API_URL = 'https://freeinference.org/v1/models';
 export const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
-export const BAZAARLINK_MODELS_API_URL = 'https://api.bazaarlink.ai/v1/models';
-export const NOUS_PORTAL_MODELS_API_URL = 'https://inference-api.nousresearch.com/v1/models';
 export const COARENA_MODELS_API_URL = 'https://coarena.ai/api/v1/models';
-export const KADO_MODELS_API_URL = 'https://api.kado.so/v1/models';
-export const AIHORDE_MODELS_API_URL = 'https://oai.aihorde.net/v1/models';
 export const BLOCKRUN_MODELS_API_URL = 'https://blockrun.ai/api/v1/models';
-export const MUNITO_MODELS_API_URL = 'https://api.munito.ai/inference/v1/models';
-export const KITANI_MODELS_API_URL = 'https://api.kitani.ai/v1/models';
-export const WATERFALL_MODELS_API_URL = 'https://api.getwaterfall.org/v1/models';
-export const LLMTR_MODELS_API_URL = 'https://llmtr.com/v1/models';
-export const GONKA_MODELS_API_URL = 'https://proxy.gonkabroker.com/v1/models';
 export const RUNCRATE_MODELS_API_URL = 'https://api.runcrate.ai/v1/models';
-export const ROUTEWAY_MODELS_API_URL = 'https://api.routeway.ai/v1/models';
-export const OPENTYPHOON_MODELS_API_URL = 'https://api.opentyphoon.ai/v1/models';
-export const PLUGSKY_MODELS_API_URL = 'https://api.plugsky.com/v1/models';
-export const MALIBU_MODELS_API_URL = 'https://api.malibu.tech/v1/models';
-export const SYNAP402_MODELS_API_URL = 'https://synap402.com/v1/models';
-export const MOONDREAM_MODELS_API_URL = 'https://api.moondream.ai/v1/models';
 
 /** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
@@ -84,34 +63,8 @@ export const PROVIDER_MANUAL_PAUSE_MEMORY_TTL_MS = 15 * 1000; // 15s isolate mem
 const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 8 * 60 * 1000; // Skip redundant KV writes when >8m remains
 const PROVIDER_OUTAGE_KV_TTL_SECONDS = Math.max(60, Math.ceil(PROVIDER_OUTAGE_TTL_MS / 1000));
 
-/** Legacy read-compatibility keys (never written in V3.0+). */
+/** Legacy read-compatibility key (never written in V3.0+). */
 export const KV_OPENROUTER_FREE_SYNC_KEY = 'openrouter:free:live-ids:v1';
-export const KV_NVIDIA_NIM_SYNC_KEY = 'nvidia-nim:free:live-ids:v1';
-export const KV_KILO_GATEWAY_FREE_SYNC_KEY = 'kilo-gateway:free:live-ids:v1';
-export const KV_REQUESTY_FREE_SYNC_KEY = 'requesty:free:live-ids:v1';
-export const KV_MODELSCOPE_SYNC_KEY = 'modelscope:free:live-ids:v1';
-export const KV_VAAYA_SYNC_KEY = 'vaaya:free:live-ids:v1';
-export const KV_CLOD_SYNC_KEY = 'clod:free:live-ids:v1';
-export const KV_FREEINFERENCE_SYNC_KEY = 'freeinference:free:live-ids:v1';
-export const KV_ORCAROUTER_SYNC_KEY = 'orcarouter:free:live-ids:v1';
-export const KV_BAZAARLINK_SYNC_KEY = 'bazaarlink:free:live-ids:v1';
-export const KV_NOUS_PORTAL_SYNC_KEY = 'nous-portal:free:live-ids:v1';
-export const KV_COARENA_SYNC_KEY = 'coarena:free:live-ids:v1';
-export const KV_KADO_SYNC_KEY = 'kado:free:live-ids:v1';
-export const KV_AIHORDE_SYNC_KEY = 'aihorde:free:live-ids:v1';
-export const KV_BLOCKRUN_SYNC_KEY = 'blockrun:free:live-ids:v1';
-export const KV_MUNITO_SYNC_KEY = 'munito:free:live-ids:v1';
-export const KV_KITANI_SYNC_KEY = 'kitani:free:live-ids:v1';
-export const KV_WATERFALL_SYNC_KEY = 'waterfall:free:live-ids:v1';
-export const KV_LLMTR_SYNC_KEY = 'llmtr:free:live-ids:v1';
-export const KV_GONKA_SYNC_KEY = 'gonka:free:live-ids:v1';
-export const KV_RUNCRATE_SYNC_KEY = 'runcrate:free:live-ids:v1';
-export const KV_ROUTEWAY_SYNC_KEY = 'routeway:free:live-ids:v1';
-export const KV_OPENTYPHOON_SYNC_KEY = 'opentyphoon:free:live-ids:v1';
-export const KV_PLUGSKY_SYNC_KEY = 'plugsky:free:live-ids:v1';
-export const KV_MALIBU_SYNC_KEY = 'malibu:free:live-ids:v1';
-export const KV_SYNAP402_SYNC_KEY = 'synap402:free:live-ids:v1';
-export const KV_MOONDREAM_SYNC_KEY = 'moondream:free:live-ids:v1';
 
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR

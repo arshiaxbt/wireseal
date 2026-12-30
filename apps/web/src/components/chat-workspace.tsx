@@ -89,6 +89,7 @@ import { useWireseal } from './app-providers';
 import {
   CHAT_SESSION_KEY_STORAGE,
   clearChatTabSessionKey,
+  readChatTabSessionKey,
   readRoutingPrefs,
   ROUTING_PREFS_CHANGE_EVENT,
   type WiresealRoutingPreferences,
@@ -608,16 +609,10 @@ export function ChatWorkspace() {
       if (cancelled) return;
       setKeyOwner(owner);
       if (keyEdited.current) return;
-      try {
-        const raw = window.sessionStorage.getItem(SESSION_KEY_STORAGE)?.trim();
-        if (!raw) return;
-        const saved = raw.startsWith('{') ? JSON.parse(raw) : { owner, key: raw };
-        if (saved?.owner === owner && typeof saved.key === 'string' && saved.key.trim()) {
-          setLocalApiKey(saved.key.trim());
-          setRememberInTab(true);
-        }
-      } catch {
-        // Unavailable storage or an incomplete entry leaves the in-memory key alone.
+      const saved = readChatTabSessionKey(owner);
+      if (saved) {
+        setLocalApiKey(saved);
+        setRememberInTab(true);
       }
     });
     return () => { cancelled = true; };

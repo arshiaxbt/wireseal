@@ -718,6 +718,22 @@ describe('key revocation', () => {
     expect(Boolean(probe.find('children', ui.revokeCachePending))).toBe(!kvPurged);
   });
 
+  it.each([
+    ['current', 'a', 'first', true], ['legacy', 'a', 'first', true],
+    ['different key', 'a', 'other', false], ['different account', 'b', 'first', false],
+  ] as const)('retires only the revoked key from tab storage after a reload (%s)', async (mode, owner, start, removed) => {
+    if (mode === 'different key') state.context.lastMintedKey = keyRow.start + crypto.randomUUID();
+    const key = start + crypto.randomUUID();
+    const removeItem = vi.fn();
+    Object.assign(window, { sessionStorage: {
+      getItem: () => mode === 'legacy' ? key : JSON.stringify({ owner, key }), removeItem,
+    } });
+    serve(async () => Response.json({ revoked: true, id: keyRow.id, kvPurged: true }));
+    await mount();
+    await act(async () => { button()!.props.onClick!(); });
+    expect(removeItem).toHaveBeenCalledTimes(removed ? 1 : 0);
+  });
+
   it('waits for revocation before revealing a replacement', async () => {
     const pending = Promise.withResolvers<Response>();
     serve(() => pending.promise);

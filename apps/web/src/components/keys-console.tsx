@@ -65,7 +65,7 @@ import {
 } from './keys-console/vault-client';
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { readAccountJson } from '@/lib/account-json';
-import { clearChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
+import { clearChatTabSessionKey, readChatTabSessionKey, readRoutingPrefs } from '@/lib/routing-prefs';
 import type { AccountTelemetryPayload } from '@/app/api/keys/telemetry/route';
 import { BALANCE_PROVIDERS, currentDailyCounter } from '@/lib/credential-balances';
 import { useWireseal } from './app-providers';
@@ -1665,9 +1665,9 @@ export function KeysConsole({
         setAutoMintedBanner(false);
         setAutoMintedModel(null);
       }
-      if (target.start && lastMintedKey?.startsWith(target.start)) {
-        setLastMintedKey(null);
-        clearChatTabSessionKey();
+      if (target.start) {
+        if (lastMintedKey?.startsWith(target.start)) setLastMintedKey(null);
+        if (readChatTabSessionKey(session?.user?.id ?? null)?.startsWith(target.start)) clearChatTabSessionKey();
       }
     } catch {
       if (!signal.aborted) setRevokeNotice('unconfirmed');

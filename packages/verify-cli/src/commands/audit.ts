@@ -6,6 +6,7 @@ import https from 'node:https';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import {
+  fetchBoundedText,
   getAliasById,
   isInlineModelChain,
   isValidReceiptModelMatch,
@@ -17,6 +18,7 @@ import {
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   isBlockedSsrfHostname,
   parseModelSlugModifiers,
+  readBoundedText,
   sha256Hex,
   verifyCheckpoint,
   verifyReceipt,
@@ -24,7 +26,7 @@ import {
 } from '@wireseal/shared';
 import { extractMidStreamError, parseCompletion } from '../lib/completion.js';
 import { readSseData } from '../lib/sse.js';
-import { resolvePublicKeys, type FetchLike } from '../lib/http.js';
+import { fetchStreamHeaders, resolvePublicKeys, type FetchLike } from '../lib/http.js';
 import type { WiresealPublicJwks } from '../lib/public-types.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 
@@ -441,34 +443,6 @@ function cancelBody(response: Response): void {
   void response.body?.cancel().catch(() => {});
 }
 
-async function readBoundedText(response: Response, signal: AbortSignal): Promise<string | null> {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener('abort', cancel, { once: true });
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      signal.throwIfAborted();
-      const { value, done } = await reader.read();
-      signal.throwIfAborted();
-      if (done) break;
-      if (!value || value.byteLength === 0) continue;
-      total += value.byteLength;
-      if (total > MAX_RESPONSE_BYTES) {
-        cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    signal.removeEventListener('abort', cancel);
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 function parseBoundedJson(text: string | null): unknown {
   if (text === null) return null;
   try {
@@ -560,21 +534,11 @@ async function fetchWithTimeoutAndNoRedirect(
   url: string,
   init: RequestInit,
   timeoutMs: number,
-): Promise<{ readonly response: Response; readonly latencyMs: number; readonly text: string | null }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const startedAt = performance.now();
-  try {
-    const response = await fetchFn(url, {
-      ...init,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    const text = response.ok ? await readBoundedText(response, controller.signal) : null;
-    return { response, text, latencyMs: Math.round(performance.now() - startedAt) };
-  } finally {
-    clearTimeout(timer);
-  }
+) {
+  const { response, rawResponseBody: text, latencyMs } = await fetchBoundedText(
+    fetchFn, url, init, { timeoutMs, maxBytes: MAX_RESPONSE_BYTES },
+  );
+  return { response, text, latencyMs };
 }
 
 async function sleepMs(ms: number): Promise<void> {
@@ -617,7 +581,6 @@ async function fetchJsonModels(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
-        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -631,11 +594,9 @@ async function fetchJsonModels(
         };
       }
       if (response.status === 404 && idx < candidates.length - 1) {
-        cancelBody(response);
         continue;
       }
       if (response.status === 401 || response.status === 403) {
-        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -649,7 +610,6 @@ async function fetchJsonModels(
         };
       }
       if (!response.ok) {
-        cancelBody(response);
         return {
           check: {
             id: 'models-discovery',
@@ -738,7 +698,6 @@ async function probeJwks(
       );
       lastLatency = latencyMs;
       if (isRedirectStatus(response.status)) {
-        cancelBody(response);
         return {
           check: {
             id: 'jwks',
@@ -751,7 +710,6 @@ async function probeJwks(
         };
       }
       if (!response.ok) {
-        cancelBody(response);
         continue;
       }
       const raw = parseBoundedJson(text);
@@ -824,7 +782,6 @@ async function probeCheckpoint(
         timeoutMs,
       );
       if (isRedirectStatus(response.status)) {
-        cancelBody(response);
         return {
           check: {
             id: 'transparency-checkpoint',
@@ -837,7 +794,6 @@ async function probeCheckpoint(
         };
       }
       if (!response.ok) {
-        cancelBody(response);
         continue;
       }
       const contentType = response.headers.get('content-type') ?? '';
@@ -1249,7 +1205,6 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
       observeInference(response.headers, completionRequestBody);
 
       if (isRedirectStatus(response.status)) {
-        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1259,7 +1214,6 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
         });
       } else if (response.status === 429) {
         const retryAfter = response.headers.get('retry-after');
-        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1268,7 +1222,6 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
           latencyMs,
         });
       } else if (!response.ok) {
-        cancelBody(response);
         checks.push({
           id: 'completion-probe',
           name: 'Model Honesty Probe',
@@ -1325,13 +1278,11 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
     const streamTimer = setTimeout(() => streamController.abort(), timeoutMs);
     const streamStartedAt = performance.now();
     try {
-      const response = await fetchFn(completionsUrl, {
+      const response = await fetchStreamHeaders(fetchFn, completionsUrl, {
         method: 'POST',
         headers: { ...baseReqHeaders, Accept: 'text/event-stream' },
         body: streamRequestBody,
-        redirect: 'manual',
-        signal: streamController.signal,
-      });
+      }, streamController.signal);
       observeInference(response.headers, streamRequestBody);
       if (isRedirectStatus(response.status)) {
         cancelBody(response);
@@ -1383,7 +1334,9 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
             break;
           }
         } else if (!isSse) {
-          const text = await readBoundedText(response, streamController.signal);
+          const { rawResponseBody: text } = await readBoundedText(response, {
+            signal: streamController.signal, maxBytes: MAX_RESPONSE_BYTES,
+          });
           parseCompletion(parseBoundedJson(text));
         }
         if (isSse && streamTtftMs === null) throw new Error('SSE ended without any content.');
@@ -1502,11 +1455,9 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
               timeoutMs,
             );
             if (isRedirectStatus(response.status)) {
-              cancelBody(response);
               break;
             }
             if (response.status === 404 && attempt < retryDelays.length) {
-              cancelBody(response);
               continue;
             }
             if (response.ok) {
@@ -1518,8 +1469,6 @@ export async function runAudit(options: AuditCommandOptions): Promise<AuditResul
                 const bare = WiresealReceiptSchema.safeParse(rawJson);
                 if (bare.success) candidateReceipt = bare.data;
               }
-            } else {
-              cancelBody(response);
             }
             break;
           } catch {

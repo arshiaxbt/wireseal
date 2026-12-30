@@ -142,6 +142,25 @@ describe('wireseal-verify audit', () => {
     expect(result.streamTtftMs).toEqual(expect.any(Number));
   });
 
+  it.each([true, false])('times out before headers and discards a late response (stream=%s)', async target => {
+    vi.useFakeTimers();
+    let respond!: (response: Response) => void;
+    const late = new Promise<Response>(resolve => { respond = resolve; });
+    const cancel = vi.fn();
+    try {
+      const pending = auditWith(stream => stream === target ? late :
+        stream ? makeSseResponse(['data: ' + delta + '\n\n']) : Response.json(completion));
+      await vi.advanceTimersByTimeAsync(500);
+      const finished = await Promise.race([pending, Promise.resolve(null)]);
+      respond(new Response(new ReadableStream({ cancel })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(finished?.checks.find(c => c.id === (target ? 'streaming-probe' : 'completion-probe'))?.status).toBe('fail');
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('enforces the audit timeout through a stalled JSON body without awaiting cancellation', async () => {
     vi.useFakeTimers();
     try {

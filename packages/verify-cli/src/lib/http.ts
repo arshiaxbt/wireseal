@@ -19,6 +19,27 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
+/** Enforce the stream deadline even when a transport ignores the abort signal before headers. */
+export async function fetchStreamHeaders(
+  send: FetchLike, url: string, init: RequestInit, signal: AbortSignal,
+): Promise<Response> {
+  signal.throwIfAborted();
+  let abort!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    const sent = send(url, { ...init, signal, redirect: 'manual' }).then(response => {
+      if (signal.aborted) void response.body?.cancel().catch(() => {});
+      return response;
+    });
+    return await Promise.race([sent, cancelled]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
+}
+
 const Ed25519PublicJwkSchema = z.object({
   kty: z.literal('OKP'),
   crv: z.literal('Ed25519'),

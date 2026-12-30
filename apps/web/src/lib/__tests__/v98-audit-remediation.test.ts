@@ -9,13 +9,13 @@ vi.mock('next/headers', () => ({
 import {
   CHAT_SESSION_KEY_STORAGE,
   clearChatTabSessionKey,
-  isPrivacySignalEnabled,
   LEGACY_WEBMCP_PREFS_STORAGE_KEY,
   LEGACY_ZDR_STORAGE_KEY,
   readRoutingPrefs,
   ROUTING_PREFS_STORAGE_KEY,
   writeRoutingPrefs,
 } from '@/lib/routing-prefs';
+import { isPrivacySignalEnabled } from '@/lib/analytics';
 import { buildDidDocument } from '@/app/.well-known/did.json/route';
 import { renderRouteMarkdown } from '@/lib/markdown-pages';
 import { buildHtmlCspHeader } from '@/lib/csp-config';

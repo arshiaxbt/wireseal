@@ -256,5 +256,3 @@ export function clearChatTabSessionKey(storageOverride?: Storage | null): boolea
     return false;
   }
 }
-
-export { isPrivacySignalEnabled } from './analytics';

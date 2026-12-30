@@ -58,7 +58,7 @@ function isClientAbortedRscFlightNoise(
   return false;
 }
 
-function isStaleDeployChunkError(
+export function isStaleDeployChunkError(
   name: string,
   message: string,
   stack: string | undefined,
@@ -66,6 +66,7 @@ function isStaleDeployChunkError(
   if (stack && DB_OR_SERVER_STACK_RE.test(stack)) return false;
   if (name === 'ChunkLoadError') return true;
   return (
+    /^Failed to load chunk (?:https?:\/\/[^/\s]+)?\/_next\/static\/chunks\/[^\s]+(?:\s|$)/i.test(message) ||
     /Loading (?:CSS )?chunk [^\s]+ failed/i.test(message) ||
     /Failed to fetch dynamically imported module/i.test(message) ||
     /Importing a module script failed/i.test(message)

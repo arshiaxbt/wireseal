@@ -99,6 +99,7 @@ describe('minimal browser diagnostics', () => {
 
   it.each([
     { name: 'ChunkLoadError', message: 'Chunk failed' },
+    { name: 'Error', message: 'Failed to load chunk /_next/static/chunks/123.js from module 27' },
     { name: 'Error', message: 'Loading chunk 482 failed. (timeout: https://wireseal.dev/_next/static/chunks/482.js)' },
     { name: 'Error', message: 'Loading CSS chunk styles-abc failed.' },
     { name: 'TypeError', message: 'Failed to fetch dynamically imported module: https://wireseal.dev/_next/static/chunks/3auahouvu2m67.js' },

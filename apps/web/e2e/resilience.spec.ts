@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function mockPublication(page: Page) {
+  await page.route('**/v1/transparency/publication', route => {
+    const now = new Date().toISOString();
+    return route.fulfill({ json: {
+      observedAt: now, checkpoint: { treeSize: 1, storedAt: now }, pendingKnown: true, oldestPendingAt: now,
+    } });
+  });
+}
 
 for (const path of ['/', '/status', '/ar/status']) {
   test(`offers one manual retry without hydration on ${path}`, async ({ page }) => {
     let blocked = true;
     await page.route('**/_next/static/chunks/*.js', route =>
       blocked ? route.fulfill({ status: 404, json: null }) : route.continue());
-    await page.route('**/v1/transparency/publication', route => {
-      const now = new Date().toISOString();
-      return route.fulfill({ json: {
-        observedAt: now, checkpoint: { treeSize: 1, storedAt: now }, pendingKnown: true, oldestPendingAt: now,
-      } });
-    });
+    await mockPublication(page);
     await page.goto(path);
     const retry = page.getByRole('button', { name: path.startsWith('/ar') ? 'إعادة تحميل الصفحة' : 'Reload page' });
     await expect(retry).toBeVisible({ timeout: 3000 });
@@ -34,6 +38,25 @@ for (const path of ['/', '/status', '/ar/status']) {
     }
   });
 }
+
+test('recovers the key dialog after a late import fails and stays cached', async ({ page }) => {
+  await mockPublication(page);
+  await page.goto('/status');
+  const hydrated = page.locator('[data-publication="pending"]');
+  await expect(hydrated).toBeVisible();
+  let blocked = true;
+  await page.route('**/_next/static/chunks/*.js', route =>
+    blocked ? route.fulfill({ status: 404, json: null }) : route.continue());
+  const open = page.getByRole('button', { name: 'Get Key', exact: true }).first();
+  await open.click();
+  const reload = page.getByRole('button', { name: 'Reload page' });
+  await expect(reload).toBeVisible();
+  blocked = false;
+  await reload.click();
+  await expect(hydrated).toBeVisible();
+  await open.click();
+  await expect(page.locator('[role="dialog"]')).toBeVisible();
+});
 
 test('workspace stays interactive when the browser denies storage access', async ({ page }) => {
   await page.addInitScript(() => {

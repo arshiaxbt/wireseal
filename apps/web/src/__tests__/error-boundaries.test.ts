@@ -24,7 +24,8 @@ describe.each([
       await probe.render();
       expect(log).not.toHaveBeenCalled();
       expect(probe.all().some(({ props }) => props.title === error.message || props.children === error.message)).toBe(false);
-      probe.button('Try Again')!.props.onClick!();
+      expect(probe.find('href', '/ar/models')).toBeDefined();
+      probe.button('حاول مرة أخرى')!.props.onClick!();
       expect(reset).toHaveBeenCalledOnce();
       expect(send).toHaveBeenCalledOnce();
       const [url, init] = send.mock.calls[0]!;
@@ -33,6 +34,42 @@ describe.each([
       expect(JSON.parse(String(init.body))).toEqual({
         source, name: 'TypeError', route: '/verify', stack: 'at /_next/static/chunks/212-1234abcf.js:3:15',
       });
+    } finally { await probe.unmount(); }
+  });
+
+  it.each([
+    ['/', 'ChunkLoadError', 'Failed to load chunk /_next/static/chunks/home.js from module 1'],
+    ['/status', 'Error', 'Failed to load chunk /_next/static/chunks/123.js as a runtime dependency of chunk 2'],
+    ['/ar/status', 'TypeError', 'Failed to fetch dynamically imported module'],
+  ])('offers a manual full reload for a cached module failure on %s', async (path, name, message) => {
+    const error = Object.assign(new Error(message), { name });
+    const send = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', send);
+    const reload = vi.fn();
+    const reset = vi.fn();
+    const probe = componentProbe(() => Boundary({ error, reset }));
+    try {
+      Object.assign(window.location, { pathname: path, reload });
+      await probe.render();
+      expect(reload).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      const arabic = path === '/ar/status';
+      expect(probe.find('dir', arabic ? 'rtl' : 'ltr')).toBeDefined();
+      expect(probe.find('href', arabic ? '/ar/models' : '/models')).toBeDefined();
+      probe.button(arabic ? 'إعادة تحميل الصفحة' : 'Reload page')!.props.onClick!();
+      expect(reload).toHaveBeenCalledOnce();
+      expect(reset).not.toHaveBeenCalled();
+    } finally { await probe.unmount(); }
+  });
+
+  it('keeps recovery usable if error metadata throws', async () => {
+    const error = Object.defineProperty(new Error(), 'message', { get() { throw new Error('test'); } });
+    const reset = vi.fn();
+    const probe = componentProbe(() => Boundary({ error, reset }));
+    try {
+      await probe.render();
+      probe.button('Try Again')!.props.onClick!();
+      expect(reset).toHaveBeenCalledOnce();
     } finally { await probe.unmount(); }
   });
 

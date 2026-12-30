@@ -74,7 +74,8 @@ export type WiresealLlmProviderId =
   | 'inpherio'
   | 'siliconflow'
   | 'llm-kiwi'
-  | 'z-ai';
+  | 'z-ai'
+  | 'inferaft';
 
 export interface WiresealVerifiedReceipt {
   readonly version: '1';

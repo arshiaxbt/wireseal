@@ -174,6 +174,8 @@ export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
       return 'Inpherio';
     case 'llm-kiwi':
       return 'LLM.kiwi';
+    case 'inferaft':
+      return 'Inferaft';
     case 'siliconflow':
       return 'SiliconFlow';
     case 'x-ai':

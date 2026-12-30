@@ -622,6 +622,7 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
       siliconflow: 'sk-siliconflow-test-key',
       'llm-kiwi': 'kiwi-test-key',
       'z-ai': 'z-ai-test-key',
+      inferaft: 'rl_inferaft-test-key',
     });
 
     const providerCases: Array<{
@@ -917,6 +918,13 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
         provider: 'z-ai',
         model: 'GLM-4.7-Flash',
         expectedUrl: 'https://api.z.ai/api/paas/v4/chat/completions',
+        expectLogprobs: false,
+        expectedQuotaSource: 'byok',
+      },
+      {
+        provider: 'inferaft',
+        model: 'deepseek-v4.1-flash',
+        expectedUrl: 'https://inferaft.com/v1/chat/completions',
         expectLogprobs: false,
         expectedQuotaSource: 'byok',
       },
@@ -1561,8 +1569,8 @@ describe('On-Demand BYOK Live Challenge RPC (VerifierEntrypoint), JWKS & Authent
 
   it('resolves valid routes and adaptive probe tracks across all LLMs, handles upstream-logs-no-train & zero-signup-cloud live proofs cleanly, and runs Track-B canaries for frontier models', async () => {
     expect(ALL_MODELS).toHaveLength(57);
-    expect(LLM_PROVIDER_IDS).toHaveLength(41);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
+    expect(LLM_PROVIDER_IDS).toHaveLength(42);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(46);
 
     const allProviderKeys = Object.fromEntries(LLM_PROVIDER_IDS.map((p) => [p, `key_${p}`]));
     for (const model of ALL_MODELS) {

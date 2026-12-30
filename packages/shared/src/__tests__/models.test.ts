@@ -321,9 +321,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
   it('exports PROVIDER_METADATA and getProviderMetadata for approved providers and identifies OAuth support', () => {
     expect(MAX_CREDENTIALS_PER_USER).toBe(100);
-    expect(LLM_PROVIDER_IDS).toHaveLength(41);
+    expect(LLM_PROVIDER_IDS).toHaveLength(42);
     expect(MEDIA_ONLY_PROVIDER_IDS).toEqual(['elevenlabs', 'cartesia', 'inworld', 'fish-audio']);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(46);
     expect(UPSTREAM_PROVIDER_IDS).toEqual([
       'openrouter',
       'google-ai-studio',
@@ -366,13 +366,14 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'siliconflow',
       'llm-kiwi',
       'z-ai',
+      'inferaft',
       'elevenlabs',
       'cartesia',
       'inworld',
       'fish-audio',
     ]);
-    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(45);
-    expect(PROVIDER_LIST).toHaveLength(45);
+    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(46);
+    expect(PROVIDER_LIST).toHaveLength(46);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_IDS).toEqual(['aihorde', 'blockrun', 'kilo-gateway']);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_SET.has('aihorde')).toBe(true);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_SET.has('blockrun')).toBe(true);
@@ -388,6 +389,10 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(PROVIDER_METADATA['inpherio'].privacyPolicy).toBe('upstream-logs-no-train');
     expect(PROVIDER_METADATA['siliconflow'].inferenceBaseUrl).toBe('https://api.siliconflow.cn/v1');
     expect(PROVIDER_METADATA['siliconflow'].privacyPolicy).toBe('upstream-trains');
+    expect(PROVIDER_METADATA['inferaft'].inferenceBaseUrl).toBe('https://inferaft.com/v1');
+    expect(PROVIDER_METADATA['inferaft'].estimatedDailyTokens).toBe(10_000_000);
+    expect(PROVIDER_METADATA['inferaft'].privacyPolicy).toBe('upstream-logs-no-train');
+    expect(PROVIDER_METADATA['inferaft'].accessMode).toBe('free-byok');
 
     for (const id of UPSTREAM_PROVIDER_IDS) {
       expect(UpstreamProviderIdSchema.parse(id)).toBe(id);
@@ -709,6 +714,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'upstream-logs-no-train'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-trains'],
       ['malibu', 'deepseek-v4.1-flash-1214-free', 'upstream-logs-no-train'],
+      ['inferaft', 'deepseek-v4.1-flash', 'upstream-logs-no-train'],
     ]);
     expect(getModelById('qwen/qwen4-35b-a3b')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'qwen/qwen4-35b-a3b'],
@@ -987,6 +993,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'malibu' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'synap402' })).toHaveLength(4);
+    expect(listPublicModels({ provider: 'inferaft' })).toHaveLength(1);
 
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).some(

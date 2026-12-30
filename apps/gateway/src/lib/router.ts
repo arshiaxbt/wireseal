@@ -1000,7 +1000,8 @@ const PROVIDER_STATIC_SPEED_RANK: Partial<Record<UpstreamProviderId, number>> = 
   siliconflow: 38,
   'llm-kiwi': 39,
   'z-ai': 40,
-  aihorde: 41,
+  inferaft: 41,
+  aihorde: 42,
 };
 
 const TRIVIAL_BOOST_MODELS = new Set<string>([

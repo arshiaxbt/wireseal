@@ -638,6 +638,7 @@ export type DiffProvider =
   | 'siliconflow'
   | 'llm-kiwi'
   | 'z-ai'
+  | 'inferaft'
   | 'openai'
   | 'deepseek';
 

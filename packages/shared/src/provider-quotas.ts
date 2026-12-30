@@ -70,6 +70,7 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
   // Local estimates for variable free tiers. Upstream Retry-After takes precedence.
   'llm-kiwi': { rpm: 10, rpd: 100, defaultCooldownSeconds: 60 },
   'z-ai': { rpm: 10, rpd: 200, defaultCooldownSeconds: 60 },
+  inferaft: { rpm: 1200, rpd: 1200, defaultCooldownSeconds: 30 },
 };
 
 export type MediaProviderFreeDefault =

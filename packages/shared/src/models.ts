@@ -54,6 +54,7 @@ export const LLM_PROVIDER_IDS = [
   'siliconflow',
   'llm-kiwi',
   'z-ai',
+  'inferaft',
 ] as const;
 
 export type LlmUpstreamProviderId = (typeof LLM_PROVIDER_IDS)[number];
@@ -1138,6 +1139,28 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     complianceGate: 'z-ai-regional-non-zdr',
     hardStopGuaranteed: true,
     badgeLabel: 'Regional BYOK',
+  },
+  inferaft: {
+    id: 'inferaft',
+    name: 'Inferaft',
+    shortName: 'Inferaft',
+    accessMode: 'free-byok',
+    oauthSupported: false,
+    inferenceBaseUrl: 'https://inferaft.com/v1',
+    signupUrl: 'https://inferaft.com/dashboard/keys',
+    keyPrefixHint: 'rl_...',
+    freeLimits:
+      'Up to 10M tokens/day (4M per 5h) on deepseek-v4.1-flash (launch promo through Jan 8 UTC; standard recurring free daily limits resume Jan 9 UTC), 2 concurrent/workspace, 1,200 RPM start cap (zero card, South Korea operator)',
+    resetSchedule: 'Rolling 24h',
+    estimatedDailyRequests: 1200,
+    estimatedDailyTokens: 10_000_000,
+    resetScheduleType: 'rolling-rpm',
+    tokenExpiryDays: null,
+    // VROF Inc. (South Korea): in-memory pass-through without DB persistence, no formal US/EU ZDR guarantee.
+    privacyPolicy: 'upstream-logs-no-train',
+    complianceGate: 'upstream-free-non-zdr',
+    hardStopGuaranteed: true,
+    badgeLabel: '10M tok/d · Non-ZDR',
   },
 } as const;
 
@@ -3030,6 +3053,17 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-logs-no-train',
           complianceGate: 'decentralized-miner-non-zdr',
           priority: 10,
+        },
+        {
+          provider: 'inferaft',
+          upstreamModelId: 'deepseek-v4.1-flash',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          complianceGate: 'upstream-free-non-zdr',
+          priority: 11,
         },
       ],
     },

@@ -887,6 +887,15 @@ async function probeProviderCredential(
         signal,
       });
 
+    case 'inferaft':
+      return probeBearerModelsEndpoint({
+        url: `${PROVIDER_METADATA[provider].inferenceBaseUrl}/models`,
+        apiKey,
+        providerLabel: 'Inferaft',
+        successDetail: 'Inferaft key verified (non-ZDR, South Korea operator).',
+        signal,
+      });
+
     case 'z-ai': {
       const res = await fetchNoRedirect(`${PROVIDER_METADATA[provider].inferenceBaseUrl}/chat/completions`, {
         method: 'POST',

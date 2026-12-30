@@ -198,8 +198,8 @@ describe('Wireseal V4.0 — 100% Zero-Card Forever Backward Compatibility & Quot
   });
 
   it('defines quota rate/window defaults for all LLM providers in the shared catalog', () => {
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
-    expect(LLM_PROVIDER_IDS).toHaveLength(41);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(46);
+    expect(LLM_PROVIDER_IDS).toHaveLength(42);
     expect(Object.keys(PROVIDER_RATE_WINDOW_DEFAULTS).sort()).toEqual(
       [...LLM_PROVIDER_IDS].sort(),
     );

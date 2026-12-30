@@ -393,6 +393,7 @@ const NON_ZDR_HIGH_QUOTA_BYOK_IDS: readonly UpstreamProviderId[] = [
   'freeinference',
   'inpherio',
   'llm-kiwi',
+  'inferaft',
 ];
 
 const OPTIN_REGIONAL_BYOK_IDS: readonly UpstreamProviderId[] = [
@@ -469,6 +470,7 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   'llm-kiwi': 'Recurring free access · Fair-use throttling',
   'z-ai': 'Permanent $0 input and output · Regional opt-in',
   siliconflow: 'Permanent ¥0 / $0.00 free open-weight & VLM pool · CN KYC',
+  inferaft: 'Up to 10M TPD (4M / 5h) · 2 conc. · Non-ZDR · Zero card',
 };
 
 function formatMediaModalityTag(modality: MediaModality): string {

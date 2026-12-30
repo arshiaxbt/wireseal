@@ -75,6 +75,7 @@ const ENV_VAR_PROVIDER_HINTS: ReadonlyArray<readonly [RegExp, UpstreamProviderId
   [/FISH_AUDIO|FISHAUDIO/i, 'fish-audio'],
   [/INPHERIO/i, 'inpherio'],
   [/SILICONFLOW|SILICON_FLOW/i, 'siliconflow'],
+  [/INFERAFT/i, 'inferaft'],
 ];
 
 function maskKey(raw: string): string {

@@ -159,6 +159,7 @@ export interface GatewayBindings {
   SILICONFLOW_MODELS_URL?: string;
   LLM_KIWI_BASE_URL?: string;
   Z_AI_BASE_URL?: string;
+  INFERAFT_BASE_URL?: string;
   /** Optional OAuth client secrets & token endpoint overrides for user-owned OAuth refresh flows. */
   CLOUDFLARE_OAUTH_CLIENT_SECRET?: string;
   KADO_OAUTH_CLIENT_SECRET?: string;

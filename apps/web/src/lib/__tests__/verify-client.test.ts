@@ -7,6 +7,8 @@ import {
   exportPublicJwk,
   generateEd25519KeyPair,
   hashLeaf,
+  MERKLE_HASH_BYTES,
+  TILE_WIDTH,
   PrivacyPolicySchema,
   QuotaSourceSchema,
   signCheckpoint,
@@ -70,6 +72,13 @@ const PROD_RECEIPT_ASTRA: WiresealReceipt = {
   merkleRoot: 'u29LphidBo7tq2SZ6Hw1pWIg07+Dy+pd2gdPjnHqPPE=',
 };
 
+function oversizedResponse(limit: number, cancel: () => void, status = 200) {
+  return new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array(limit + 1)); },
+    pull(controller) { controller.close(); }, cancel,
+  }, { highWaterMark: 0 }), { status });
+}
+
 describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', () => {
   it('cancels the transparency lookup with the caller while leaving the shared JWKS fetch alone', async () => {
     const stop = new AbortController();
@@ -82,6 +91,72 @@ describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', (
     }));
     await verifyReceiptProofInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS, 'https://gateway.test', stop.signal);
     expect(signals.map(signal => signal.aborted)).toEqual([false, true]);
+  });
+
+  it('keeps the checkpoint body deadline when the caller provides a signal without AbortSignal.any', async () => {
+    vi.stubGlobal('AbortSignal', Object.defineProperty(class extends AbortSignal {}, 'any', { value: undefined }));
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    const opened = Promise.withResolvers<void>();
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/api/jwks') return Response.json(PROD_JWKS);
+      return new Response(new ReadableStream({ pull: () => opened.resolve(), cancel }));
+    });
+    try {
+      const reading = verifyReceiptProofInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS, 'https://gateway.test', caller.signal);
+      await opened.promise;
+      await vi.advanceTimersByTimeAsync(8_001);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(caller.signal.aborted).toBe(false);
+      expect((await reading).merkle.status).toBe('failed');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([200, 307])('discards an oversized or redirected checkpoint body (HTTP %i)', async status => {
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/api/jwks') return Response.json(PROD_JWKS);
+      return oversizedResponse(64 * 1024, cancel, status);
+    });
+    const result = await verifyReceiptProofInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS, 'https://gateway.test');
+    expect(result.signature.ok).toBe(true);
+    expect(result.merkle.status).toBe('failed');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('fetches a real second leaf but stops a chunked tile exceeding the C2SP width', async () => {
+    const key = await generateEd25519KeyPair();
+    const jwk = await exportPublicJwk(key.publicKey, 'tiles');
+    const { signature: _sig, merkleIndex: _index, merkleRoot: _root, ...core } = PROD_RECEIPT_ASTRA;
+    const leaves = [await hashLeaf(canonicalReceiptPayload(core)), await hashLeaf('next')];
+    const checkpoint = await signCheckpoint({
+      origin: 'wireseal.dev/transparency/v1', treeSize: 2, rootHash: await computeMerkleRoot(leaves),
+    }, key.privateKey, jwk.kid);
+    const cancel = vi.fn();
+    let oversized = false;
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/api/jwks') return Response.json({ keys: [jwk] });
+      if (url.endsWith('/checkpoint')) return new Response(checkpoint.note);
+      return oversized ? oversizedResponse(TILE_WIDTH * MERKLE_HASH_BYTES, cancel) : new Response(buildTileBytes(leaves));
+    });
+    const check = () => verifyReceiptMerkleInclusionInBrowser(
+      { ...PROD_RECEIPT_ASTRA, merkleIndex: 0 }, { keys: [jwk] }, jwk, 'https://gateway.test',
+    );
+    expect((await check()).status).toBe('verified');
+    oversized = true;
+    expect((await check()).status).toBe('failed');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it('caps the client key set like the gateway proxy and retains the valid hydrated key', async () => {
+    const cancel = vi.fn();
+    vi.stubGlobal('fetch', async () => oversizedResponse(256 * 1024, cancel));
+    expect((await verifyReceiptInBrowser(PROD_RECEIPT_ASTRA, PROD_JWKS)).ok).toBe(true);
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   beforeEach(() => {

@@ -1,11 +1,14 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { fetchBoundedText, readBoundedText } from '@wireseal/shared/bounded-fetch';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import {
   buildInclusionProofFromTiles,
   hashLeaf,
   hashNode,
+  MERKLE_HASH_BYTES,
+  TILE_WIDTH,
   verifyCheckpoint,
   verifyInclusionProof,
 } from '@wireseal/shared/crypto/merkle';
@@ -518,14 +521,12 @@ async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly E
   if (forceRefresh) {
     cachedClientJwks = null;
   }
-  const promise = fetch('/api/jwks', {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(4_000),
-    ...(forceRefresh ? { cache: 'no-store', headers: { 'cache-control': 'no-cache' } } : {}),
-  })
-    .then(async (res) => {
-      if (!res.ok) return [] as readonly Ed25519PublicJwk[];
-      const { keys } = publicSigningKeys(await res.json());
+  const promise = fetchBoundedText(fetch, '/api/jwks',
+    forceRefresh ? { cache: 'no-store', headers: { 'cache-control': 'no-cache' } } : {},
+    { timeoutMs: 4_000, maxBytes: 256 * 1024 })
+    .then(({ response, rawResponseBody }) => {
+      if (!response.ok) return [] as readonly Ed25519PublicJwk[];
+      const { keys } = publicSigningKeys(JSON.parse(rawResponseBody));
       if (keys.length > 0) {
         cachedClientJwks = { keys, fetchedAt: Date.now() };
       }
@@ -892,6 +893,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
   const started = performance.now();
   const { signature: _sig, merkleIndex, merkleRoot: _root, ...core } = receiptToVerify;
   let leafHashB64 = '';
+  let transport: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => transport?.abort();
 
   try {
     const leafHash = await hashLeaf(canonicalReceiptPayload(core));
@@ -984,10 +988,11 @@ export async function verifyReceiptMerkleInclusionInBrowser(
 
     const apiBase = (apiBaseUrlOverride || getPublicApiBaseUrl()).replace(/\/+$/, '');
     // Bound the entire checkpoint + tile read, independent of the shared JWKS request.
-    const deadline = AbortSignal.timeout(8_000);
-    const proofSignal = signal && typeof AbortSignal.any === 'function'
-      ? AbortSignal.any([signal, deadline]) : signal ?? deadline;
-    proofSignal.throwIfAborted();
+    signal?.throwIfAborted();
+    transport = new AbortController();
+    const proofSignal = transport.signal;
+    signal?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(cancel, 8_000);
     const checkpointRes = await fetch(`${apiBase}/v1/transparency/checkpoint`, {
       method: 'GET',
       redirect: 'manual',
@@ -995,6 +1000,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       headers: { Accept: 'text/plain' },
     });
     if (!checkpointRes.ok) {
+      void checkpointRes.body?.cancel().catch(() => undefined);
       return {
         status: 'failed',
         leafHashB64,
@@ -1003,7 +1009,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       };
     }
 
-    const checkpointNote = await checkpointRes.text();
+    const { rawResponseBody: checkpointNote } = await readBoundedText(checkpointRes, {
+      maxBytes: 64 * 1024, signal: proofSignal,
+    });
 
     if (candidates.length === 0) {
       return {
@@ -1063,11 +1071,20 @@ export async function verifyReceiptMerkleInclusionInBrowser(
         redirect: 'manual',
         signal: proofSignal,
       });
-      if (tileRes.status === 404) return null;
-      if (!tileRes.ok) {
+      if (!tileRes.ok || !tileRes.body) {
+        void tileRes.body?.cancel().catch(() => undefined);
+        if (tileRes.status === 404) return null;
         throw new Error(`Tile fetch failed (${tilePath}: HTTP ${tileRes.status})`);
       }
-      return new Uint8Array(await tileRes.arrayBuffer());
+      let remaining = TILE_WIDTH * MERKLE_HASH_BYTES;
+      const bounded = tileRes.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          remaining -= chunk.byteLength;
+          if (remaining < 0) throw new RangeError('C2SP tile exceeded the byte limit.');
+          controller.enqueue(chunk);
+        },
+      }), { signal: proofSignal });
+      return new Uint8Array(await new Response(bounded).arrayBuffer());
     };
 
     const proof = await buildInclusionProofFromTiles(
@@ -1114,5 +1131,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
           ? err.message
           : 'Unable to verify RFC 6962 C2SP tile inclusion proof in browser.',
     };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+    cancel(); // Also stop concurrent tile requests when another tile failed.
   }
 }

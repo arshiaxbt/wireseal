@@ -413,6 +413,8 @@ export interface RouteCandidate {
   readonly isFallbackModel: boolean;
   readonly healthState?: ModelHealthEntry['state'];
   readonly estimatedTtftMs?: number;
+  /** A synthetic check times the whole response, never a streamed first token. */
+  readonly probeLatencyMs?: number;
   /** Initial cooldown for a key admitted conditionally on a micro-queue wait. */
   readonly queuedCooldown?: CooldownRecord;
 }
@@ -1633,9 +1635,10 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
+    const synthetic = routeHealth?.checkSource === 'synthetic-zero-signup';
     const estimatedTtftMs = liveSpeedMap?.get(route.provider)?.p95TtftMs
-      ?? routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
-      ?? status?.legacySnapshot?.medianTtftMs;
+      ?? (synthetic ? undefined : routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
+        ?? status?.legacySnapshot?.medianTtftMs);
     const candidatesBeforeRoute = candidates.length;
     let credentialSkipReason: RouteSkipReason | undefined;
     for (const cred of creds) {
@@ -1691,6 +1694,7 @@ function expandCandidatesForModel(options: {
         isFallbackModel,
         healthState: routeHealth?.state ?? healthEntry?.state,
         estimatedTtftMs: estimatedTtftMs ?? undefined,
+        ...(synthetic ? { probeLatencyMs: routeHealth.lastLatencyMs } : {}),
         ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
     }
@@ -3270,7 +3274,7 @@ export async function executeRoutedInference(options: {
     try {
       let response: HopResponse;
       if (shouldHedge && upstreamAttempts === 0) {
-        const delay = hedgeDelayMs(candidate.estimatedTtftMs);
+        const delay = hedgeDelayMs(candidate);
         const { first, hedged, pending } = await raceFirstByte(dispatch, delay, signal);
         if (hedged) triggeredDelayMs = delay;
         pendingHedge = pending;

@@ -16,6 +16,7 @@ import {
   type RouteCandidate,
   type RoutePlan,
 } from '../lib/router.js';
+import { hedgeDelayMs } from '../lib/hedging.js';
 import { createBaseTestEnv, MockKVNamespace } from './helpers.js';
 
 const pairedModel = 'nvidia/nemotron-3.5-lightning:free';
@@ -235,7 +236,7 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
       .map(r => {
         const routeKey = r.provider + ':' + r.upstreamModelId;
         return [routeKey, { ...health, routeKey, state: r.provider === 'kilo-gateway' ? 'degraded' : 'healthy',
-          checkSource, credentialClass: 'zero-signup' }];
+          checkSource, credentialClass: 'zero-signup', lastLatencyMs: r.provider === 'kilo-gateway' ? 12_000 : 80 }];
       }));
     kv.seed(KV_MODELS_HEALTH_KEY, {
       version: 1, updatedAt: lastCheckedAt, probesExecuted: 1,
@@ -244,6 +245,10 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
     const plan = await poolPlan(kv);
     expect(plan.candidates.map(c => c.healthState)).toEqual(['healthy', 'degraded']);
     expect(plan.candidates.map(c => c.route.provider)).toEqual(['blockrun', 'kilo-gateway']);
+    if (checkSource === 'synthetic-zero-signup') {
+      expect(plan.candidates.map(c => c.estimatedTtftMs)).toEqual([undefined, undefined]);
+      expect(plan.candidates.map(c => hedgeDelayMs(c))).toEqual([2200, 4500]);
+    }
     await expect(poolPlan(kv, { requestedModel: pairedModel + ':fast:zdr' }))
       .rejects.toMatchObject({ status: 422, code: 'zdr_route_unavailable' });
   });

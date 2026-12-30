@@ -15,10 +15,8 @@ export interface ParsedModelRevision {
 const NON_DATE_REVISION_SUFFIX_REGEX =
   /(?:[-_](?:00[1-9]|latest|instruct|it|fp8|bf16|fp16|preview|free))$/;
 
-const YYYY_MM_DD_SUFFIX_REGEX = /(?:[-_])(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
-const YYYYMMDD_SUFFIX_REGEX = /(?:[-_])(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
-const YYMMDD_SUFFIX_REGEX = /(?:[-_])(2\d|3\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
-const MMDD_SUFFIX_REGEX = /(?:[-_])(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$/;
+const SNAPSHOT_SUFFIX = /[-_](?:20\d{2}-\d{2}-\d{2}|(?:20\d{2}|[23]\d)?\d{4})$/;
+const MAX_DAYS = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /**
  * Normalizes dot-separated numeric model versions to hyphen-separated form
@@ -56,37 +54,20 @@ export function stripNonDateRevisionSuffix(slug: string): string {
  * so `1214` and `261214` compare equal whereas `1214` and `1017` still trigger substitution alerts.
  */
 export function parseModelRevision(slug: string): ParsedModelRevision {
-  let current = stripNonDateRevisionSuffix(normalizeModelVersionSeparators(slug));
-  let date: ModelDateTag | null = null;
+  const base = stripNonDateRevisionSuffix(normalizeModelVersionSeparators(slug));
+  const match = SNAPSHOT_SUFFIX.exec(base);
+  if (!match) return { base, date: null };
 
-  const ymdDash = YYYY_MM_DD_SUFFIX_REGEX.exec(current);
-  if (ymdDash) {
-    date = { year: ymdDash[1]!, mmdd: `${ymdDash[2]!}${ymdDash[3]!}` };
-    current = current.slice(0, ymdDash.index);
-  } else {
-    const ymd = YYYYMMDD_SUFFIX_REGEX.exec(current);
-    if (ymd) {
-      date = { year: ymd[1]!, mmdd: `${ymd[2]!}${ymd[3]!}` };
-      current = current.slice(0, ymd.index);
-    } else {
-      const yymmdd = YYMMDD_SUFFIX_REGEX.exec(current);
-      if (yymmdd) {
-        date = { year: `20${yymmdd[1]!}`, mmdd: `${yymmdd[2]!}${yymmdd[3]!}` };
-        current = current.slice(0, yymmdd.index);
-      } else {
-        const mmdd = MMDD_SUFFIX_REGEX.exec(current);
-        if (mmdd) {
-          date = { year: null, mmdd: `${mmdd[1]!}${mmdd[2]!}` };
-          current = current.slice(0, mmdd.index);
-        }
-      }
-    }
+  const digits = match[0].slice(1).replaceAll('-', '');
+  const year = digits.length === 4 ? null : digits.length === 6 ? '20' + digits.slice(0, 2) : digits.slice(0, 4);
+  const mmdd = digits.slice(-4);
+  const day = Number(mmdd.slice(2));
+  // Explicit years are always 2000–2099. An undated MMDD may denote leap day.
+  const maxDay = MAX_DAYS[Number(mmdd.slice(0, 2))] ?? 0;
+  if (!day || day > maxDay || (mmdd === '0229' && year && Number(year) % 4 !== 0)) {
+    return { base, date: null };
   }
-
-  return {
-    base: stripNonDateRevisionSuffix(current),
-    date,
-  };
+  return { base: stripNonDateRevisionSuffix(base.slice(0, match.index)), date: { year, mmdd } };
 }
 
 /**
@@ -126,4 +107,28 @@ export function tokenizeModelSlugPreservingVersions(slug: string): string[] {
     tokens.push(tok);
   }
   return tokens;
+}
+
+const SIZE_TAG = /^[ae]?\d+b$/;
+const BUILD_TAG = /^(?:instruct|it|fp8|bf16|fp16|latest|preview|00[1-9])$/;
+
+/** Compare parsed bases only. Dates are handled once by parseModelRevision, never as extra tags. */
+export function matchesModelRevisionBase(requested: string, served: string): boolean {
+  if (requested === served) return true;
+  const required = tokenizeModelSlugPreservingVersions(requested);
+  if (required.length < 3) return false;
+  const actual = tokenizeModelSlugPreservingVersions(served);
+  if (required[0] !== actual[0] || required.length > actual.length) return false;
+
+  // Allow a whole version to move around a tier, preserving multiplicity and explicit sizes.
+  const missing = new Map<string, number>();
+  for (const token of required) missing.set(token, (missing.get(token) ?? 0) + 1);
+  const allowSize = !required.some((token) => SIZE_TAG.test(token));
+  for (const token of actual) {
+    const count = missing.get(token);
+    if (count === 1) missing.delete(token);
+    else if (count) missing.set(token, count - 1);
+    else if (!BUILD_TAG.test(token) && !(allowSize && SIZE_TAG.test(token))) return false;
+  }
+  return missing.size === 0;
 }

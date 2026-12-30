@@ -44,6 +44,15 @@ describe('model-identity canonicalizer', () => {
     });
   });
 
+  it('keeps impossible calendar suffixes as identity tokens, including non-leap February 29', () => {
+    for (const suffix of ['0230', '0431', '250229', '20260229', '2026-09-31', '0001', '1301']) {
+      expect(parseModelRevision(`model-${suffix}-fp8`)).toEqual({ base: `model-${suffix}`, date: null });
+    }
+    for (const suffix of ['0229', '240229', '20000229', '2028-02-29']) {
+      expect(parseModelRevision(`model-${suffix}`).date?.mmdd).toBe('0229');
+    }
+  });
+
   it('accepts compatible snapshot dates and rejects conflicting dates or years', () => {
     const mmdd1214 = { year: null, mmdd: '1214' };
     const yymmdd261214 = { year: '2026', mmdd: '1214' };

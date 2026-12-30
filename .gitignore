@@ -18,3 +18,7 @@ skills-lock.json
 wrangler*.local.jsonc
 .backups/
 artifacts/
+
+# Playwright test output
+apps/web/test-results/
+

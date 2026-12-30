@@ -5,6 +5,7 @@ import { ALL_MODELS, MAX_CREDENTIALS_PER_USER, PROVIDER_LIST } from '@wireseal/s
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import './globals.css';
 import { getPublicApiBaseUrl, getPublicAppUrl } from '@/lib/public-env';
+import { RELOAD_PAGE } from '@/lib/i18n/recovery';
 import { DEFAULT_LOCALE, getDefaultMessages } from '@/lib/i18n';
 import { OG_IMAGE_URL } from '@/lib/seo-constants';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
@@ -302,6 +303,35 @@ const THEME_INIT_SCRIPT = `(function(){try{if(localStorage.getItem('wireseal-sid
 
 const LOCALE_INIT_SCRIPT = `(function(){try{var p=window.location.pathname||'/';var pm=p.match(/^\\/(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\\/|$)/);var l=null;if(pm&&pm[1]){l=pm[1];}else if(p==='/'||/^\\/(models|chat|keys|verify|connect|status|observatory|pricing|free-ai-api|sandbox|about|contact|security)\\/?$/.test(p)||/^\\/verify\\/rcpt_[A-Za-z0-9_-]{8,64}\\/?$/.test(p)){l='en';}else{var m=document.cookie.match(/(?:^|;\\s*)wireseal-lang=(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:;|$)/);if(m&&m[1]){l=m[1];}else{var s=localStorage.getItem('wireseal-lang');if(/^(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)$/.test(s||'')){l=s;}}}if(l){document.documentElement.lang=l;document.documentElement.dir=(l==='fa'||l==='ar'?'rtl':'ltr');}}catch(e){}})();`;
 
+// A failed bootstrap script can leave the static page inert before React
+// mounts an error boundary. Never reload automatically or watch late imports.
+const CHUNK_RECOVERY_SCRIPT = `(function(){
+  function stop(){window.removeEventListener('error',failed,true)}
+  function show(){
+    var labels=${JSON.stringify(RELOAD_PAGE).replace(/</g, '\\u003c')};
+    var note=document.createElement('div'),button=document.createElement('button');
+    note.setAttribute('role','alert');
+    note.className='fixed inset-x-0 bottom-20 z-[100] flex justify-center pointer-events-none';
+    button.className='pointer-events-auto cursor-pointer rounded-full border border-border-strong bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lg';
+    button.type='button';
+    button.textContent=labels[document.documentElement.lang]||labels.en;
+    window.addEventListener('click',function retry(e){
+      if(!button.isConnected)window.removeEventListener('click',retry,true);
+      else if(e.target===button)window.location.reload();
+    },true);
+    note.appendChild(button);
+    document.body.appendChild(note);
+  }
+  function failed(e){
+    var s=e.target;
+    if(!s||s.tagName!=='SCRIPT'||!s.src.startsWith(location.origin+'/_next/static/chunks/'))return;
+    stop();
+    if(document.body)show();else document.addEventListener('DOMContentLoaded',show,{once:true});
+  }
+  window.addEventListener('error',failed,true);
+  window.addEventListener('load',stop,{once:true});
+})();`;
+
 const CLARITY_PROJECT_ID = 'zxsqx9ilvs';
 
 const TOTAL_MODEL_COUNT = ALL_MODELS.length + MEDIA_MODELS.length;
@@ -341,6 +371,7 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LOCALE_INIT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: CHUNK_RECOVERY_SCRIPT }} />
         <meta
           name="agent:instructions"
           content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."

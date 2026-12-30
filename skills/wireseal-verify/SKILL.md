@@ -12,6 +12,7 @@ Use this skill when auditing AI inference authenticity, verifying Ed25519 receip
 
 ## Public Verification Endpoints (Zero-Auth)
 - **Public Ed25519 JWKS:** `GET https://api.wireseal.dev/.well-known/wireseal-jwks.json`
+- Read **publication status** with `GET https://api.wireseal.dev/v1/transparency/publication`. Queue and storage times are observations. Verify individual inclusion separately.
 - **C2SP Merkle Checkpoint:** `GET https://api.wireseal.dev/v1/transparency/checkpoint`
 - **Signed Receipt Lookup:** `GET https://api.wireseal.dev/v1/receipts/<receipt_id>`
 - **Browser Offline Verifier:** `https://wireseal.dev/verify`

@@ -314,6 +314,56 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     },
   );
 
+  it.each(['checkpoint', 'receipt'] as const)(
+    'limits the public cache lifetime to the next %s deadline, including cache hits', async edge => {
+      const env = createBaseTestEnv();
+      const origin = env.WIRESEAL_ORIGIN!;
+      const store = new InMemoryReceiptStore();
+      const key = await getSigningKeyMaterial(env);
+      const note = await publishGenesis(store, origin, key.privateKey);
+      const checkpoint = (await store.getCheckpoint(origin))!;
+      let now = Date.now();
+      const near = new Date(now - 30 * 60_000 + 5_500).toISOString();
+      const storedAt = edge === 'checkpoint' ? near : new Date(now).toISOString();
+      store.getCheckpoint = async () => ({ ...checkpoint, updatedAt: storedAt, note });
+      store.getOldestPendingAt = async () => edge === 'receipt' ? near : null;
+      const app = createGatewayApp({ receiptStore: store, now: () => now });
+      const cache = new MockEdgeCache();
+      (globalThis as { caches?: unknown }).caches = { default: cache };
+      const get = async () => {
+        const ctx = createMockExecutionContext();
+        const response = await app.request('/v1/transparency/publication', {}, env, ctx.executionCtx);
+        await ctx.flushWaitUntil();
+        return response;
+      };
+      expect((await get()).headers.get('cache-control')).toContain('s-maxage=5,');
+      now += 3_000;
+      expect((await get()).headers.get('cache-control')).toContain('s-maxage=2,');
+      now += 2_000;
+      expect((await get()).headers.get('cache-control')).toBe('no-store');
+      expect(cache.putCalls).toBe(1);
+      now += 500;
+      expect(await (await get()).json()).toMatchObject({ status: edge === 'checkpoint' ? 'stale' : 'overdue' });
+    },
+  );
+
+  it('rechecks freshness after storage returns from a slow read', async () => {
+    const store = new InMemoryReceiptStore();
+    const env = createBaseTestEnv();
+    const key = await getSigningKeyMaterial(env);
+    await publishGenesis(store, env.WIRESEAL_ORIGIN!, key.privateKey);
+    let now = Date.now();
+    const app = createGatewayApp({ receiptStore: store, now: () => now });
+    store.getOldestPendingAt = async () => {
+      now += 120_000;
+      return null;
+    };
+    const response = await app.request('/v1/transparency/publication', {}, env);
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toMatchObject({ status: 'unknown' });
+  });
+
   it('caches a publication only briefly and never reuses it across configured origins', async () => {
     const store = new InMemoryReceiptStore();
     const env = createBaseTestEnv();
@@ -327,14 +377,17 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
       const ctx = createMockExecutionContext();
       const response = await app.request('/v1/transparency/publication', {}, { ...env, TLOG_ORIGIN: origin }, ctx.executionCtx);
       await ctx.flushWaitUntil();
-      return response.json() as Promise<{ status: string }>;
+      return { ...(await response.json() as { status: string }), cache: response.headers.get('cache-control') };
     };
     expect((await get()).status).toBe('current');
     expect(cache.putCalls).toBe(1);
     store.getOldestPendingAt = async () => undefined;
-    expect((await get()).status).toBe('current');
+    now += 27_000;
+    const hit = await get();
+    expect(hit.status).toBe('current');
+    expect(hit.cache).toContain('s-maxage=3,');
     expect((await get('other.test/log')).status).toBe('unknown');
-    now += 31_000;
+    now += 4_000;
     expect((await get()).status).toBe('unknown');
   });
 

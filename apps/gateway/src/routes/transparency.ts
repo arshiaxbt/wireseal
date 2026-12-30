@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { bytesToBase64, readPublicationStatus, verifyCheckpoint, type StoredCheckpoint } from '@wireseal/shared';
+import {
+  bytesToBase64, nextPublicationChange, readPublicationStatus, verifyCheckpoint,
+  type PublicationSnapshot, type StoredCheckpoint,
+} from '@wireseal/shared';
 import { Hono } from 'hono';
 import { accepts } from 'hono/accepts';
 import { resolveReceiptStore, safeWaitUntil, transparencyLogOrigin, type AppEnv } from '../env.js';
 import { getGatewayJwks } from '../lib/signing.js';
 import { readPublicCache, writePublicCache } from '../lib/public-cache.js';
 
+const PUBLICATION_CACHE_MS = 30_000;
 const C2SP_TILE_PATH_REGEX =
   /^tile\/(data|[0-9]{1,2})\/(x[0-9]{3}\/)*[0-9]{3}(\.p\/[1-9][0-9]{0,2})?$/;
 
@@ -30,14 +34,24 @@ export const transparencyRoute = new Hono<AppEnv>()
     url.search = '';
     url.searchParams.set('origin', origin);
     const key = new Request(url);
-    const cached = !c.env.WIRESEAL_SELFHOST_API_KEY && await readPublicCache(key);
+    const shared = !c.env.WIRESEAL_SELFHOST_API_KEY;
+    const cached = shared && await readPublicCache(key);
+    const cachedBody = cached && await cached.json().catch(() => null);
     const now = runtime.now();
-    const json = (body: unknown, cache: boolean) => c.json(body, 200, {
-      'Cache-Control': cache ? 'public, max-age=0, s-maxage=30, must-revalidate' : 'no-store',
-    });
-    if (cached) {
-      const sample = readPublicationStatus(await cached.json().catch(() => null), now);
-      if (sample && now - Date.parse(sample.observedAt) < 30_000) return json(sample, true);
+    function respond(sample: PublicationSnapshot, at: number, write = false) {
+      // A cache hit must not extend the observation or its current freshness label.
+      const expires = Math.min(Date.parse(sample.observedAt) + PUBLICATION_CACHE_MS, nextPublicationChange(sample, at));
+      const seconds = Math.floor((expires - at) / 1000);
+      const cache = shared && sample.status !== 'unknown' && seconds > 0;
+      const response = c.json(sample, 200, {
+        'Cache-Control': cache ? `public, max-age=0, s-maxage=${seconds}, must-revalidate` : 'no-store',
+      });
+      if (write && cache) safeWaitUntil(c, writePublicCache(key, response));
+      return response;
+    }
+    if (cachedBody) {
+      const sample = readPublicationStatus(cachedBody, now);
+      if (sample && now - Date.parse(sample.observedAt) < PUBLICATION_CACHE_MS) return respond(sample, now);
     }
     const observedAt = new Date(now).toISOString();
     const unavailable = () => c.json({
@@ -50,14 +64,11 @@ export const transparencyRoute = new Hono<AppEnv>()
       const checkpoint = cp && await confirmedHead(cp, origin, c.env);
       if (cp && !checkpoint) return unavailable();
       const oldest = await store.getOldestPendingAt?.(checkpoint?.treeSize ?? 0, now).catch(() => undefined);
+      const at = runtime.now();
       const sample = readPublicationStatus({
         observedAt, checkpoint, pendingKnown: oldest !== undefined, oldestPendingAt: oldest ?? null,
-      }, now);
-      if (!sample) return unavailable();
-      const cache = sample.status !== 'unknown' && !c.env.WIRESEAL_SELFHOST_API_KEY;
-      const response = json(sample, cache);
-      if (cache) safeWaitUntil(c, writePublicCache(key, response));
-      return response;
+      }, at);
+      return sample ? respond(sample, at, true) : unavailable();
     } catch {
       return unavailable();
     }

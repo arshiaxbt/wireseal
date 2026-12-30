@@ -155,7 +155,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
 
   it.each([
     'missing', 'malformed', 'id', 'request', 'response', 'privacy', 'header', 'unrelated-422', 'zdr-422',
-    'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy',
+    'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy', 'sse-truncated',
   ])(
     'reports only evidence from the current live probe (%s)', async mode => {
       const { jwks, cpNote, receipt } = await makeFixture({
@@ -178,7 +178,9 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           if (JSON.parse(String(init?.body)).stream) {
             const body = mode === 'sse-error' ? 'data: {"type":"error"}\n\n' :
               mode === 'sse-ping' ? 'data: {"type":"ping"}\n\n' :
-              mode === 'sse-empty' ? ': keep-alive\n\n' : 'data: {"type":"message_start"}\n\n';
+              mode === 'sse-empty' ? ': keep-alive\n\n' :
+              mode === 'sse-truncated' ? 'data: {"type":"message_start"}\n\n' :
+              'data: {"type":"message_start"}\n\ndata: {"type":"message_stop"}\n\n';
             return new Response(body, {
               headers: { 'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'sse-privacy') },
             });
@@ -207,6 +209,22 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
       }
     },
   );
+
+  it.each([
+    ['opencode', ['{"choices":[{"delta":{"content":"ok"}}]}']],
+    ['opencode', ['{"choices":[]}', '[DONE]']],
+    ['grok-build', ['{"type":"response.created"}', '[DONE]']],
+    ['grok-build', ['{"type":"response.incomplete"}']],
+    ['claude-code', ['{"type":"message_start"}', '[DONE]']],
+  ] as const)('rejects a partial %s stream without a matching terminal event', async (client, frames) => {
+    const result = await runClientDoctor({ client, live: true, apiKey: FAKE_KEY, fetchFn: async (_, init) => {
+      if (!init?.body || !JSON.parse(String(init.body)).stream) return Response.json({}, { status: 503 });
+      return new Response(frames.map(data => 'data: ' + data + '\n\n').join(''), {
+        headers: { 'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true' },
+      });
+    } });
+    expect(result.checks.find(c => c.id === 'streaming')?.status).toBe('fail');
+  });
 
   it.each([
     ['opencode', { choices: [{ message: { content: 'ok' } }] }, ['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']],
@@ -259,7 +277,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
         sawPersist = headers.get(HEADER_WIRESEAL_PERSIST_RECEIPT) === 'true';
         const body = JSON.parse(String(init?.body ?? '{}')) as { stream?: boolean };
         if (body.stream) {
-          return new Response('data: {"type":"content_block_delta"}\n\n', {
+          return new Response('data: {"type":"content_block_delta"}\n\ndata: {"type":"message_stop"}\n\n', {
             status: 200,
             headers: { 'Content-Type': 'text/event-stream' },
           });

@@ -175,15 +175,23 @@ async function validStream(response: Response, protocol: DoctorProtocol, signal:
   if (!response.body) return false;
   let seen = false;
   for await (const event of readSseData(response.body, signal, { maxBytes: MAX_BODY_BYTES })) {
-    if (event.trim() === '[DONE]') break;
+    if (event.trim() === '[DONE]') return protocol === 'chat' && seen;
     const frame = JSON.parse(event);
     if (protocol === 'messages' && frame?.type === 'ping' && !frame.error) continue;
     if (!protocolFrame(frame, protocol, true)) return false;
-    if (frame.type === 'message_stop') return seen;
-    if (frame.type === 'response.completed') return true;
-    seen = true;
+    if (protocol === 'messages' && frame.type === 'message_stop') return seen;
+    if (protocol === 'responses' && frame.type === 'response.completed') {
+      return !frame.response || (frame.response.status === 'completed' && !frame.response.error);
+    }
+    if (protocol === 'chat') {
+      // Usage-only chunks have an empty choices array and cannot establish a completion.
+      seen ||= frame.choices.some((choice: { delta?: unknown } | null) =>
+        choice?.delta != null && typeof choice.delta === 'object' && !Array.isArray(choice.delta));
+    } else {
+      seen = true;
+    }
   }
-  return seen;
+  return false;
 }
 
 function buildProtocolFixtures(profile: DoctorClientProfile): {
@@ -629,7 +637,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           const ok = response.ok && sse && await validStream(response, primaryProto, signal);
           checks.push({
             ...streaming, status: ok ? 'pass' : 'fail',
-            detail: ok ? 'Received protocol events' : `HTTP ${response.status} without a valid stream`,
+            detail: ok ? 'Received the protocol’s terminal event' : `HTTP ${response.status} without a valid stream`,
           });
         }
       } catch {

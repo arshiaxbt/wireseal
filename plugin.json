@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "wireseal",
-  "version": "5.4.0",
+  "version": "5.5.0",
   "description": "Open-source OpenAI, Anthropic, Responses, Calibrated Decisions, and Streamable HTTP MCP gateway across recurring zero-card free AI providers with 0% BYOK markup and Ed25519 cryptographic receipts.",
   "homepage": "https://wireseal.dev",
   "license": "AGPL-3.0-only",

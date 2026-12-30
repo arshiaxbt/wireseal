@@ -73,5 +73,5 @@ We specifically prioritize reports affecting these security boundaries:
 
 | Version | Supported |
 | --- | --- |
-| `5.4.x` / `main` | Yes |
-| `< 5.4.0` | No (please upgrade) |
+| `5.5.x` / `main` | Yes |
+| `< 5.5.0` | No (please upgrade) |

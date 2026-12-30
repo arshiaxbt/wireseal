@@ -2,11 +2,11 @@
 
 Wireseal stays 100% open source under a Hybrid Open-Core model (`AGPL-3.0-only` for server/portal, `Apache-2.0` for SDKs/CLI/verifier) with **0% BYOK markup** and **Zero-Operator-AI-Spend**.
 
-## Shipped (v5.4)
+## Shipped (v5.5)
 
 - Unified OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), Streamable HTTP MCP (`/mcp`, `/docs/mcp`), Calibrated Decisions (`/v1/decisions`), and Multimodal edge gateway.
 - 1-Click OAuth zero-card providers, default-on zero-signup pools, and an AES-256-GCM multi-key BYOK vault.
-- Composable v5.4 routing modifiers (`:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`).
+- Composable v5.5 routing modifiers (`:zdr`, `:fast`, `:fallback`, `:never-stop`, `:redact`, `:compact`, `:online`, `:cache`).
 - Per-response Ed25519 cryptographic receipts, 15-minute RFC 6962 C2SP `tlog-tiles` Merkle log, shareable receipt permalinks (`/verify/[receiptId]`) with two-stage seal & clickable Merkle path explorer, dynamic `1200×630` PNG receipt cards (`/api/og/receipt/[id]`), and Anti-StealC tool-call firewall.
 - Interactive `SEP-1865` MCP Apps (`ui://wireseal/model-picker`, `ui://wireseal/receipt-verifier`, `ui://wireseal/live-observatory`) and `wireseal_can_run` preflight capability & fail-closed `:zdr` negotiation across `/mcp` and zero-auth `/docs/mcp`.
 - The Kyoto Test (`/kyoto`): deterministic offline byte-by-byte UTF-8 SSE tool-call & post-keepalive HTTP `429` replay lab with a downloadable `Apache-2.0` JSON fixture.

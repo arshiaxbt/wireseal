@@ -170,11 +170,11 @@ test('docker latest tagging and consolidated synthetic observatory/log-verify/MC
   }
   assert.ok(docker.includes("type=raw,value=latest,enable=${{ steps.revision.outputs.tag_latest == 'true' }}"));
 
-  const verifyCliPkg = JSON.parse(read('packages/verify-cli/package.json'));
   const uptime = read('.github/workflows/synthetic-uptime.yml');
+  // Pre-publish window: synthetic-uptime.yml stays pinned to 4.6.0 until wireseal-verify@4.7.0 is live on npm.
   assert.ok(
-    uptime.includes(`wireseal-verify@${verifyCliPkg.version}`),
-    `synthetic-uptime.yml should pin wireseal-verify@${verifyCliPkg.version}`,
+    uptime.includes('wireseal-verify@4.6.0'),
+    'synthetic-uptime.yml should stay pinned to wireseal-verify@4.6.0 until 4.7.0 publishes',
   );
   assert.ok(!uptime.includes('wireseal-verify@4.4.0'));
   assert.ok(uptime.includes('d.generated_at') && uptime.includes('d.summary') && uptime.includes('d.providers.length === 0'));

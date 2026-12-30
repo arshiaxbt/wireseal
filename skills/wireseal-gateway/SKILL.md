@@ -2,7 +2,7 @@
 name: wireseal-gateway
 description: Configure, query, and cryptographically verify zero-card $0.00 recurring AI inference through the Wireseal open-source OpenAI, Anthropic, Responses, and MCP gateway with 0% BYOK markup and Ed25519 receipts. Use when setting up free AI models, connecting coding agents, or verifying Wireseal receipts.
 metadata:
-  version: "5.4.0"
+  version: "5.5.0"
   homepage: "https://wireseal.dev"
 ---
 

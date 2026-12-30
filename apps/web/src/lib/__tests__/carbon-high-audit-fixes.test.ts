@@ -765,11 +765,11 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
   });
 
   describe('P1-16 & P2: Machine docs sync and guide title length', () => {
-    it('syncs SKILL.md with v5.4.0 tools, SDKs, CLI, and X-Wireseal-Persist-Receipt without hardcoded counts', async () => {
+    it('syncs SKILL.md with v5.5.0 tools, SDKs, CLI, and X-Wireseal-Persist-Receipt without hardcoded counts', async () => {
       const res = await getSkillMd();
       expect(res.status).toBe(200);
       const text = await res.text();
-      expect(text).toContain('version: "5.4.0"');
+      expect(text).toContain('version: "5.5.0"');
       for (const name of [...PUBLIC_MCP_TOOLS, ...AUTHENTICATED_MCP_TOOLS]) {
         expect(text).toContain('`' + name + '`');
       }

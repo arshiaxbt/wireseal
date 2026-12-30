@@ -817,7 +817,7 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     expect(healthRes.headers.get('cache-control')).toBe('no-store');
     const healthJson = (await healthRes.json()) as { ok: boolean; version: string };
     expect(healthJson.ok).toBe(true);
-    expect(healthJson.version).toBe('5.4.0');
+    expect(healthJson.version).toBe('5.5.0');
   });
 
   it('uses the cached catalog for models missing from a fresh proof snapshot', async () => {

@@ -2,6 +2,21 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v5.5.0] - 2026-12-30
+
+### Added
+- **Inferaft Zero-Card Non-ZDR BYOK Provider:** Added `inferaft` routing `deepseek/deepseek-v4.1-flash-1214` with `upstream-logs-no-train` privacy classification (excluded from `:zdr` fail-closed with HTTP `422`), plus credential testing and CLI/catalog parity.
+- **CLI Client Compatibility Diagnostics (`wireseal doctor`):** Added `--client`, `--url`, `--live`, and `--json` diagnostics across `@wireseal/cli@4.7.0` and `wireseal-verify@4.7.0`.
+- **Web Portal Guides & Demos:** Added `/guides/helicone-to-wireseal`, Inferaft FAQ coverage, Route Replay and Kyoto Lab interactive demos, and first-verified-request UX improvements.
+
+### Fixed & Improved
+- **Gateway & Verifier Performance and Hardening:** Skipped `JSON.parse` on SSE chunks with null `finish_reason` and `usage`, switched receipt hashing to zero-copy `utf8ToBytes` and `sha256Hex` with `HEX_TABLE`, parallelized KV and Durable Object lookups, memoized frozen Never-Stop chains, bounded standalone in-memory limiter growth, and fixed RFC 9421 field preservation, Durable Object quota retries/day settlement, and Merkle/D1/R2 compaction durability.
+- **Web Portal Footprint & Code Quality:** Replaced `@scalar/api-reference-react` (`-241` packages) with a native OpenAPI 3.1 explorer, removed `motion/react` from `/` and 11 public routes (`-59%` static assets, `8.46 MB` to `3.48 MB`), pruned `1,908` dead i18n strings, cleared `oxlint` warnings and Knip unused exports across the monorepo, and hardened CI workflows (`release.yml` strict tag resolution, native multi-arch `Dockerfile`, folded promptfoo and canary checks).
+- **SDKs & Packaging:** Hardened streaming, error boundaries, and receipt verification across `@wireseal/sdk@2.5.0`, `@wireseal/ai-sdk-provider@2.1.0`, and PyPI `wireseal==2.5.0`.
+
+### Breaking Changes
+- **`@wireseal/shared@4.0.0`:** `MediaProviderFreeDefault.limit` is now `number | null` to represent fair-use media tiers accurately without fabricated numeric caps (for example, `fish-audio` uses `{ limit: null, unit: 'req', period: 'fair-use' }`).
+
 ## [v5.4.0] - 2026-12-29
 
 ### Added

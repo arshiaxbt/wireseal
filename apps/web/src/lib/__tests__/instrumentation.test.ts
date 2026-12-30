@@ -66,7 +66,7 @@ describe('instrumentation onRequestError Next.js protocol probe filter', () => {
       {
         service: 'wireseal-web',
         environment: 'production',
-        release: '5.4.0',
+        release: '5.5.0',
         route: '/keys/page',
         omitExceptionDetails: true,
         tags: {

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {
+  exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt,
+} from '@wireseal/shared/crypto/receipt';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -81,7 +84,7 @@ for (const path of ['/models', '/fa/models']) {
   });
 }
 
-async function openKeyConsole(page: Page) {
+async function mockKeyAccount(page: Page) {
   await page.route('**/api/auth/get-session*', (r) =>
     r.fulfill({
       json: {
@@ -104,6 +107,68 @@ async function openKeyConsole(page: Page) {
     }),
   );
   await page.route('**/api/credentials', (r) => r.fulfill({ json: { credentials: [] } }));
+}
+
+test('a slow first call keeps Cancel in place and returns to the chosen editor after a verified retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockKeyAccount(page);
+  const model = 'wireseal/auto-code:zdr:redact';
+  const pair = await generateEd25519KeyPair();
+  const jwk = await exportPublicJwk(pair.publicKey, 'preview');
+  const receipt = await signReceipt({
+    version: '1', receiptId: generateReceiptId(), issuedAt: new Date().toISOString(), keyId: jwk.kid,
+    modelRequested: model, modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq',
+    upstreamRequestId: null, proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
+    requestSha256: await sha256Hex('request'), responseSha256: await sha256Hex('response'),
+    promptTokens: 1, completionTokens: 2, latencyMs: 125, ttftMs: 40, zdrEnforced: true, privacyPolicy: 'zdr',
+  }, pair.privateKey);
+  const slow = Promise.withResolvers<void>();
+  const calls: unknown[] = [];
+  await page.route('**/api/jwks', r => r.fulfill({ json: { keys: [jwk] } }));
+  await page.route('**/api/keys', async r => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: { mode: 'neon', keys: [] } });
+    const { action, model, zdrOnly } = r.request().postDataJSON() as Record<string, unknown>;
+    if (action === 'auto_mint_first') return r.fulfill({ json: {
+      keys: [{ id: 'preview', name: 'Local', start: 'preview', requestCount: 0, createdAt: new Date().toISOString(), zdrOnly }],
+      autoMintedPlaintextKey: 'preview-' + crypto.randomUUID(),
+    } });
+    calls.push({ action, model, zdrOnly });
+    if (calls.length === 1) {
+      await slow.promise;
+      return r.fulfill({ status: 503, json: {} });
+    }
+    return r.fulfill({ json: { connected: true, ...receipt, receipt } });
+  });
+
+  await page.goto('/connect?client=cursor&model=' + encodeURIComponent(model));
+  await page.locator('dialog[open] a[href^="/keys?"]').first().click();
+  const run = page.getByRole('button', { name: 'Run my first request', exact: true });
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  const position = () => cancel.evaluate(el => {
+    const { x, y } = el.getBoundingClientRect();
+    return [Math.round(x + scrollX), Math.round(y + scrollY)];
+  });
+  await run.click();
+  try {
+    await expect(cancel).toBeVisible();
+    const before = await position();
+    await expect(page.locator('text=Waiting for a response')).toBeVisible();
+    expect(await position()).toEqual(before);
+    await cancel.click();
+  } finally {
+    slow.resolve();
+  }
+  await run.click();
+  await expect(page.locator('text=Receipt signature verified')).toBeVisible();
+  await expect(page.locator('text=Transparency pending')).toBeVisible();
+  expect(calls).toEqual(Array(2).fill({ action: 'ping', model, zdrOnly: true }));
+  await page.getByRole('link', { name: 'Open Connect' }).first().click();
+  await expect(page.locator('dialog[open]').getByRole('heading', { name: 'Cursor' })).toBeVisible();
+});
+
+async function openKeyConsole(page: Page) {
+  await mockKeyAccount(page);
   let reads = 0;
   await page.route('**/api/keys', (r) => {
     if (r.request().method() === 'PATCH')

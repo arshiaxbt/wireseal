@@ -39,7 +39,7 @@ declare module '@playwright/test' {
   }
 
   export interface Route {
-    request(): { method(): string };
+    request(): { method(): string; postDataJSON(): unknown };
     continue(): Promise<void>;
     fulfill(options: { json: unknown; status?: number }): Promise<void>;
   }

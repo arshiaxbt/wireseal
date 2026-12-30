@@ -61,9 +61,10 @@ it('shows elapsed time locally and stops the timer on unmount', async () => {
   try {
     await pending.render();
     expect(pending.find('role', 'timer')?.props.children).toBe('0s');
+    expect(pending.find('children', 'Waiting for a response')?.props.className).toBe('invisible');
     await act(async () => { await vi.advanceTimersByTimeAsync(6300); });
     expect(pending.find('role', 'timer')?.props.children).toBe('6s');
-    expect(pending.find('children', 'Waiting for a response')).toBeDefined();
+    expect(pending.find('children', 'Waiting for a response')?.props.className).toBeUndefined();
     pending.button('Cancel')!.props.onClick!();
     expect(onCancel).toHaveBeenCalledOnce();
   } finally {

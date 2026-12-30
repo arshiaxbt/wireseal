@@ -18,11 +18,11 @@ export function ActivationWait({ onCancel }: { onCancel: () => void }) {
   }, []);
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-      {seconds >= 5 && <span>{t.extras.activation.waiting}</span>}
-      <span role="timer" dir="ltr" className="font-mono tabular-nums">{`${seconds}s`}</span>
+      <span role="timer" dir="ltr" className="w-[3ch] text-end font-mono tabular-nums">{`${seconds}s`}</span>
       <button type="button" className="instrument-press min-h-8 px-1 text-foreground hover:underline" onClick={onCancel}>
         {t.common.cancel}
       </button>
+      <span className={seconds < 5 ? 'invisible' : undefined}>{t.extras.activation.waiting}</span>
     </span>
   );
 }

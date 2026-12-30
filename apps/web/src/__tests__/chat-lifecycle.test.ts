@@ -222,6 +222,20 @@ it('does not silently restore a key the user erased from the input', async () =>
   expect(composer().value).toBe('draft');
 });
 
+it('waits for the session before using an automatically supplied RAM key', async () => {
+  chat.pending = true;
+  await probe.render();
+  await setInput('draft');
+  await send();
+  expect(chat.stream.mock.calls.length).toBe(0);
+  expect(composer().value).toBe('draft');
+  chat.pending = false;
+  chat.owner = 'a';
+  await probe.render();
+  await send();
+  expect(chat.stream.mock.calls[0]?.[0].apiKey === chat.initial).toBe(true);
+});
+
 it('waits for the initial session before clearing a remembered tab key', async () => {
   chat.initial = '';
   chat.pending = true;

@@ -486,7 +486,8 @@ export function ChatWorkspace() {
   const modelListRef = React.useRef<HTMLDivElement | null>(null);
 
   // API key pill state (RAM-only by default, optional tab-only sessionStorage)
-  const [localApiKey, setLocalApiKey] = React.useState(lastMintedKey ?? '');
+  const [keyOverride, setLocalApiKey] = React.useState<string | null>(null);
+  const localApiKey = keyOverride ?? (sessionPending ? '' : lastMintedKey ?? '');
   const [rememberInTab, setRememberInTab] = React.useState(false);
   const [keyPopoverOpen, setKeyPopoverOpen] = React.useState(false);
   const [keyError, setKeyError] = React.useState<string | null>(null);
@@ -627,7 +628,7 @@ export function ChatWorkspace() {
     queueMicrotask(() => {
       if (cancelled) return;
       if (lastMintedKey) {
-        setLocalApiKey(lastMintedKey);
+        setLocalApiKey(null);
         setKeyError(null);
         setKeyPopoverOpen(false);
       } else {

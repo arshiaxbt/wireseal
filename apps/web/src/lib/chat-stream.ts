@@ -605,7 +605,7 @@ export function extractGatewayErrorDetails(
   return { message: snippet || `Gateway returned HTTP ${status}.` };
 }
 
-export function extractGatewayErrorMessage(rawText: string, status: number): string {
+function extractGatewayErrorMessage(rawText: string, status: number): string {
   return extractGatewayErrorDetails(rawText, status).message;
 }
 

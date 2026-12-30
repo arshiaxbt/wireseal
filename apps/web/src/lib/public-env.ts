@@ -8,7 +8,7 @@ export function getPublicApiBaseUrl(): string {
   return 'https://api.wireseal.dev';
 }
 
-export function getPublicApiHostDisplay(): string {
+function getPublicApiHostDisplay(): string {
   return getPublicApiBaseUrl().replace(/^https?:\/\//, '');
 }
 

@@ -73,8 +73,14 @@ import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { localizePath } from '@/lib/i18n/routing';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
 import { workspaceLayout, workspaceAction } from '@/lib/page-layout';
+import dynamic from 'next/dynamic';
+import { useSession } from '@/lib/auth-client';
 import { ClientIcon, type ClientIconKey } from './client-icons';
-import { McpConnectShowcase } from './mcp-connect-showcase';
+
+const McpConnectShowcase = dynamic(
+  () => import('./mcp-connect-showcase').then((m) => m.McpConnectShowcase),
+  { ssr: false },
+);
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { cn, formatContextLength, formatModelMaker, truncateMiddle } from '@/lib/utils';
 import {
@@ -2068,20 +2074,17 @@ export function ConnectGuide() {
   const pickerRef = React.useRef<HTMLDivElement | null>(null);
   const pickerInputRef = React.useRef<HTMLInputElement | null>(null);
 
-  // Quietly load authenticated user's saved combos into Target Model picker (gated behind /api/auth/get-session so unauth visitors emit 0 console 401s)
+  // Quietly load authenticated user's saved combos into Target Model picker (gated behind Better Auth useSession so unauth visitors emit 0 console 401s)
+  const { data: authSession } = useSession();
+  const signedInUserId = authSession?.user?.id ?? null;
   React.useEffect(() => {
+    if (!signedInUserId) return;
     let cancelled = false;
-    void fetch('/api/auth/get-session', { credentials: 'same-origin' })
-      .then(async (sessionRes) => {
-        if (cancelled || !sessionRes.ok) return;
-        const sessionData = (await sessionRes.json().catch(() => null)) as {
-          user?: { id?: string } | null;
-        } | null;
-        if (cancelled || !sessionData?.user?.id) return;
-        const res = await fetch('/api/combos', { credentials: 'same-origin' });
-        if (cancelled || !res.ok) return;
+    void fetch('/api/combos', { credentials: 'same-origin', redirect: 'manual' })
+      .then(async (res) => {
+        if (cancelled || !res.ok || (res.status >= 300 && res.status < 400)) return;
         const data = (await res.json()) as { combos?: UserRoutingPreset[] };
-        if (Array.isArray(data.combos)) {
+        if (!cancelled && Array.isArray(data.combos)) {
           setUserCombos(data.combos);
         }
       })
@@ -2091,7 +2094,7 @@ export function ConnectGuide() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [signedInUserId]);
 
   // Collapsible "Test Your Own Key" direct browser gateway caller (100% user quota)
   const [headersOpen, setHeadersOpen] = React.useState(false);

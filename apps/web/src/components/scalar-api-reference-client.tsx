@@ -89,7 +89,11 @@ function summarizeSchema(spec: OpenApiSpec, raw: JsonSchema | undefined, depth =
   if (schema.anyOf && schema.anyOf.length > 0) {
     return schema.anyOf.slice(0, 3).map((s) => summarizeSchema(spec, s, depth + 1)).join(' | ');
   }
-  const type = Array.isArray(schema.type) ? schema.type.join(' | ') : schema.type;
+  const type = Array.isArray(schema.type)
+    ? schema.type.join(' | ')
+    : typeof schema.type === 'string'
+      ? schema.type
+      : undefined;
   if (type === 'array') return `array<${summarizeSchema(spec, schema.items, depth + 1)}>`;
   if (type === 'object' || schema.properties) {
     const keys = Object.keys(schema.properties ?? {});

@@ -26,7 +26,6 @@ export const GITHUB_OUTBOUND_SOURCES = [
   'kyoto',
 ] as const;
 
-export type GithubOutboundSource = (typeof GITHUB_OUTBOUND_SOURCES)[number];
 const GITHUB_OUTBOUND_SOURCE_SET: ReadonlySet<string> = new Set(GITHUB_OUTBOUND_SOURCES);
 
 export type WiresealFunnelEvent = (typeof WIRESEAL_FUNNEL_EVENTS)[number];

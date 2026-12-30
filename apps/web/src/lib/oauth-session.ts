@@ -49,10 +49,7 @@ import {
 } from './oauth-pkce';
 
 export {
-  parseStoredOAuthEnvelope,
   serializeStoredOAuthEnvelope,
-  type RefreshableOAuthProvider,
-  type StoredOAuthEnvelope,
 };
 
 export interface ExternalOAuthIdentity {

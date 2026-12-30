@@ -81,7 +81,10 @@ import {
   syncAccountQuotaSessionUser,
   useAccountBalances,
 } from '@/hooks/use-account-quotas';
-import { ObservabilityPanel } from './keys-console/observability-panel';
+const ObservabilityPanel = dynamic(
+  () => import('./keys-console/observability-panel').then((m) => m.ObservabilityPanel),
+  { ssr: false },
+);
 import {
   CoArenaDataLicensingNotice,
   PrivacyPolicyPill,
@@ -120,7 +123,6 @@ import { cn, formatRelativeTime, isRetiredCredential } from '@/lib/utils';
 import { formatProviderName, formatProviderShort } from '@/lib/catalog-utils';
 import { computeSmartPoolAdvice, type SmartPoolAdvice } from '@/lib/smart-pool-advisor';
 import { isKeyCreationReply, matchesMintedRow } from '@/lib/key-mint-reply';
-import { verifyReceiptProofInBrowser } from '@/lib/verify-client';
 
 type KeyScopePreset = 'all' | 'zdr' | 'fast' | 'flagship' | 'custom';
 type KeyExpiryDays = 1 | 7 | 30 | 90 | null;
@@ -1681,6 +1683,7 @@ export function KeysConsole({
       let receiptVerified = false;
       if (verifiedReceipt) {
         try {
+          const { verifyReceiptProofInBrowser } = await import('@/lib/verify-client');
           const proof = await verifyReceiptProofInBrowser(
             verifiedReceipt,
             directory.jwks,

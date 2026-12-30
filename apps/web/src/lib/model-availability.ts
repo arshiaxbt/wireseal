@@ -80,7 +80,7 @@ export function formatCheckedUtcTimestamp(input?: string | Date | number | null)
   return `${hh}:${mm}:${ss} UTC`;
 }
 
-export function isProviderOffline(
+function isProviderOffline(
   providerId: UpstreamProviderId,
   offlineProviders?: Iterable<UpstreamProviderId> | ReadonlySet<UpstreamProviderId> | null,
 ): boolean {

@@ -23,11 +23,11 @@ const EXTRA_BLOCKED_EXACT_HOSTNAMES = new Set([
 const NUMERIC_OR_SHORTHAND_IPV4_RE =
   /^(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+))*$/i;
 
-export function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
+function parseIpv4Octets(host: string): readonly [number, number, number, number] | null {
   return parseCanonicalIpv4Octets(host);
 }
 
-export function isBlockedIpv4Octets(octets: readonly [number, number, number, number]): boolean {
+function isBlockedIpv4Octets(octets: readonly [number, number, number, number]): boolean {
   return isPrivateOrReservedIpv4Octets(octets);
 }
 

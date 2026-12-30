@@ -8,9 +8,6 @@ export interface ComplianceItem {
 }
 
 export interface KeysUiStrings {
-  readonly heroSignedOutSummary: string;
-  readonly activeKeysUnit: string;
-  readonly freeSourcesUnit: string;
   readonly heroModelsUnlocked: string;
   readonly newApiKey: string;
   readonly copyBaseUrl: string;
@@ -18,7 +15,6 @@ export interface KeysUiStrings {
   readonly noCardTag: string;
   readonly oneClickDescPrefix: string;
   readonly oneClickDescSuffix: string;
-  readonly orDivider: string;
   readonly emailAria: string;
   readonly previewTag: string;
   readonly magicLinkSentPrefix: string;
@@ -31,7 +27,6 @@ export interface KeysUiStrings {
   readonly tabSources: string;
   readonly tabUsage: string;
   readonly keyRulesToggle: string;
-  readonly keyRulesActiveCount: string;
   readonly keyRulesReset: string;
   readonly ruleExpiryLabel: string;
   readonly ruleExpiryNever: string;
@@ -104,7 +99,6 @@ export interface KeysUiStrings {
   readonly usageTopModelsEmpty: string;
   readonly usageProviderMixLabel: string;
   readonly usageLogsTitle: string;
-  readonly usageLogsZeroPiiBadge: string;
   readonly usageLogsColTime: string;
   readonly usageLogsColKey: string;
   readonly usageLogsColModel: string;
@@ -133,15 +127,12 @@ export interface KeysUiStrings {
   readonly createdKeyHeadline: string;
   readonly dismiss: string;
   readonly copyKey: string;
-  readonly openConnectGuide: string;
-  readonly keyMintedStarPrefix: string;
   readonly keyLabelPlaceholder: string;
   readonly createKeyBtn: string;
   readonly zdrToggleShort: string;
   readonly verifiedBadge: string;
   readonly verifyReceipt: string;
   readonly details: string;
-  readonly gatewayReady: string;
   readonly connectSourceFirst: string;
   readonly signInMethodsLabel: string;
   readonly linkGithubBtn: string;
@@ -163,32 +154,10 @@ export interface KeysUiStrings {
   readonly linkErrorGoogle: string;
   readonly linkErrorTwitter: string;
   readonly linkErrorGeneric: string;
-  readonly unlockedCardEyebrowPrefix: string;
-  readonly unlockedCardEyebrowSuffix: string;
-  readonly unlockedEmptyTitle: string;
-  readonly unlockedEmptyBody: string;
-  readonly unlockedConnectOAuthBtn: string;
-  readonly unlockedBrowseCatalogBtn: string;
-  readonly unlockedReadyTitle: string;
-  readonly unlockedBreakdown: string;
   readonly unlockedOpenCatalogLink: string;
-  readonly unlockedAllSourcesChip: string;
-  readonly unlockedFlagshipLabel: string;
-  readonly unlockedTapToCopyHint: string;
-  readonly unlockedCopiedToast: string;
   readonly unlockedShowAllBtn: string;
   readonly unlockedHideAllBtn: string;
-  readonly unlockedSearchPlaceholder: string;
-  readonly unlockedSearchAria: string;
-  readonly unlockedTypeAll: string;
-  readonly unlockedTypeLlm: string;
-  readonly unlockedTypeMedia: string;
-  readonly unlockedNoSearchMatch: string;
   readonly unlockedClearFilter: string;
-  readonly unlockedFootnoteRemainingPrefix: string;
-  readonly unlockedFootnoteSourcesLink: string;
-  readonly unlockedFootnoteRemainingSuffix: string;
-  readonly unlockedFootnoteComplete: string;
   readonly unlockedLoadingLabel: string;
   readonly oauthOpenRouterSub: string;
   readonly oauthBazaarLinkSub: string;
@@ -199,18 +168,11 @@ export interface KeysUiStrings {
   readonly advisorRequestsPerDay: string;
   readonly advisorQuotaHint: string;
   readonly quickPasteHint: string;
-  readonly vaultModeShort: string;
-  readonly statelessModeShort: string;
-  readonly statelessDesc: string;
   readonly connectVerb: string;
   readonly reconnectVerb: string;
   readonly backupKey: string;
-  readonly oauthSectionSub: string;
   readonly remoteCloudTitle: string;
   readonly remoteCloudSubtitle: string;
-  readonly enableRemotePool: string;
-  readonly enablingRemotePool: string;
-  readonly enabledBadge: string;
   readonly usePersonalHordeKey: string;
   readonly filterAll: string;
   readonly filterConnected: string;
@@ -251,7 +213,6 @@ export interface KeysUiStrings {
   readonly removeFailed: string;
   readonly savedSlotMsg: string;
   readonly savedQuickMsg: string;
-  readonly enabledRemotePoolMsg: string;
   readonly confirmComplianceFirst: string;
   readonly errGithubNotConfigured: string;
   readonly errGithubNotConfiguredLocal: string;
@@ -267,7 +228,6 @@ export interface KeysUiStrings {
   readonly errMagicLinkFailed: string;
   readonly errMagicLinkRequest: string;
   readonly errMintGeneric: string;
-  readonly errMintNetwork: string;
   readonly errPingFailed: string;
   readonly errPingNetwork: string;
   readonly importEnvBtn: string;
@@ -276,9 +236,7 @@ export interface KeysUiStrings {
   readonly autoRefreshLabel: string;
   readonly poolEnabledByDefault: string;
   readonly poolPersonalKeyActive: string;
-  readonly poolOAuthActive: string;
   readonly poolDisabled: string;
-  readonly poolNonZdrBlocked: string;
   readonly poolEnableBtn: string;
   readonly poolDisableBtn: string;
   readonly poolUpdatingBtn: string;
@@ -286,7 +244,6 @@ export interface KeysUiStrings {
   readonly reloadPools: string;
   readonly poolUnknown: string;
   readonly catalogReachable: string;
-  readonly poolOAuthUpgrade: string;
   readonly multiKeyRotation: string;
   readonly cfTokenPlaceholder: string;
   readonly coarenaPreSelectWarning: string;

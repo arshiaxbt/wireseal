@@ -10,7 +10,6 @@ import {
   LOCALE_STORAGE_KEY,
   SUPPORTED_LOCALES,
   type Locale,
-  type LocaleMeta,
   type Messages,
 } from './types';
 
@@ -95,7 +94,6 @@ export {
   LOCALE_STORAGE_KEY,
   SUPPORTED_LOCALES,
   type Locale,
-  type LocaleMeta,
   type Messages,
 };
 

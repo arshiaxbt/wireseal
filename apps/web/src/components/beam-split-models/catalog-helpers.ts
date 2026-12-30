@@ -32,7 +32,7 @@ export type CodeLang = 'any' | 'python' | 'js' | 'curl';
 export type SortKey = 'name' | 'pools' | 'context' | 'speed';
 export type SortDir = 'asc' | 'desc';
 
-export const VALID_UPSTREAM_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
+const VALID_UPSTREAM_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
 export const ZERO_SIGNUP_PROVIDERS: ReadonlySet<UpstreamProviderId> = ZERO_SIGNUP_CLOUD_PROVIDER_SET;
 
@@ -45,7 +45,7 @@ export const ONE_CLICK_OAUTH_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Se
   'kado',
 ]);
 
-export function matchesAccessFilter(
+function matchesAccessFilter(
   routes: readonly { readonly provider: UpstreamProviderId }[],
   filter: AccessFilter | null,
 ): boolean {
@@ -457,7 +457,7 @@ export function splitBrandPrefix(name: string): { readonly prefix: string | null
   return { prefix: match[0], rest };
 }
 
-export function hashSeed(id: string): number {
+function hashSeed(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {
     h ^= id.charCodeAt(i);

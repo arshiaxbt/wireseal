@@ -19,7 +19,7 @@ export function formatProviderShort(provider: string): string {
 /**
  * Compact access-tier badge label shown in model rows and inspector headers.
  */
-export function formatModelPrimaryAccessBadge(model: WiresealModel): string {
+function formatModelPrimaryAccessBadge(model: WiresealModel): string {
   const routeCount = model.routes.length;
   const primaryProvider = model.routes[0]?.provider;
 
@@ -48,7 +48,7 @@ const ZERO_REG_OAUTH_PROVIDER_SET = new Set<UpstreamProviderId>([
 /**
  * Concise micro-tag for rows in the curated model list (`OAuth`, `OAuth · BYOK`, or primary provider short name).
  */
-export function formatModelRowTag(model: WiresealModel): {
+function formatModelRowTag(model: WiresealModel): {
   readonly label: string;
   readonly isOAuth: boolean;
 } {

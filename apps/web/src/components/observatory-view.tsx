@@ -22,7 +22,7 @@ import {
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
-import { getModelPageHref } from '@/lib/model-slugs';
+import { getModelPageHref } from '@/lib/model-href';
 import { cn } from '@/lib/utils';
 import { CopyButton } from './copy-button';
 import { WorkspaceHeaderStrip } from './workspace-header-strip';
@@ -37,7 +37,6 @@ const INTEGRITY_PREVIEW_SIZE = 4;
 
 export type {
   ObservatoryProviderRow,
-  ObservatoryModelRouteRow,
   ObservatorySnapshot,
 } from '@/lib/observatory-snapshot';
 

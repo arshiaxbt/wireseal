@@ -423,7 +423,7 @@ export async function readAdminAuditLogWithStatus(): Promise<{
   }
 }
 
-export async function readAdminAuditLog(): Promise<AdminAuditEntry[]> {
+async function readAdminAuditLog(): Promise<AdminAuditEntry[]> {
   const result = await readAdminAuditLogWithStatus();
   return result.entries;
 }

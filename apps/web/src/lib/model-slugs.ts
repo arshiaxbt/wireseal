@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ALL_MODELS, type WiresealModel } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type WiresealMediaModel } from '@wireseal/shared/media-models';
+import { getModelPageHref, isCanonicalSlugSegments, modelIdToSlugSegments } from './model-href';
+
+export { getModelPageHref, isCanonicalSlugSegments, modelIdToSlugSegments };
 
 export type ResolvedCatalogModel =
   | { readonly kind: 'llm'; readonly model: WiresealModel }
@@ -16,55 +19,12 @@ export interface CanonicalModelPathEntry {
 
 const DEFAULT_RELEASED_AT = '2026-01-01';
 
-/**
- * Converts a canonical Wireseal model ID into URL-safe path segments with ZERO colons.
- * Example:
- * - `google/gemini-helium` -> `['google', 'gemini-helium']`
- * - `z-ai/glm-5.3:free` -> `['z-ai', 'glm-5.3-free']`
- */
-export function modelIdToSlugSegments(modelId: string): string[] {
-  const trimmed = modelId.trim();
-  if (!trimmed) return [];
-  return trimmed
-    .split('/')
-    .map((segment) => segment.trim().replace(/:/g, '-'))
-    .filter((segment) => segment.length > 0);
-}
-
-/**
- * Returns the canonical portal path for any Wireseal LLM or Multimodal/Decision model.
- * Guaranteed colon-free and collision-free across the entire catalog.
- */
-export function getModelPageHref(modelId: string): string {
-  const segments = modelIdToSlugSegments(modelId);
-  if (segments.length === 0) return '/models';
-  return `/models/${segments.map((segment) => encodeURIComponent(segment)).join('/')}`;
-}
-
 function safeDecodeSegment(segment: string): string {
   try {
     return decodeURIComponent(segment);
   } catch {
     return segment;
   }
-}
-
-/**
- * Checks whether incoming Next.js catch-all route segments exactly match the canonical
- * colon-free, lowercase slug segments for `modelId`.
- */
-export function isCanonicalSlugSegments(
-  segments: readonly string[],
-  modelId: string,
-): boolean {
-  const canonical = modelIdToSlugSegments(modelId);
-  if (segments.length !== canonical.length) return false;
-  for (let i = 0; i < canonical.length; i++) {
-    if (segments[i] !== canonical[i]) {
-      return false;
-    }
-  }
-  return true;
 }
 
 const MODEL_LOOKUP_BY_KEY = new Map<string, ResolvedCatalogModel>();

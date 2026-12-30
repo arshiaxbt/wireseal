@@ -22,7 +22,7 @@ import type { BrandKey } from '@/components/brand-icon';
 import type { ProviderLiveStatus } from '@/lib/live-availability';
 import { BUILD_UPDATED_ISO, BUILD_UPDATED_LABEL } from '@/lib/seo-constants';
 
-export const SEO_LAST_UPDATED_LABEL = BUILD_UPDATED_LABEL;
+const SEO_LAST_UPDATED_LABEL = BUILD_UPDATED_LABEL;
 export const SEO_LAST_UPDATED_ISO = BUILD_UPDATED_ISO;
 
 export type ProviderGroup =

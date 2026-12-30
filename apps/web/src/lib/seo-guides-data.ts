@@ -1451,6 +1451,6 @@ export function getComparePageBySlug(slug: string): ComparePageData | undefined 
   return COMPARE_PAGES.find((page) => page.slug === slug);
 }
 
-export function getGuidePageBySlug(slug: string): GuidePageData | undefined {
+function getGuidePageBySlug(slug: string): GuidePageData | undefined {
   return GUIDE_PAGES.find((page) => page.slug === slug);
 }

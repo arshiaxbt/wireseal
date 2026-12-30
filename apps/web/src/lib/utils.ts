@@ -7,7 +7,6 @@ import type { PrivacyPolicy } from '@wireseal/shared/headers';
 
 export {
   getPublicApiBaseUrl,
-  getPublicApiHostDisplay,
   getPublicAppUrl,
 } from './public-env';
 
@@ -301,7 +300,7 @@ export function formatModalitiesLabel(
   return model.supportsTools ? (labels?.tools ?? 'Text · Tools') : (labels?.code ?? 'Text · Code');
 }
 
-export function formatModalitiesCompact(model: WiresealModel): string {
+function formatModalitiesCompact(model: WiresealModel): string {
   const mods = model.inputModalities;
   if (mods.includes('audio') && mods.includes('video')) return 'Omni';
   if (mods.includes('video')) return 'Vision+';

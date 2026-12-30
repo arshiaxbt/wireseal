@@ -38,10 +38,10 @@ function healthy(input: Parameters<FetchLike>[0]) {
   throw new Error('Unexpected request');
 }
 
-function setup(fetch: FetchLike = async (input) => healthy(input)) {
+function setup(fetch: FetchLike = async (input) => healthy(input), project = 'project') {
   const homeDir = mkdtempSync(join(tmpdir(), 'wireseal-doctor-'));
   onTestFinished(() => rmSync(homeDir, { recursive: true, force: true }));
-  const cwd = join(homeDir, 'project');
+  const cwd = join(homeDir, project);
   mkdirSync(cwd);
   const env: Record<string, string> = { NO_COLOR: '1' };
   const fetchFn = vi.fn<FetchLike>(fetch);
@@ -83,6 +83,27 @@ describe('wireseal doctor', () => {
       local: { fixtures: 'pass', protocols: ['chat'], configuration: { matched: 1, warnings: 0 } },
       verification: { receipt: 'not_run', checkpoint: 'not_run' },
     });
+  });
+
+  it.each(['opencode', 'cline'])('does not claim a match for %s without an explicit endpoint', async client => {
+    const { invoke, fetchFn, cwd, homeDir } = setup();
+    write(join(cwd, 'opencode.json'), JSON.stringify({ provider: { wireseal: {} } }));
+    write(join(homeDir, '.cline/settings.json'), JSON.stringify({
+      mcpServers: { wireseal: { command: 'wireseal' } },
+    }));
+    const result = await invoke('doctor', '--report', '--client', client, '--url', 'https://gateway.test/project');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 0, warnings: 1 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('counts an OpenCode configuration once when running from its settings directory', async () => {
+    const { invoke, env, cwd, homeDir } = setup(undefined, 'opencode');
+    env.XDG_CONFIG_HOME = homeDir;
+    write(join(cwd, 'opencode.json'), JSON.stringify({
+      provider: { wireseal: { options: { baseURL: 'https://gateway.test/v1' } } },
+    }));
+    const result = await invoke('doctor', '--report', '--url', 'https://gateway.test');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 1, warnings: 0 });
   });
 
   it('does not count a rules file as a configured Cline gateway or inspect another profile', async () => {

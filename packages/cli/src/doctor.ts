@@ -178,7 +178,8 @@ async function checkClients(
   const openCode = (config: Config) => {
     const provider = asObject(asObject(config.provider)?.wireseal);
     const url = asObject(provider?.options)?.baseURL;
-    return !!provider && (url === undefined || apiBase(url) === base);
+    // A profile report counts confirmed endpoints. Plain doctor also locates inherited settings.
+    return !!provider && (apiBase(url) === base || (!client && url === undefined));
   };
   const claude = (config: Config) => apiBase(asObject(config.env)?.ANTHROPIC_BASE_URL) === base;
   const cline = (config: Config) => {
@@ -188,14 +189,16 @@ async function checkClients(
     if (server.url !== undefined) return apiBase(server.url, true) === `${base}/mcp`;
     const env = asObject(server.env);
     const target = env?.WIRESEAL_API_URL ?? env?.WIRESEAL_API_BASE;
-    if (target === undefined) return true; // Local stdio bridge inherits its configuration.
+    if (target === undefined) return !client; // A local bridge can inherit an unknown endpoint.
     const endpoint = apiBase(target);
     return endpoint === base || endpoint === `${base}/mcp`;
   };
+  const openCodeDir = join(configHome, 'opencode');
   const configs = await Promise.all([
     ...(!client || client === 'opencode' ? [
       inspectConfig('OpenCode (./opencode.json)', join(cwd, 'opencode.json'), openCode),
-      inspectConfig('OpenCode (user opencode.json)', join(configHome, 'opencode/opencode.json'), openCode),
+      cwd === openCodeDir ? undefined
+        : inspectConfig('OpenCode (user opencode.json)', join(openCodeDir, 'opencode.json'), openCode),
     ] : []),
     ...(!client || client === 'claude-code' ? [
       inspectConfig('Claude Code (~/.claude/settings.json)', join(home, '.claude/settings.json'), claude),

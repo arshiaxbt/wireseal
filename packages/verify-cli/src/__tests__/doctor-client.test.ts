@@ -9,6 +9,7 @@ import {
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_SIGNATURE,
+  HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ENFORCED,
@@ -271,12 +272,15 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
 
   it.each([
     'lookup-error', 'model', 'served-model', 'provider', 'signature', 'privacy-policy',
+    'signed-incident', 'unrecognized-model', 'swap-header', 'sse-swap',
     'missing', 'malformed', 'id', 'request', 'response', 'privacy', 'header', 'unrelated-422', 'zdr-422',
     'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy', 'sse-truncated',
   ])(
     'reports only evidence from the current live probe (%s)', async mode => {
       const { jwks, cpNote, receipt } = await makeFixture({
         ...(mode === 'model' && { modelRequested: 'wireseal/auto:zdr' }),
+        ...(mode === 'signed-incident' && { silentSwapDetected: true }),
+        ...(mode === 'unrecognized-model' && { modelServed: 'fixture/not-a-catalog-model' }),
         ...(mode === 'privacy-policy' && { privacyPolicy: 'upstream-trains' }),
         ...(mode === 'request' && { requestSha256: await sha256Hex('other request') }),
         ...(mode === 'response' && { responseSha256: await sha256Hex('other response') }),
@@ -302,12 +306,16 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
               mode === 'sse-truncated' ? 'data: {"type":"message_start"}\n\n' :
               'data: {"type":"message_start"}\n\ndata: {"type":"message_stop"}\n\n';
             return new Response(body, {
-              headers: { 'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'sse-privacy') },
+              headers: {
+                'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'sse-privacy'),
+                ...(mode === 'sse-swap' && { [HEADER_WIRESEAL_SILENT_SWAP]: 'true' }),
+              },
             });
           }
           if (mode === 'application-error') return Response.json({ type: 'error' });
           return Response.json(reply, { headers: {
             [HEADER_WIRESEAL_ZDR_ENFORCED]: mode === 'header' ? 'false' : 'true',
+            ...(mode === 'swap-header' && { [HEADER_WIRESEAL_SILENT_SWAP]: 'true' }),
             ...(mode === 'served-model' && { [HEADER_WIRESEAL_MODEL_SERVED]: 'other' }),
             ...(mode === 'provider' && { [HEADER_WIRESEAL_UPSTREAM_PROVIDER]: 'other' }),
             ...(mode === 'signature' && { [HEADER_WIRESEAL_SIGNATURE]: 'other' }),

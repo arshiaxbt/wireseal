@@ -5,10 +5,12 @@ import {
   HEADER_WIRESEAL_MODEL_REQUESTED,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_SIGNATURE,
+  HEADER_WIRESEAL_SILENT_SWAP,
   HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
   HEADER_WIRESEAL_ZDR_ENFORCED,
+  isValidReceiptModelMatch,
   readBoundedText,
   sha256Hex,
   verifyCheckpoint,
@@ -158,6 +160,10 @@ function isSafeKeyOrigin(origin: string): boolean {
 
 function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
+}
+
+function reportedSwap(response: Response): boolean {
+  return response.headers.get(HEADER_WIRESEAL_SILENT_SWAP)?.trim().toLowerCase() === 'true';
 }
 
 function zdrRefusal(response: Response, body: string): boolean {
@@ -580,7 +586,10 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           const enforced = res.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED);
           zdrPreserved = enforced === 'true' ? true : enforced === 'false' ? false : null;
           const rcptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
-          if (!rcptId || !resolvedKeys.length) {
+          if (reportedSwap(res)) {
+            receiptVerified = false;
+            checks.push({ ...proof, status: 'fail', detail: 'Gateway reported a silent model swap' });
+          } else if (!rcptId || !resolvedKeys.length) {
             checks.push({ ...proof, status: 'warn', detail: 'Missing receipt ID or signing keys' });
           } else {
             const { response: lookup, rawResponseBody } = await request(
@@ -595,7 +604,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
               const candidate = WiresealReceiptSchema.safeParse(raw?.receipt ?? raw).data;
               const agrees = (header: string, value: string) => !res.headers.has(header) || res.headers.get(header) === value;
               if (candidate && candidate.receiptId === rcptId && !candidate.stream &&
-                  candidate.modelRequested === reqBody.model &&
+                  candidate.modelRequested === reqBody.model && isValidReceiptModelMatch(candidate).ok &&
                   agrees(HEADER_WIRESEAL_SIGNATURE, candidate.signature) &&
                   agrees(HEADER_WIRESEAL_MODEL_REQUESTED, candidate.modelRequested) &&
                   agrees(HEADER_WIRESEAL_MODEL_SERVED, candidate.modelServed) &&
@@ -653,10 +662,12 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             });
           }
           const sse = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
-          const ok = response.ok && enforced !== 'false' && sse && await validStream(response, primaryProto, signal);
+          const swap = reportedSwap(response);
+          const ok = response.ok && !swap && enforced !== 'false' && sse && await validStream(response, primaryProto, signal);
           checks.push({
             ...streaming, status: ok ? 'pass' : 'fail',
-            detail: ok ? 'Received the protocol’s terminal event' : `HTTP ${response.status} without a valid stream`,
+            detail: ok ? 'Received the protocol’s terminal event' : swap
+              ? 'Gateway reported a silent model swap' : `HTTP ${response.status} without a valid stream`,
           });
         }
       } catch {

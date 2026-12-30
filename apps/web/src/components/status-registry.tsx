@@ -332,9 +332,10 @@ export function StatusRegistry() {
           ) : (
             <div className="mt-1 flex min-h-7 items-center text-muted-foreground">
               {liveError ? (
-                <button type="button" onClick={retryLiveFeed} aria-label={t.status.liveRetry}
+                <button type="button" onClick={retryLiveFeed}
                   className="inline-flex min-h-7 cursor-pointer items-center gap-2 text-xs hover:underline instrument-press">
                   {t.status.liveUnavailable}
+                  <span className="sr-only">{t.status.liveRetry}</span>
                   <RefreshCw aria-hidden="true" className="size-3" />
                 </button>
               ) : <span className="text-xs leading-7">{t.status.liveChecking}</span>}

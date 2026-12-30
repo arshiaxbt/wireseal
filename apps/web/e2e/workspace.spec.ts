@@ -346,7 +346,7 @@ test('Status shows unknown availability until a failed directory feed recovers',
     ? { json: liveDirectory() }
     : { status: 503, json: {} }));
   await page.goto('/status');
-  const retry = page.getByRole('button', { name: 'Retry live availability check' });
+  const retry = page.getByRole('button', { name: /^Live status unavailable.*Retry live availability check/ });
   await expect(retry).toBeVisible();
   const online = page.locator('tbody').getByText('Online', { exact: true });
   await expect(online).toHaveCount(0);

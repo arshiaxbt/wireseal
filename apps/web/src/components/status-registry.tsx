@@ -21,7 +21,6 @@ import {
 import {
   ALL_MODELS,
   PROVIDER_METADATA,
-  type ProviderMetadata,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
@@ -58,107 +57,58 @@ function getStatusSortRank(entry: EnrichedModelEntry): number {
   return 0;
 }
 
-function formatCompactLimitSummary(
-  entry: EnrichedModelEntry,
-  _primaryMeta: ProviderMetadata | undefined,
-): string {
-  const provider = formatProviderShort(entry.activeProvider);
-  switch (entry.activeProvider) {
-    case 'openrouter':
-      return `${provider} · 50–1,000 req/d`;
-    case 'google-ai-studio':
-      return `${provider} · 250–1,500 req/d`;
-    case 'nvidia-nim':
-      return `${provider} · ~40 RPM`;
-    case 'groq':
-      return `${provider} · 100 req/d · 200K tok/d`;
-    case 'kilo-gateway':
-      return `${provider} · Free tier`;
-    case 'cloudflare-workers-ai':
-      return 'Cloudflare · 10K Neurons/d';
-    case 'requesty':
-      return 'Requesty · 200 req/d';
-    case 'cohere':
-      return 'Cohere · 1,000 req/mo';
-    case 'vaaya':
-      return 'Vaaya · 200K tok/d';
-    case 'clod':
-      return 'CLōD · 50 req/d';
-    case 'freeinference':
-      return 'Harvard · 1M-ctx daily';
-    case 'orcarouter':
-      return 'OrcaRouter · 50 req/d';
-    case 'bazaarlink':
-      return 'BazaarLink · 60 units/d';
-    case 'nous-portal':
-      return 'Nous Portal · 500K tok/m';
-    case 'amd-token-factory':
-      return 'AMD ROCm · 20–30 RPM';
-    case 'modelscope':
-      return 'ModelScope · 2,000 req/d';
-    case 'elevenlabs':
-      return 'ElevenLabs · 10K cr/mo';
-    case 'cartesia':
-      return 'Cartesia · 20K cr/mo';
-    case 'inworld':
-      return 'Inworld · 70m TTS / 400m STT';
-    case 'fish-audio':
-      return 'Fish Audio · Fair use';
-    case 'coarena':
-      return 'CoArena · 30 RPM';
-    case 'kado':
-      return 'Kado · 1,000 req/d';
-    case 'aihorde':
-      return 'AI Horde · 90 RPM';
-    case 'blockrun':
-      return 'BlockRun · 100 req/hr';
-    case 'munito':
-      return 'Munito · 1M tok/d';
-    case 'tokenrouter':
-      return 'TokenRouter · Free tier';
-    case 'dl-new':
-      return 'DL.new · 10M tok/wk';
-    case 'kitani':
-      return 'Kitani · 200 req/d';
-    case 'tokenharbor':
-      return 'TokenHarbor · 60 RPM';
-    case 'zro':
-      return 'Zro · Free tier';
-    case 'waterfall':
-      return 'Waterfall · Free tier';
-    case 'llmtr':
-      return 'LLMTR · Free tier';
-    case 'gonka':
-      return 'Gonka · 1.2M tok/mo';
-    case 'runcrate':
-      return 'Runcrate · Weekly tier';
-    case 'routeway':
-      return 'Routeway · 200 req/d';
-    case 'merkium':
-      return 'Merkium · 30 RPM';
-    case 'opentyphoon':
-      return 'OpenTyphoon · 200 RPM';
-    case 'plugsky':
-      return 'Plugsky · 100–500 req/d';
-    case 'malibu':
-      return 'Malibu · 1M tok/d';
-    case 'synap402':
-      return 'Synap402 · 25–50 req/d';
-    case 'moondream':
-      return 'Moondream · $5/mo cr';
-    case 'inpherio':
-      return 'Inpherio · 25 req/d';
-    case 'llm-kiwi':
-      return 'LLM.kiwi · Fair use';
-    case 'inferaft':
-      return 'Inferaft · 10M tok/d';
-    case 'z-ai':
-      return 'Z AI · Free tier';
-    case 'siliconflow':
-      return 'SiliconFlow · Free tier';
-    default:
-      return `${provider} · Free tier`;
-  }
+// Compact units for the table. The full catalog terms remain available for each provider.
+const COMPACT_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
+  openrouter: `${PROVIDER_METADATA.openrouter.estimatedDailyRequests} RPD`,
+  'google-ai-studio': '250–1,500 req/d',
+  'nvidia-nim': '~40 RPM',
+  groq: '100 req/d · 200K tok/d',
+  'kilo-gateway': '$0',
+  'cloudflare-workers-ai': '10K Neurons/d',
+  requesty: '200 req/d',
+  cohere: '1,000 req/mo',
+  vaaya: '200K tok/d',
+  clod: '50 req/d',
+  freeinference: '1M ctx/d',
+  orcarouter: '50 req/d',
+  bazaarlink: '60 units/d',
+  'nous-portal': '500K tok/m',
+  'amd-token-factory': '20–30 RPM',
+  modelscope: '2,000 req/d',
+  elevenlabs: '10K cr/mo',
+  cartesia: '20K cr/mo',
+  inworld: '70m TTS / 400m STT',
+  'fish-audio': 'Fair use',
+  coarena: '30 RPM',
+  kado: '1,000 req/d',
+  aihorde: '90 RPM',
+  blockrun: '100 req/hr',
+  munito: '1M tok/d',
+  tokenrouter: '$0',
+  'dl-new': '10M tok/wk',
+  kitani: '200 req/d',
+  tokenharbor: '60 RPM',
+  zro: '$0',
+  waterfall: '$0',
+  llmtr: '$0',
+  gonka: '1.2M tok/mo',
+  runcrate: 'Weekly tier',
+  routeway: '200 req/d',
+  merkium: '30 RPM',
+  opentyphoon: '200 RPM',
+  plugsky: '100–500 req/d',
+  malibu: '1M tok/d',
+  synap402: '25–50 req/d',
+  moondream: '$5/mo cr',
+  inpherio: '25 req/d',
+  'llm-kiwi': 'Fair use',
+  inferaft: '≤10M tok/d',
+  'z-ai': '$0',
+  siliconflow: '$0',
+};
+
+function limitSummary(id: UpstreamProviderId) {
+  return `${formatProviderShort(id)} · ${COMPACT_LIMITS[id]}`;
 }
 
 export function StatusRegistry() {
@@ -250,6 +200,8 @@ export function StatusRegistry() {
             entry.model.name.toLowerCase().includes(q) ||
             entry.model.id.toLowerCase().includes(q) ||
             maker.includes(q) ||
+            limitSummary(entry.activeProvider).toLowerCase().includes(q) ||
+            PROVIDER_METADATA[entry.activeProvider].freeLimits.toLowerCase().includes(q) ||
             entry.model.resetSchedule.toLowerCase().includes(q) ||
             entry.model.routes.some(
               (r) =>
@@ -262,6 +214,29 @@ export function StatusRegistry() {
       })
       .sort((a, b) => getStatusSortRank(a) - getStatusSortRank(b));
   }, [directory.models, filter, deferredSearchQuery, offlineProviderSet]);
+
+  function renderLimits(entry: EnrichedModelEntry) {
+    return (
+      <span dir="ltr" title={PROVIDER_METADATA[entry.activeProvider].freeLimits}>
+        {limitSummary(entry.activeProvider)}
+        {entry.model.routes.length > 1 && (
+          <span className="text-muted-foreground">
+            {' · '}<bdi>{t.workspace.routes} {entry.model.routes.length}</bdi>
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  function timing(entry: EnrichedModelEntry) {
+    const { p50TtftMs, p50TokPerSec } = entry.passive;
+    return {
+      ttft: availabilityKnown && p50TtftMs !== null && Number.isFinite(p50TtftMs) && p50TtftMs > 0
+        ? `${Math.round(p50TtftMs)}ms` : '—',
+      speed: availabilityKnown && p50TokPerSec !== null && Number.isFinite(p50TokPerSec) && p50TokPerSec > 0
+        ? `${Math.round(p50TokPerSec)} t/s` : `≈${entry.model.typicalTokPerSec} t/s`,
+    };
+  }
 
   function routeStatus(entry: EnrichedModelEntry) {
     const offline = !entry.liveAvailable || entry.healthState === 'pruned';
@@ -523,12 +498,9 @@ export function StatusRegistry() {
         className="divide-y divide-border border-y border-border md:hidden"
       >
         {filteredModels.map((entry) => {
-          const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+          const { ttft, speed } = timing(entry);
           const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
           const brandKey = getModelBrandKey(entry.model);
-          const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-          const routeCountExtra =
-            entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
 
           return (
             <article key={entry.model.id} className="space-y-2.5 py-3.5">
@@ -582,14 +554,10 @@ export function StatusRegistry() {
 
                 <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums">
                   <span dir="ltr" className="text-foreground">
-                    {entry.passive.p50TtftMs !== null
-                      ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                      : '—'}
+                    {ttft}
                   </span>
                   <span dir="ltr" className="text-muted-foreground">
-                    {entry.passive.p50TokPerSec !== null
-                      ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                      : `${entry.model.typicalTokPerSec} t/s`}
+                    {speed}
                   </span>
                   {hasLiveZdr && (
                     <span className="inline-flex items-center gap-1 font-medium text-verified">
@@ -601,12 +569,7 @@ export function StatusRegistry() {
               </div>
 
               <div className="font-mono text-[10.5px] text-secondary-foreground">
-                <span dir="ltr">
-                  {limitLine}
-                  {routeCountExtra && (
-                    <span className="text-muted-foreground">{routeCountExtra}</span>
-                  )}
-                </span>
+                {renderLimits(entry)}
               </div>
             </article>
           );
@@ -655,12 +618,9 @@ export function StatusRegistry() {
             </thead>
             <tbody className="divide-y divide-border/80">
               {filteredModels.map((entry) => {
-                const primaryMeta = PROVIDER_METADATA[entry.activeProvider];
+                const { ttft, speed } = timing(entry);
                 const hasLiveZdr = entryHasLiveZdrRoute(entry, offlineProviderSet);
                 const brandKey = getModelBrandKey(entry.model);
-                const limitLine = formatCompactLimitSummary(entry, primaryMeta);
-                const routeCountExtra =
-                  entry.model.routes.length > 1 ? ` · ${entry.model.routes.length} routes` : '';
                 const isOffline = !entry.liveAvailable || entry.healthState === 'pruned';
 
                 return (
@@ -724,14 +684,10 @@ export function StatusRegistry() {
                     {/* Speed & Latency */}
                     <td className="whitespace-nowrap px-3 py-3 text-end font-mono text-xs tabular-nums">
                       <span dir="ltr" className="text-foreground">
-                        {entry.passive.p50TtftMs !== null
-                          ? `${Math.round(entry.passive.p50TtftMs)}ms`
-                          : '—'}
+                        {ttft}
                       </span>
                       <span dir="ltr" className="ms-2 text-[11px] text-muted-foreground">
-                        {entry.passive.p50TokPerSec !== null
-                          ? `${Math.round(entry.passive.p50TokPerSec)} t/s`
-                          : `${entry.model.typicalTokPerSec} t/s`}
+                        {speed}
                       </span>
                     </td>
 
@@ -748,16 +704,8 @@ export function StatusRegistry() {
                     </td>
 
                     {/* Limits */}
-                    <td
-                      className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground"
-                      title={primaryMeta?.freeLimits}
-                    >
-                      <span dir="ltr">
-                        {limitLine}
-                        {routeCountExtra && (
-                          <span className="text-muted-foreground">{routeCountExtra}</span>
-                        )}
-                      </span>
+                    <td className="whitespace-nowrap px-3 py-3 font-mono text-[11px] text-secondary-foreground">
+                      {renderLimits(entry)}
                     </td>
 
                     {/* Quiet Get Key Action */}

@@ -2,7 +2,7 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { ALL_MODELS } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_METADATA } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import ChatPage from '@/app/chat/page';
 import LocalizedChatPage from '@/app/[locale]/chat/page';
@@ -183,6 +183,20 @@ describe('Server workspace parity', () => {
     expect(html.includes('catalog live, awaiting observed calls')).toBe(false);
     expect(html.includes(copy.status.liveChecking)).toBe(true);
     expect(html.includes(ALL_MODELS[0]!.name)).toBe(true);
+  });
+
+  it('uses the catalog base allowance and marks typical speed as an estimate on both layouts', () => {
+    const html = render(
+      React.createElement(ServerDirectoryProvider, null, React.createElement(StatusRegistry)),
+    );
+    const provider = PROVIDER_METADATA.openrouter;
+    const quota = `${provider.shortName} · ${provider.estimatedDailyRequests} RPD`;
+    const models = ALL_MODELS.filter(m => m.routes[0]?.provider === provider.id);
+    expect(models.length).toBeGreaterThan(0);
+    expect(html.split(quota)).toHaveLength(2 * models.length + 1);
+    expect(html).not.toContain('50–1,000 req/d');
+    expect(html.match(/≈\d+ t\/s/g)).toHaveLength(2 * ALL_MODELS.length);
+    expect(html).toContain(getServerMessages('en').workspace.routes);
   });
 
   it('renders the status summary at full contrast before hydration', () => {

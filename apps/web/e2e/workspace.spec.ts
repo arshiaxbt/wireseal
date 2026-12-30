@@ -2,7 +2,7 @@
 import {
   exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt,
 } from '@wireseal/shared/crypto/receipt';
-import { ALL_MODELS } from '@wireseal/shared/models';
+import { ALL_MODELS, PROVIDER_METADATA } from '@wireseal/shared/models';
 import { expect, test, type Page } from '@playwright/test';
 
 test('the first fold keeps the scroll cue between the hero actions and chapter two', async ({
@@ -314,6 +314,22 @@ function liveDirectory() {
     incidents: [], incidentsLoaded: true,
   };
 }
+
+test('Status finds providers by their free limits and separates observed from estimated speed', async ({ page }) => {
+  const snapshot = liveDirectory();
+  const provider = PROVIDER_METADATA.openrouter;
+  const matches = ALL_MODELS.filter(m => m.routes[0]?.provider === provider.id);
+  const models = snapshot.models.map(row => row.id === matches[0]?.id
+    ? { ...row, passive: { p50TtftMs: 125, p50TokPerSec: 17 } } : row);
+  await page.route('**/api/models?**', route => route.fulfill({ json: { ...snapshot, models } }));
+  await page.goto('/status');
+  const table = page.locator('tbody');
+  await expect(table.getByText('17 t/s', { exact: true })).toHaveCount(1);
+  await page.getByRole('textbox', { name: /Search models/ }).fill(provider.freeLimits);
+  await expect(page.locator('tbody tr')).toHaveCount(matches.length);
+  await expect(table.getByText('17 t/s', { exact: true })).toHaveCount(1);
+  await expect(table.getByText(/^≈\d+ t\/s$/)).toHaveCount(matches.length - 1);
+});
 
 test('Status shows unknown availability until a failed directory feed recovers', async ({ page }) => {
   let restored = false;

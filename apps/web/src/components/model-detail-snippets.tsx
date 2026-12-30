@@ -5,10 +5,7 @@ import {
   PY_3D_OUTPUT, PY_IMAGE_OUTPUT, PY_VIDEO_OUTPUT,
   TS_3D_OUTPUT, TS_IMAGE_OUTPUT, TS_VIDEO_OUTPUT,
 } from '@/lib/media-example-output';
-import { AnimatePresence, motion } from 'motion/react';
-import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { navigateSnippetTabs } from './code-snippet-tabs';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import * as React from 'react';
 import { ShieldCheck, Zap } from 'lucide-react';
 import { useWireseal } from './app-providers';
@@ -518,7 +515,6 @@ export function ModelDetailSnippets({
   const { apiBaseUrl, lastMintedKey, zdrOnly, setZdrOnly } = useWireseal();
 
   const id = React.useId();
-  const reduced = useReducedMotion();
   const [activeTab, setActiveTab] = React.useState<SnippetTab>('sdk-ts');
   const [neverStopEnabled, setNeverStopEnabled] = React.useState(false);
   const zdrBlocked = zdrOnly && !hasZdrRoute;
@@ -676,14 +672,13 @@ export function ModelDetailSnippets({
                     )}
                   >
                     {tab.label}
-                    {active && (
-                      <motion.span
-                        layoutId={id}
-                        transition={SPRING_CONTROL}
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
-                      />
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'pointer-events-none absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)] motion-safe:transition-[scale,opacity] motion-safe:duration-150',
+                        !active && 'scale-x-50 opacity-0',
+                      )}
+                    />
                   </button>
                 );
               })}
@@ -692,22 +687,19 @@ export function ModelDetailSnippets({
             <CopyButton value={snippet} />
           </div>
 
-          <AnimatePresence initial={false} mode="wait">
-            {installCmd && (
-              <motion.div
-                key={installCmd}
-                {...fadeMotion(reduced)}
-                dir="ltr"
-                className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/60 px-4 py-1.5 font-mono text-[11px]"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="shrink-0 text-muted-foreground">Install:</span>
-                  <code className="truncate text-foreground">{installCmd}</code>
-                </div>
-                <CopyButton value={installCmd} />
-              </motion.div>
-            )}
-          </AnimatePresence>
+          {installCmd && (
+            <div
+              key={installCmd}
+              dir="ltr"
+              className="panel-enter flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/60 px-4 py-1.5 font-mono text-[11px]"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-muted-foreground">Install:</span>
+                <code className="truncate text-foreground">{installCmd}</code>
+              </div>
+              <CopyButton value={installCmd} />
+            </div>
+          )}
 
           <div
             id={id}
@@ -717,19 +709,16 @@ export function ModelDetailSnippets({
             aria-label={`${effectiveModelId} code snippet`}
             className="overflow-x-auto p-4"
           >
-            <AnimatePresence initial={false} mode="wait">
-              <motion.pre
-                {...fadeMotion(reduced)}
-                key={`${resolvedTab}:${effectiveModelId}`}
-                dir="ltr"
-                data-clarity-mask="true"
-                className="font-mono text-[12px] leading-relaxed text-secondary-foreground"
-              >
-                <code>
-                  <HighlightedCode code={snippet} />
-                </code>
-              </motion.pre>
-            </AnimatePresence>
+            <pre
+              key={`${resolvedTab}:${effectiveModelId}`}
+              dir="ltr"
+              data-clarity-mask="true"
+              className="panel-enter font-mono text-[12px] leading-relaxed text-secondary-foreground"
+            >
+              <code>
+                <HighlightedCode code={snippet} />
+              </code>
+            </pre>
           </div>
         </div>
       )}

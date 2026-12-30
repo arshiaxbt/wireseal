@@ -714,9 +714,9 @@ export function StatusRegistry() {
                       {availabilityKnown ? (
                         <Sparkline24h
                           buckets={entry.hourly24h}
+                          observedAt={directory.generatedAt}
                           modelName={entry.model.name}
                           liveAvailable={!isOffline}
-                          variant="compact"
                         />
                       ) : '—'}
                     </td>

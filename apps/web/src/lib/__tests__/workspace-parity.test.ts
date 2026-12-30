@@ -11,6 +11,8 @@ import { AppProviders } from '@/components/app-providers';
 import { ServerDirectoryProvider } from '@/components/server-directory-provider';
 import { BeamSplitModels } from '@/components/beam-split-models';
 import { StatusRegistry } from '@/components/status-registry';
+import { Sparkline24h } from '@/components/sparkline-24h';
+import { I18nProvider } from '@/lib/i18n/context';
 import { ObservatoryView } from '@/components/observatory-view';
 import { WorkspaceHeaderStrip } from '@/components/workspace-header-strip';
 import { getServerMessages } from '@/lib/i18n/server';
@@ -120,6 +122,55 @@ describe('Server workspace parity', () => {
     expect(html).toMatch(
       /<header[^>]*aria-labelledby="workspace-title".*<h1 id="workspace-title".*>Catalog<\/h1>.*<button>Get key<\/button>.*<\/header>/s,
     );
+  });
+
+  it('pins quiet hours to the directory timestamp and rejects unavailable telemetry', () => {
+    const row = { hourUtc: '2025-01-02T03:00:00Z', calls: 1, okCalls: 1, okRate: 1,
+      p50TtftMs: 214, p50TokPerSec: null };
+    const chart = (buckets: readonly typeof row[]) => render(React.createElement(Sparkline24h, {
+      modelName: 'Fixture', observedAt: '2025-01-02T05:34:00Z', buckets,
+    }));
+    const html = chart([row]);
+    expect(html.split('fill-opacity="0.78"')[1]?.match(/<rect/g)).toHaveLength(2);
+    expect(html).toContain(getServerMessages('en').proofDrawer.oneCall);
+    const unusable = chart([
+      { ...row, hourUtc: '2025-01-01T05:00:00Z' },
+      { ...row, hourUtc: '2025-01-02T06:00:00Z' },
+      { ...row, hourUtc: 'unknown' },
+      { ...row, okCalls: 3 },
+    ]);
+    expect(unusable).toContain(getServerMessages('en').status.catalogLive);
+  });
+
+  it('uses the midpoint of two hourly medians and ignores empty hours in the trend', () => {
+    const buckets = [100, 0, 300].map((p50TtftMs, hour) => ({
+      hourUtc: `2025-01-02T0${hour}:00:00Z`, calls: hour === 1 ? 0 : 1,
+      okCalls: hour === 1 ? 0 : 1, okRate: 1, p50TtftMs, p50TokPerSec: null,
+    }));
+    const html = render(React.createElement(Sparkline24h, { modelName: 'Fixture', observedAt: '2025-01-02T03:00:00Z', buckets }));
+    const trend = html.match(/<path d="([^"]+)"/)?.[1];
+    expect(trend?.match(/M/g)).toHaveLength(2);
+    expect(trend).not.toContain('L');
+    expect(html).toContain(getServerMessages('en').observatory.kpiMedianTtftTemplate.replace('{ms}', '200'));
+  });
+
+  it.each(SUPPORTED_LOCALES)('labels measured and idle status charts in %s', (locale) => {
+    const t = getServerMessages(locale);
+    const chart = (buckets: React.ComponentProps<typeof Sparkline24h>['buckets'], liveAvailable = true) =>
+      renderToStaticMarkup(React.createElement(I18nProvider, { initialLocale: locale, initialMessages: t },
+        React.createElement(Sparkline24h, { modelName: 'Fixture', observedAt: '2025-01-02T03:00:00Z', buckets, liveAvailable })));
+    const idle = chart([]);
+    expect(idle).toContain(renderToStaticMarkup(t.status.catalogLive));
+    expect(idle).toContain(renderToStaticMarkup(t.proofDrawer.calls.replace('{count}', '0')));
+    expect(chart([], false)).toContain(renderToStaticMarkup(t.common.offline));
+    const measured = chart([{
+      hourUtc: '2025-01-02T03:00:00Z', calls: 4, okCalls: 3, okRate: 0.75,
+      p50TtftMs: 214, p50TokPerSec: null,
+    }]);
+    expect(measured).toContain(renderToStaticMarkup(t.proofDrawer.calls.replace('{count}', '4')));
+    expect(measured).toContain(renderToStaticMarkup(t.workspace.success));
+    expect(measured).toContain('75%');
+    expect(measured).toContain(renderToStaticMarkup(t.observatory.kpiMedianTtftTemplate.replace('{ms}', '214')));
   });
 
   it('does not present a static catalog as live observations before a route feed arrives', () => {

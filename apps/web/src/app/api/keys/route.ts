@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   bytesToBase64Url,
   fetchBoundedText,
+  parseModelSlugModifiers,
   sha256Hex,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -173,6 +174,7 @@ const CreateKeySchema = z.object({
   apiKey: z.string().trim().min(10).max(200).optional(),
   /** Fast (<15s) non-reasoning first-verified-request check initiated explicitly by the user. */
   firstRequest: z.boolean().optional(),
+  model: z.string().trim().min(1).max(2048).optional(),
   /** Optional Cloudflare Turnstile human-verification token for key creation. */
   turnstileToken: z.string().max(4096).optional(),
 });
@@ -239,6 +241,7 @@ async function executeGatewayPingCall(options: {
   readonly apiBase: string;
   readonly bearerKey: string;
   readonly model: string;
+  readonly allowFallback: boolean;
   readonly zdrOnly: boolean;
   readonly maxTokens?: number;
   readonly prompt?: string;
@@ -255,7 +258,7 @@ async function executeGatewayPingCall(options: {
     Authorization: `Bearer ${options.bearerKey}`,
     'Content-Type': 'application/json',
     [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
-    [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
+    ...(options.allowFallback && { [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true' }),
   };
   if (options.zdrOnly) {
     reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
@@ -561,7 +564,9 @@ async function handlePost(request: Request) {
       ),
     );
 
-    let zdrOnly = Boolean(parsed.data.zdrOnly);
+    const selectedModel = parsed.data.firstRequest ? parsed.data.model : undefined;
+    let zdrOnly = Boolean(parsed.data.zdrOnly ||
+      selectedModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
     let pingMetadata: ApiKeyMetadata = {};
     let pingRpm = DEFAULT_USER_API_KEY_RPM;
     let pingExpiry = Date.now() + 60_000;
@@ -717,7 +722,6 @@ async function handlePost(request: Request) {
         }
       }
 
-      // First try canonical `wireseal/auto` with safe token headroom (512)
       const selectedKey = bearerKey;
       const isFirstRequest = parsed.data.firstRequest === true;
       const timeoutBudgetMs = isFirstRequest ? PING_FIRST_REQUEST_TIMEOUT_MS : PING_GATEWAY_TIMEOUT_MS;
@@ -730,6 +734,7 @@ async function handlePost(request: Request) {
         executeGatewayPingCall({
           apiBase,
           bearerKey: selectedKey,
+          allowFallback: !selectedModel,
           model,
           zdrOnly,
           maxTokens,
@@ -739,9 +744,9 @@ async function handlePost(request: Request) {
           startedAt,
           signal: request.signal,
         });
-      const initialModel = isFirstRequest
+      const initialModel = selectedModel ?? (isFirstRequest
         ? selectCompatiblePingModel(activeProviderIds, zdrOnly, pingMetadata)?.id ?? 'wireseal/fast'
-        : 'wireseal/auto';
+        : 'wireseal/auto');
       let attempt = await runAttempt(initialModel);
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
@@ -749,7 +754,7 @@ async function handlePost(request: Request) {
       // reasoning model returned HTTP 200 with empty visible content, transparently retry
       // with a compatible alternate model and higher token headroom.
       const emptySuccess = isFirstRequest && attempt.res.ok && attempt.rawJson.hasEmptyChoice;
-      if (!attempt.res.ok || emptySuccess) {
+      if (!selectedModel && (!attempt.res.ok || emptySuccess)) {
         const errCode = attempt.rawJson.error?.code;
         const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
         if (emptySuccess) {

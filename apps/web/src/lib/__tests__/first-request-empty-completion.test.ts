@@ -29,6 +29,15 @@ vi.mock('@/lib/credentials-store', async (importOriginal) => {
 });
 
 import { POST as postKey } from '@/app/api/keys/route';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/headers';
+
+function firstCall(fields: Record<string, unknown> = {}) {
+  return postKey(new Request('https://wireseal.dev/api/keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'ping', firstRequest: true, apiKey: crypto.randomUUID(), ...fields }),
+  }));
+}
 
 function modelFixture(
   overrides: Partial<WiresealModel> &
@@ -59,6 +68,25 @@ describe('First Verified Request empty-completion regression', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    mockCreds.length = 0;
+  });
+
+  it('keeps an explicitly selected route and modifiers on a failed first call', async () => {
+    mockCreds.push({ provider: 'cloudflare-workers-ai', credentialType: 'byok', expiresAt: null });
+    const model = 'qwen/qwen3.8-27b:redact:zdr';
+    const calls: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      calls.push({
+        model: JSON.parse(String(init.body)).model,
+        strict: headers.get(WIRESEAL_HEADERS.ZDR_ONLY),
+        fallback: headers.get(WIRESEAL_HEADERS.ALLOW_FALLBACK) === 'true',
+      });
+      return Response.json({ error: { code: 'zdr_route_unavailable' } }, { status: 422 });
+    });
+    const response = await firstCall({ model });
+    expect(response.status).toBe(422);
+    expect(calls).toEqual([{ model, strict: 'true', fallback: false }]);
   });
 
   it('prefers non-reasoning fast models over hybrid reasoning/thinking fast models', () => {

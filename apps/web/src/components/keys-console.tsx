@@ -866,8 +866,10 @@ export function KeysConsole({
   const currentKeyPolicy = currentKey
     ? keys.find((key) => key.start && currentKey.startsWith(key.start))
     : keys.find((key) => key.enabled !== false && (!key.expiresAt || Date.parse(key.expiresAt) > nowMs));
-  const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr';
-  const connectGuideHref = localizePath(`/connect${setupQuery(autoMintedModel || modelParam, strictTest)}`, locale);
+  const firstModel = modelParam || autoMintedModel;
+  const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr' ||
+    Boolean(firstModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
+  const connectGuideHref = localizePath(`/connect${setupQuery(firstModel, strictTest)}`, locale);
 
   // Refresh clock once a minute for reset/expiry countdowns (authenticated console only)
   React.useEffect(() => {
@@ -1014,7 +1016,7 @@ export function KeysConsole({
 
   // A test only describes the credential and privacy policy that the user chose.
   const testPolicyId = currentKey ? undefined : currentKeyPolicy?.id;
-  const pingContextKey = `${currentKey ?? ''}|${testPolicyId ?? ''}|${strictTest}`;
+  const pingContextKey = `${currentKey ?? ''}|${testPolicyId ?? ''}|${strictTest}|${firstModel ?? ''}`;
   const [prevPingContextKey, setPrevPingContextKey] = React.useState(pingContextKey);
   if (prevPingContextKey !== pingContextKey) {
     setPrevPingContextKey(pingContextKey);
@@ -1024,7 +1026,7 @@ export function KeysConsole({
   React.useEffect(() => {
     pingRef.current?.abort();
     pingRef.current = null;
-  }, [currentKey, testPolicyId, strictTest]);
+  }, [currentKey, testPolicyId, strictTest, firstModel]);
 
   const resetKeyRules = React.useCallback(() => {
     setNewKeyExpiryDays(null);
@@ -1704,7 +1706,7 @@ export function KeysConsole({
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           action: 'ping',
-          ...(isFirstRequest ? { firstRequest: true } : {}),
+          ...(isFirstRequest ? { firstRequest: true, model: firstModel || undefined } : {}),
           ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
           ...(strictTest ? { zdrOnly: true } : {}),
         }),

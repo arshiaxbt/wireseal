@@ -982,6 +982,14 @@ describe('First key and test request', () => {
     expect(probe.find('children', 'View proof')).toBeUndefined();
   });
 
+  it('sends the selected model and its privacy modifiers on the first request', async () => {
+    const model = 'wireseal/auto-code:redact:ZDR:fast';
+    await mount('auto_key=1&model=' + encodeURIComponent(model));
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(requests[0]?.model).toBe(model);
+    expect(requests[0]?.zdrOnly).toBe(true);
+  });
+
   it('discards a late result while minting and cancels the previous request', async () => {
     const pending = Promise.withResolvers<Response>();
     let ping: RequestInit | undefined;

@@ -680,20 +680,3 @@ export async function broadcastObservabilityEvents(options: {
     // Strictly non-fatal inside ctx.waitUntil()
   }
 }
-
-/**
- * Dispatches a single zero-PII trace or smart alert to all enabled user observability targets.
- */
-export async function broadcastObservabilityEvent(options: {
-  readonly env: GatewayBindings;
-  readonly fetchImpl: typeof globalThis.fetch;
-  readonly event: ObservabilityBroadcastEvent;
-  readonly nowMs?: number;
-}): Promise<void> {
-  return broadcastObservabilityEvents({
-    env: options.env,
-    fetchImpl: options.fetchImpl,
-    events: [options.event],
-    nowMs: options.nowMs,
-  });
-}

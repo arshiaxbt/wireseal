@@ -98,8 +98,8 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     note: 'Set RECEIPT_ID from the response header. The CLI fetches the published record and public keys, then checks the signature and any available inclusion proof locally.',
   },
   'claude-code-gateway': {
-    command: 'npx wireseal-verify doctor --client claude-code --live',
-    note: 'Checks Messages protocol readiness, discovery endpoints (3s timeout, no redirects), and optional live Ed25519 receipt verification.',
+    command: 'npx wireseal-verify doctor --client claude-code --report',
+    note: 'Check the Messages request fixture locally. Add --live only to authorize gateway probes with your key.',
   },
   'litellm-to-wireseal': {
     command: 'npx @wireseal/cli migrate --from litellm --dry-run',
@@ -4416,7 +4416,7 @@ curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" \\
     categoryBadge: 'Anthropic Messages',
     title: 'Claude Code Gateway: ANTHROPIC_BASE_URL Setup',
     metaDescription:
-      'Configure ANTHROPIC_BASE_URL, unset ANTHROPIC_API_KEY, satisfy 3s no-redirect discovery checks, and verify Claude Code with wireseal doctor.',
+      'Configure ANTHROPIC_BASE_URL, unset ANTHROPIC_API_KEY and check Messages compatibility offline. Optionally verify a live Wireseal receipt.',
     headline: 'Configure Claude Code with a verified Anthropic Messages gateway',
     targetKeywords: [
       'anthropic_base_url anthropic_api_key',
@@ -4424,7 +4424,7 @@ curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" \\
       'wireseal doctor claude-code',
       'Anthropic Messages gateway discovery',
     ],
-    tldr: `Set ANTHROPIC_BASE_URL to ${SEO_API_URL} and ANTHROPIC_AUTH_TOKEN to your Wireseal key, and unset ANTHROPIC_API_KEY so Claude Code does not send conflicting auth headers. Verify /v1/messages routing, strict no-redirect discovery (3-second timeout), and Ed25519 receipts with wireseal doctor --client claude-code.`,
+    tldr: `Set ANTHROPIC_BASE_URL to ${SEO_API_URL} and ANTHROPIC_AUTH_TOKEN to your Wireseal key, and unset ANTHROPIC_API_KEY so Claude Code does not send conflicting auth headers. Run wireseal doctor --client claude-code --report for a local compatibility check. Add --live to test /v1/messages and verify a receipt.`,
     matrixEndpoint: `${SEO_API_URL}/v1/messages`,
     matrixSlug: 'wireseal/auto-code:redact:zdr',
     matrixAdvantage: 'Messages protocol checks, no-redirect discovery, and ZDR enforcement',
@@ -4443,14 +4443,14 @@ curl -fsS -H "Authorization: Bearer $WIRESEAL_SELFHOST_API_KEY" \\
       },
       {
         label: 'Discovery policy',
-        value: '3s · no redirects',
-        detail: 'Follow no 3xx redirects when probing gateway metadata',
+        value: 'No redirects',
+        detail: 'Live diagnostics reject redirects when reading gateway metadata',
         mono: true,
       },
       {
         label: 'Diagnostic CLI',
-        value: 'doctor claude-code',
-        detail: 'Offline check by default; add --live for receipt proof',
+        value: 'doctor --client claude-code --report',
+        detail: 'Share the JSON report without prompts, keys, URLs or response headers',
         mono: true,
       },
     ],
@@ -4468,9 +4468,9 @@ export ANTHROPIC_MODEL="wireseal/auto-code:redact:zdr"`,
       },
       {
         stepNumber: 2,
-        title: 'Check discovery timeouts and no-redirect rules',
+        title: 'Use the gateway origin directly',
         description:
-          'Wireseal discovery clients enforce a 3-second timeout and reject HTTP 3xx redirects on /.well-known/* metadata probes and auth endpoints. Point ANTHROPIC_BASE_URL directly at the canonical HTTPS origin with no trailing /v1 or /v1/messages suffix.',
+          'Live diagnostics reject HTTP 3xx redirects on gateway metadata probes. Point ANTHROPIC_BASE_URL directly at the canonical HTTPS origin with no trailing /v1 or /v1/messages suffix.',
         codeTitle: 'Probe /v1/messages directly',
         code: `curl -iS --max-time 3 ${SEO_API_URL}/v1/messages \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
@@ -4486,10 +4486,9 @@ export ANTHROPIC_MODEL="wireseal/auto-code:redact:zdr"`,
         stepNumber: 3,
         title: 'Run wireseal doctor --client claude-code',
         description:
-          'Run the client diagnostic before starting a long coding session. Offline mode verifies Messages protocol framing, discovery reachability, and tool-schema rules; adding --live sends a small request and checks the returned Ed25519 receipt signature and ZDR header.',
+          'Start with the local Messages request fixture. For a live check, append --live to authorize discovery and two strict-ZDR probes with your key. Check live.completion and live.streaming independently. A zdr_refused result means the gateway declined the request. Look for verified in verification.receipt to confirm the signed non-streaming exchange.',
         codeTitle: 'Client diagnostic',
-        code: `npx wireseal-verify doctor --client claude-code
-npx wireseal-verify doctor --client claude-code --live`,
+        code: `npx wireseal-verify doctor --client claude-code --report`,
       },
     ],
     recommendedModelIds: [
@@ -4525,7 +4524,7 @@ npx wireseal-verify doctor --client claude-code --live`,
       {
         question: 'What does wireseal doctor --client claude-code check?',
         answer:
-          'It validates the Anthropic Messages protocol profile, checks discovery endpoints without following redirects, reports MCP transport options (/mcp or local stdio bridge), and with --live checks receipt verification and ZDR preservation.',
+          'The local check validates a Messages request fixture. With --live, doctor probes discovery, a completion and a stream. It checks the receipt signature, route and request and response hashes when a receipt is available. The MCP transport note describes setup options only.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

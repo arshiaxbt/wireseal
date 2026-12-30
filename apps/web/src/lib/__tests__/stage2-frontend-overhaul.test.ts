@@ -15,6 +15,7 @@ import { KyotoLab } from '@/components/kyoto-lab';
 import { RedactDemo } from '@/components/kyoto/redact-demo';
 import { MerkleDemo } from '@/components/kyoto/merkle-demo';
 import { RouteReplay } from '@/components/kyoto/route-replay';
+import { renderRouteMarkdown } from '@/lib/markdown-pages';
 import { ALL_GUIDE_PAGES, GUIDE_CLI_QUICKSTARTS } from '@/app/guides/guides-catalog';
 import { GITHUB_OUTBOUND_SOURCES, WIRESEAL_FUNNEL_EVENTS } from '@/lib/analytics';
 
@@ -98,6 +99,17 @@ describe('Stage 2 frontend overhaul', () => {
     const merkleHtml = renderToStaticMarkup(React.createElement(MerkleDemo));
     expect(merkleHtml).toContain('Published Root');
     expect(merkleHtml).toContain('merkle-demo.json');
+  });
+
+  it('starts the compatibility guide offline and keeps the Markdown evidence contract in sync', () => {
+    const quickstart = GUIDE_CLI_QUICKSTARTS['claude-code-gateway']!;
+    expect(quickstart.command).toContain('--report');
+    expect(quickstart.command).not.toContain('--live');
+    const mirror = renderRouteMarkdown('/guides/claude-code-gateway')!.markdown;
+    expect(mirror).toContain(quickstart.command);
+    expect(mirror).toContain('verification.receipt');
+    expect(mirror).toContain('zdr_refused');
+    expect(mirror).not.toMatch(/Offline mode verifies|3s timeout|3-second timeout/);
   });
 
   it('registers claude-code-gateway and litellm-to-wireseal guides and Roo Code archival note', () => {

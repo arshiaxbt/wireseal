@@ -220,10 +220,12 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
       /(["'])(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
     mode: 'json-env-value',
   },
+  // Consume each escaped JSON quote or backslash as one unit so a quote
+  // inside the value cannot end the match early.
   // JSON-escaped object properties inside log strings (e.g. `\"DB_PASSWORD\": \"secret\"`).
   {
     regex:
-      /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!")){6,1024})\\"/gi,
+      /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!["\\])|\\\\(?:\\["\\]|[^"\\\r\n])){6,1024})\\"/gi,
     mode: 'escaped-json-env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.
@@ -332,7 +334,6 @@ class SecretScrubberState {
             continue;
           }
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           const checkValue =
             !isQuoted && candidate.startsWith('[') && view.text[end] === ']'
               ? `${candidate}]`
@@ -349,7 +350,6 @@ class SecretScrubberState {
           end = match.index + match[0].length - 1;
           start = end - val.length;
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
         } else if (rule.mode === 'escaped-json-env-value') {
           const keySuffix = match[1]!;
@@ -358,7 +358,6 @@ class SecretScrubberState {
           end = match.index + match[0].length - 2;
           start = end - val.length;
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
         } else if (rule.mode === 'url-trim') {
           while (end > start && '.,;)'.includes(view.text[end - 1]!)) end--;
@@ -466,8 +465,8 @@ function scrubJsonStringLeaf(
   if (parentKey && /^(image|image_url|url|file_?uri)$/i.test(parentKey) && /^https:\/\//i.test(value)) {
     return scrubMediaUrl(value, state);
   }
-  const scrubbed = state.scrubString(value);
-  if (parentKey && scrubbed === value) {
+  // A nested match can cover only part of a sensitive value. Classify the whole field first.
+  if (parentKey) {
     if (/^(?:proxy-)?authorization$/i.test(parentKey)) {
       const basicMatch = /^(Basic[ \t]+)([A-Za-z0-9+/=_-]{8,})$/i.exec(value);
       if (basicMatch) {
@@ -479,7 +478,7 @@ function scrubJsonStringLeaf(
       return state.register(value);
     }
   }
-  return scrubbed;
+  return state.scrubString(value);
 }
 
 function scrubAllJsonStringLeaves(
@@ -915,6 +914,7 @@ export function unmaskOpenAiCompletion(
         message: {
           ...msg,
           content: nextContent,
+          ...(typeof msg.refusal === 'string' ? { refusal: unmaskText(msg.refusal, map, nonce) } : {}),
           ...(nextReasoningContent !== undefined ? { reasoning_content: nextReasoningContent } : {}),
           ...(nextReasoning !== undefined ? { reasoning: nextReasoning } : {}),
           ...(msg.reasoning_details !== undefined
@@ -1075,7 +1075,7 @@ export function createUnmaskingTextStream(
 
 /**
  * OpenAI SSE TransformStream that unmasks `__WSL_SECRET_N__` placeholders even when split across
- * multiple SSE `data: {...}` delta chunks (in `delta.content`, `delta.reasoning_content`,
+ * multiple SSE `data: {...}` delta chunks (in `delta.content`, `delta.refusal`, `delta.reasoning_content`,
  * `delta.reasoning`, and `delta.tool_calls[].function.arguments`) using per-field lookahead buffers.
  */
 export function createUnmaskingOpenAiSseStream(
@@ -1096,10 +1096,9 @@ export function createUnmaskingOpenAiSseStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
+  const textFields = ['content', 'refusal', 'reasoning_content', 'reasoning'] as const;
   interface ChoiceUnmaskState {
-    readonly content: StreamingSecretUnmasker;
-    readonly reasoningContent: StreamingSecretUnmasker;
-    readonly reasoning: StreamingSecretUnmasker;
+    readonly text: Partial<Record<typeof textFields[number], StreamingSecretUnmasker>>;
     readonly legacyFnArgs: StreamingSecretUnmasker;
     readonly toolArgs: Map<number, StreamingSecretUnmasker>;
   }
@@ -1110,9 +1109,7 @@ export function createUnmaskingOpenAiSseStream(
     let state = choiceStates.get(choiceIdx);
     if (!state) {
       state = {
-        content: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
-        reasoningContent: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
-        reasoning: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
+        text: {},
         legacyFnArgs: new StreamingSecretUnmasker(map, {
           jsonEscapeReplacement: true,
           expectedNonce: sessionNonce,
@@ -1146,16 +1143,18 @@ export function createUnmaskingOpenAiSseStream(
     return u;
   }
 
+  function flushText(state: ChoiceUnmaskState, delta: Record<string, unknown>) {
+    for (const field of textFields) {
+      const tail = state.text[field]?.flush();
+      if (tail) delta[field] = (typeof delta[field] === 'string' ? delta[field] : '') + tail;
+    }
+  }
+
   function flushPendingDeltas(controller: TransformStreamDefaultController<Uint8Array>): void {
     const flushedChoices: Array<Record<string, unknown>> = [];
     for (const [choiceIdx, state] of choiceStates.entries()) {
       const delta: Record<string, unknown> = {};
-      const c = state.content.flush();
-      if (c) delta.content = c;
-      const rc = state.reasoningContent.flush();
-      if (rc) delta.reasoning_content = rc;
-      const r = state.reasoning.flush();
-      if (r) delta.reasoning = r;
+      flushText(state, delta);
       const lfa = state.legacyFnArgs.flush();
       if (lfa) delta.function_call = { arguments: lfa };
 
@@ -1239,17 +1238,13 @@ export function createUnmaskingOpenAiSseStream(
         const delta = originalDelta ? { ...originalDelta } : null;
 
         if (delta) {
-          if (typeof delta.content === 'string') {
-            delta.content = state.content.push(delta.content);
-          }
-          if (typeof delta.reasoning_content === 'string') {
-            delta.reasoning_content = state.reasoningContent.push(delta.reasoning_content);
+          for (const field of textFields) {
+            if (typeof delta[field] !== 'string') continue;
+            const unmasker = state.text[field] ??= new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce });
+            delta[field] = unmasker.push(delta[field]);
           }
           if (delta.reasoning_details !== undefined) {
             delta.reasoning_details = unmaskJsonValueRecursive(delta.reasoning_details, map, sessionNonce);
-          }
-          if (typeof delta.reasoning === 'string') {
-            delta.reasoning = state.reasoning.push(delta.reasoning);
           }
           if (delta.function_call && typeof delta.function_call === 'object') {
             const fc = { ...(delta.function_call as Record<string, unknown>) };
@@ -1275,9 +1270,6 @@ export function createUnmaskingOpenAiSseStream(
 
         if (finishReason !== null && finishReason !== undefined) {
           anyActiveOutput = true;
-          const flushedContent = state.content.flush();
-          const flushedReasoningContent = state.reasoningContent.flush();
-          const flushedReasoning = state.reasoning.flush();
           const flushedLegacyFnArgs = state.legacyFnArgs.flush();
           const flushedToolMap = new Map<number, string>();
           for (const [idx, u] of state.toolArgs.entries()) {
@@ -1286,15 +1278,7 @@ export function createUnmaskingOpenAiSseStream(
           }
 
           const effectiveDelta: Record<string, unknown> = delta ? { ...delta } : {};
-          if (flushedContent) {
-            effectiveDelta.content = `${typeof effectiveDelta.content === 'string' ? effectiveDelta.content : ''}${flushedContent}`;
-          }
-          if (flushedReasoningContent) {
-            effectiveDelta.reasoning_content = `${typeof effectiveDelta.reasoning_content === 'string' ? effectiveDelta.reasoning_content : ''}${flushedReasoningContent}`;
-          }
-          if (flushedReasoning) {
-            effectiveDelta.reasoning = `${typeof effectiveDelta.reasoning === 'string' ? effectiveDelta.reasoning : ''}${flushedReasoning}`;
-          }
+          flushText(state, effectiveDelta);
           if (flushedLegacyFnArgs) {
             const existingFc =
               effectiveDelta.function_call && typeof effectiveDelta.function_call === 'object'
@@ -1331,7 +1315,7 @@ export function createUnmaskingOpenAiSseStream(
             : choice;
         }
 
-        // Suppress only text the unmasker actually buffered. Refusals, logprobs
+        // Suppress only text the unmasker actually buffered. Logprobs
         // and any future metadata must pass through even while text is held.
         const fields = delta ? Object.keys(delta) : [];
         const isEmptyHeldDelta =

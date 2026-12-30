@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ALL_MODELS, type WiresealModel } from '@wireseal/shared/models';
+import {
+  isNonReasoningPingModel,
+  parseGatewayTestReply,
+  selectCompatiblePingModel,
+} from '@/lib/gateway-test';
+
+const { mockHeaders, mockActor, mockCreds } = vi.hoisted(() => ({
+  mockHeaders: new Headers(),
+  mockActor: { userId: 'demo_user_1', isDemo: true, email: 'demo@wireseal.dev' },
+  mockCreds: [] as Array<{ provider: string; credentialType: string; expiresAt: string | null }>,
+}));
+
+vi.mock('next/headers', () => ({ headers: async () => mockHeaders }));
+vi.mock('@/lib/csrf', () => ({ checkCookieMutationCsrf: async () => null }));
+vi.mock('@/lib/pool-preferences', () => ({ readPoolPreferences: async () => [] }));
+vi.mock('@/lib/runtime-env', () => ({
+  getCloudflareEnv: async () => null,
+  getGatewayServiceBinding: async () => null,
+}));
+vi.mock('@/lib/credentials-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/credentials-store')>();
+  return {
+    ...actual,
+    resolveCredentialActor: async () => mockActor,
+    listUserCredentials: async () => mockCreds,
+    readRuntimeEnvVar: async (name: string) =>
+      name === 'NEXT_PUBLIC_API_BASE_URL' ? 'https://gateway.test' : undefined,
+  };
+});
+
+import { POST as postKey } from '@/app/api/keys/route';
+
+function modelFixture(
+  overrides: Partial<WiresealModel> &
+    Pick<WiresealModel, 'id' | 'name' | 'category' | 'description'>,
+): WiresealModel {
+  const base = ALL_MODELS[0]!;
+  return {
+    ...base,
+    routes: [
+      {
+        provider: 'cloudflare-workers-ai',
+        upstreamModelId: overrides.id,
+        priority: 1,
+        privacyPolicy: 'zdr',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        supportsLogprobs: false,
+        probeTrack: 'track-b-behavioral',
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('First Verified Request empty-completion regression', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('prefers non-reasoning fast models over hybrid reasoning/thinking fast models', () => {
+    const hybrid = modelFixture({
+      id: 'test/hybrid-fast',
+      name: 'Hybrid Thinking Fast',
+      category: 'fast',
+      description: 'Fast model with reasoning mode.',
+    });
+    const plain = modelFixture({
+      id: 'test/plain-fast',
+      name: 'Plain Fast',
+      category: 'fast',
+      description: 'Compact model for quick text extraction and tool calls.',
+    });
+    expect(isNonReasoningPingModel(hybrid)).toBe(false);
+    expect(isNonReasoningPingModel(plain)).toBe(true);
+    expect(selectCompatiblePingModel(['cloudflare-workers-ai'], true, {}, undefined, [hybrid, plain])?.id).toBe(
+      'test/plain-fast',
+    );
+  });
+
+  it('parses string and OpenAI-style text array content while rejecting empty/reasoning-only replies', () => {
+    expect(parseGatewayTestReply({ choices: [{ message: { content: 'Connected.' } }] }).content).toBe(
+      'Connected.',
+    );
+    expect(
+      parseGatewayTestReply({
+        choices: [
+          {
+            message: {
+              content: [
+                { type: 'image_url', image_url: { url: 'https://example.invalid/a.png' } },
+                { type: 'text', text: 'Connected.' },
+              ],
+            },
+          },
+        ],
+      }).content,
+    ).toBe('Connected.');
+    expect(
+      parseGatewayTestReply({
+        choices: [{ message: { content: '', reasoning_content: 'thinking forever' } }],
+      }).content,
+    ).toBeNull();
+    expect(
+      parseGatewayTestReply({
+        choices: [{ message: { content: [{ type: 'text', text: '   ' }] } }],
+      }).content,
+    ).toBeNull();
+  });
+
+  it('sends max_tokens: 512 on firstRequest and transparently retries with 1024 on HTTP 200 empty content', async () => {
+    const calls: Array<{ model: string; max_tokens: number; prompt: string }> = [];
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as {
+        model: string;
+        max_tokens: number;
+        messages: Array<{ content: string }>;
+      };
+      calls.push({
+        model: body.model,
+        max_tokens: body.max_tokens,
+        prompt: body.messages[0]?.content ?? '',
+      });
+      if (calls.length === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: '', reasoning_content: 'spent budget thinking' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Connected.' } }],
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-wireseal-upstream-provider': 'cloudflare',
+            'x-wireseal-model-served': body.model,
+            'x-wireseal-zdr-enforced': 'true',
+          },
+        },
+      );
+    });
+
+    const res = await postKey(
+      new Request('https://wireseal.dev/api/keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ping',
+          firstRequest: true,
+          zdrOnly: false,
+          apiKey: 'wsl_live_test_first_request_key_1234',
+        }),
+      }),
+    );
+
+    const json = (await res.json()) as { connected: boolean; upstreamProvider?: string };
+    expect(res.status).toBe(200);
+    expect(json.connected).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.max_tokens).toBe(512);
+    expect(calls[0]?.prompt).toBe('Reply with exactly: Connected.');
+    expect(calls[1]?.max_tokens).toBe(1024);
+    expect(calls[1]?.model).not.toBe(calls[0]?.model);
+  });
+});

@@ -1663,7 +1663,7 @@ export function KeysConsole({
           ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
           ...(strictTest ? { zdrOnly: true } : {}),
         }),
-      }, { timeoutMs: isFirstRequest ? 15_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
+      }, { timeoutMs: isFirstRequest ? 25_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
       if (controller.signal.aborted) return;
       const data = rawResponseBody ? JSON.parse(rawResponseBody) as GatewayPingState : null;
       if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
@@ -3220,7 +3220,7 @@ export function KeysConsole({
                                   className="min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
                                 >
                                   {pinging ? (
-                                    <span>Running a fast check with your key (&lt;15s)...</span>
+                                    <span>Running a fast check with your key...</span>
                                   ) : pingState.error ? (
                                     <span className="text-failed">{pingState.error}</span>
                                   ) : (

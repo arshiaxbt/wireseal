@@ -3,10 +3,8 @@ import { NextResponse } from 'next/server';
 import { headers } from 'next/headers';
 import { z } from 'zod';
 import {
-  ALL_MODELS,
   bytesToBase64Url,
   fetchBoundedText,
-  getModelById,
   sha256Hex,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -43,7 +41,7 @@ import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
 import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
-import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { parseGatewayTestReply, selectCompatiblePingModel } from '@/lib/gateway-test';
 import {
   API_KEY_SCOPE_PRESETS,
   apikey,
@@ -218,40 +216,9 @@ function isOutputTokenLimitError(
   );
 }
 
-function selectCompatiblePingModel(
-  activeProviderIds: readonly string[],
-  zdrOnly: boolean,
-  scope: ApiKeyMetadata,
-  excludeModelId?: string,
-) {
-  const connectedSet = new Set(activeProviderIds);
-  // Match gateway shorthand resolution. Wildcards and semantic aliases retain their meaning.
-  const allowedModels = scope.allowedModels?.map((id) => getModelById(id)?.id ?? id);
-  const metadata = allowedModels ? { ...scope, allowedModels } : scope;
-  const eligible = ALL_MODELS.filter(
-    (m) =>
-      m.id !== excludeModelId &&
-      isModelAllowedForApiKeyMetadata(metadata, m.id, {
-        isZdr: m.routes.some((r) => r.privacyPolicy === 'zdr'),
-        category: m.category,
-        isFlagship: m.isFlagship === true,
-        isSubagent: m.isSubagent === true,
-      }) &&
-      m.routes.some(
-        (r) => connectedSet.has(r.provider) && (!zdrOnly || r.privacyPolicy === 'zdr'),
-      ),
-  );
-  // Prefer fast non-reasoning models first so test pings never trip reasoning token floors
-  return (
-    eligible.find((m) => m.category === 'fast') ??
-    eligible.find((m) => m.category !== 'reasoning') ??
-    eligible[0]
-  );
-}
-
 const PING_GATEWAY_TIMEOUT_MS = 50_000;
-const PING_FIRST_REQUEST_TIMEOUT_MS = 14_500;
-const FIRST_REQUEST_MAX_TOKENS = 64;
+const PING_FIRST_REQUEST_TIMEOUT_MS = 20_000;
+const FIRST_REQUEST_MAX_TOKENS = DEFAULT_PING_MAX_TOKENS;
 const PING_RECEIPT_TIMEOUT_MS = 750;
 
 function pingCancelled() {
@@ -317,6 +284,7 @@ async function executeGatewayPingCall(options: {
       latencyMs: Math.max(1, Date.now() - startedAt),
       rawJson: {
         content: null,
+        hasEmptyChoice: false,
         error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
       },
     };
@@ -776,12 +744,24 @@ async function handlePost(request: Request) {
       let attempt = await runAttempt(initialModel);
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
-      // Google-only, or Vaaya-only), or upstream rejected the output token limit, transparently retry
-      // preferring a fast non-reasoning model connected to their vault and higher max_tokens when needed.
-      if (!attempt.res.ok) {
+      // Google-only, or Vaaya-only), upstream rejected the output token limit, or a hybrid
+      // reasoning model returned HTTP 200 with empty visible content, transparently retry
+      // with a compatible alternate model and higher token headroom.
+      const emptySuccess = isFirstRequest && attempt.res.ok && attempt.rawJson.hasEmptyChoice;
+      if (!attempt.res.ok || emptySuccess) {
         const errCode = attempt.rawJson.error?.code;
         const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
-        if (
+        if (emptySuccess) {
+          const altModel = selectCompatiblePingModel(
+            activeProviderIds,
+            zdrOnly,
+            pingMetadata,
+            initialModel,
+          );
+          const retryModelId =
+            altModel?.id ?? (initialModel !== 'wireseal/auto' ? 'wireseal/auto' : initialModel);
+          attempt = await runAttempt(retryModelId, RETRY_PING_MAX_TOKENS);
+        } else if (
           tokenLimitErr ||
           errCode === 'user_credential_required' ||
           errCode === 'missing_provider_credential' ||
@@ -797,10 +777,11 @@ async function handlePost(request: Request) {
                 : DEFAULT_PING_MAX_TOKENS;
             attempt = await runAttempt(compatibleModel.id, fallbackMaxTokens);
 
-            // If a reasoning/strict upstream still reports an output-token-limit error, retry once with 1024
+            // If a reasoning/strict upstream still reports an output-token-limit error or returns
+            // empty visible content on HTTP 200, retry once with 1024 tokens on an alternate model.
             if (
-              !attempt.res.ok &&
-              isOutputTokenLimitError(attempt.res.status, attempt.rawJson)
+              (!attempt.res.ok && isOutputTokenLimitError(attempt.res.status, attempt.rawJson)) ||
+              (attempt.res.ok && !attempt.rawJson.content)
             ) {
               const altModel = selectCompatiblePingModel(
                 activeProviderIds,

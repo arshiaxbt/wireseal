@@ -190,24 +190,37 @@ function protocolFrame(frame: Record<string, unknown>, protocol: DoctorProtocol,
 async function validStream(response: Response, protocol: DoctorProtocol, signal: AbortSignal): Promise<boolean> {
   if (!response.body) return false;
   let seen = false;
-  for await (const event of readSseData(response.body, signal, { maxBytes: MAX_BODY_BYTES })) {
-    if (event.trim() === '[DONE]') return protocol === 'chat' && seen;
-    const frame = JSON.parse(event);
-    if (protocol === 'messages' && frame?.type === 'ping' && !frame.error) continue;
-    if (!protocolFrame(frame, protocol, true)) return false;
-    if (protocol === 'messages' && frame.type === 'message_stop') return seen;
-    if (protocol === 'responses' && frame.type === 'response.completed') {
-      return !frame.response || (frame.response.status === 'completed' && !frame.response.error);
+  // Wireseal signs Responses after response.completed, before [DONE]. Give the
+  // trailer the same bounded drain as chat without waiting on a stalled peer.
+  let completed = false;
+  try {
+    for await (const event of readSseData(response.body, signal, {
+      maxBytes: MAX_BODY_BYTES, drainTrailers: () => completed,
+    })) {
+      if (event.trim() === '[DONE]') return completed || (protocol === 'chat' && seen);
+      if (completed) return false;
+      const frame = JSON.parse(event);
+      if (protocol === 'messages' && frame?.type === 'ping' && !frame.error) continue;
+      if (!protocolFrame(frame, protocol, true)) return false;
+      if (protocol === 'messages' && frame.type === 'message_stop') return seen;
+      if (protocol === 'responses' && frame.type === 'response.completed') {
+        if (frame.response && (frame.response.status !== 'completed' || frame.response.error)) return false;
+        completed = true;
+        continue;
+      }
+      if (protocol === 'chat') {
+        // Usage-only chunks have an empty choices array and cannot establish a completion.
+        seen ||= frame.choices.some((choice: { delta?: unknown } | null) =>
+          choice?.delta != null && typeof choice.delta === 'object' && !Array.isArray(choice.delta));
+      } else {
+        seen = true;
+      }
     }
-    if (protocol === 'chat') {
-      // Usage-only chunks have an empty choices array and cannot establish a completion.
-      seen ||= frame.choices.some((choice: { delta?: unknown } | null) =>
-        choice?.delta != null && typeof choice.delta === 'object' && !Array.isArray(choice.delta));
-    } else {
-      seen = true;
-    }
+  } catch (error) {
+    // The probe deadline may expire during the optional trailer drain.
+    if (!completed || !signal.aborted) throw error;
   }
-  return false;
+  return completed;
 }
 
 function doctorRequest(protocol: DoctorProtocol, stream: boolean) {

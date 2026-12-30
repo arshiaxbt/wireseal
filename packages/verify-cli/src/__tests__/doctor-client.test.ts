@@ -383,6 +383,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     ['grok-build', ['{"type":"response.incomplete"}']],
     ['grok-build', ['{"type":"response.incomplete"}', '{"type":"response.completed"}']],
     ['grok-build', ['{"type":"response.cancelled"}', '{"type":"response.completed"}']],
+    ['grok-build', ['{"type":"response.completed"}', '{"type":"error","error":{}}']],
     ['claude-code', ['{"type":"message_start"}', '[DONE]']],
   ] as const)('rejects a partial %s stream without a matching terminal event', async (client, frames) => {
     const result = await runClientDoctor({ client, live: true, apiKey: FAKE_KEY, fetchFn: async (_, init) => {
@@ -392,6 +393,33 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
       });
     } });
     expect(result.checks.find(c => c.id === 'streaming')?.status).toBe('fail');
+  });
+
+  it('lets the gateway finish the Responses receipt trailer after response.completed', async () => {
+    const encoder = new TextEncoder();
+    const cancel = vi.fn();
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (++pulls === 1) {
+          controller.enqueue(encoder.encode('data: {"type":"response.completed"}\n\n'));
+        } else {
+          controller.enqueue(encoder.encode(': receipt\n\ndata: [DONE]\n\n'));
+          controller.close();
+        }
+      },
+      cancel,
+    }, { highWaterMark: 0 });
+    const result = await runClientDoctor({
+      client: 'grok-build', live: true, apiKey: FAKE_KEY,
+      fetchFn: async (_, init) => init?.body && JSON.parse(String(init.body)).stream
+        ? new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
+        : new Response(null, { status: 503 }),
+    });
+    expect(result.checks.find(c => c.id === 'streaming')?.status).toBe('pass');
+    expect(pulls).toBe(2);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(stream.locked).toBe(false);
   });
 
   it.each([

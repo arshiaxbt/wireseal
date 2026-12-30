@@ -101,10 +101,11 @@ it('stops showing a loading state when a fresh server snapshot supersedes a requ
 
 it('resolves uppercase routing suffixes and preserves strict intent on both overlays', async () => {
   feed.mockResolvedValue(Response.json(payload));
-  state.keyModalRequest = { modelId: model.id + ':ZDR:fast' };
+  state.keyModalRequest = { modelId: model.id + ':ZDR:fast:redact' };
   state.proofTargetRequest = { modelId: model.id + ':FAST:ZDR:REDACT' };
   await probe.render();
   expect(directory().keyModalModel?.model.id).toBe(model.id);
+  expect(directory().keyModalModel?.requestedModelId).toBe(model.id + ':ZDR:fast:redact');
   expect(directory().keyModalModel?.requireZdr).toBe(true);
   expect(directory().proofTarget?.modelEntry.model.id).toBe(model.id);
   expect(directory().proofTarget?.requireZdr).toBe(true);

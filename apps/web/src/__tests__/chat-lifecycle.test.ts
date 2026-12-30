@@ -209,8 +209,11 @@ it('keeps a strict selection when the user requests a key from chat', async () =
   chat.params.set('model', 'wireseal/auto-code:ZDR:fast');
   chat.initial = '';
   await probe.render();
+  await act(async () => composer().onToggleModifier('redact'));
   await act(async () => { probe.button(en.chat.getFreeKey)!.props.onClick!(); });
-  expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({ requireZdr: true });
+  expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({
+    requireZdr: true, requestedModelId: 'wireseal/auto-code:ZDR:fast:redact',
+  });
 });
 
 it('does not silently restore a key the user erased from the input', async () => {

@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
       jwks: { keys: [] },
     },
     apiBaseUrl: 'https://gateway.test', modelCount: 0, lastMintedKey: null as string | null,
-    zdrOnly: false, setZdrOnly: vi.fn(),
+    zdrOnly: false, setZdrOnly: vi.fn(), openKeyModal: vi.fn(),
   },
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
@@ -257,6 +257,15 @@ it('treats a malformed tool response as a failed text test', async () => {
   await submit();
   expect(successful()).toBe(false);
   expect(probe.find('children', getDefaultMessages().extras.recovery.tools)).toBeDefined();
+});
+
+it('hands the complete requested route to the key dialog even for a virtual router', async () => {
+  state.params.set('model', 'wireseal/auto-code:redact:ZDR:fast');
+  await probe.render();
+  await act(async () => { probe.find('title', getDefaultMessages().home.getApiKey)!.props.onClick!(); });
+  expect(state.context.openKeyModal.mock.calls[0]?.[1]).toEqual({
+    requireZdr: true, requestedModelId: 'wireseal/auto-code:zdr:fast:redact',
+  });
 });
 
 it('requires a ZDR acknowledgement for a strict browser request', async () => {

@@ -9,7 +9,7 @@ import { en } from '@/lib/i18n/locales/en';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
-  owner: '', pending: false, site: '', strict: false, blocked: false,
+  route: '', owner: '', pending: false, site: '', strict: false, blocked: false,
   save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(),
 }));
 const model = ALL_MODELS.find(m => m.id === 'upstage/solar-mini-4-5-free')!;
@@ -18,7 +18,7 @@ vi.mock('@/components/app-providers', () => ({
     apiBaseUrl: 'https://gateway.test', setLastMintedKey: state.save, turnstileSiteKey: state.site,
     directory: { offlineProviders: [] }, zdrOnly: false, setZdrOnly: state.setZdrOnly,
     keyModalModel: {
-      model, liveAvailable: true, requireZdr: state.strict,
+      model, liveAvailable: true, requireZdr: state.strict, requestedModelId: state.route || undefined,
       offlineRouteKeys: state.blocked
         ? model.routes.filter(r => r.privacyPolicy === 'zdr').map(r => r.provider + ':' + r.upstreamModelId)
         : [],
@@ -47,6 +47,7 @@ const reveal = () => probe.all().some(({ type, props }) => type === 'code' && pr
 beforeEach(() => {
   state.owner = crypto.randomUUID();
   state.strict = false;
+  state.route = '';
   state.blocked = false;
   state.pending = false;
   state.site = '';
@@ -109,6 +110,20 @@ it('lets the user run an explicit model-scoped first call from a new key without
   state.owner = crypto.randomUUID();
   await probe.render();
   expect(probe.find('href', '/verify?receipt=fixture')).toBeUndefined();
+});
+
+it('keeps an alias, redaction and strict routing in the test and Connect handoff', async () => {
+  state.route = 'wireseal/auto-code:ZDR:fast:redact';
+  state.strict = true;
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({ connected: true, zdrEnforced: true }));
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  expect(JSON.parse(String(posts()[1]![1]?.body)).model).toBe(state.route);
+  const connect = probe.find('children', en.extras.activation.connect)!;
+  const target = new URL(String(connect.props.href), 'https://wireseal.test');
+  expect(target.searchParams.get('model')).toBe(state.route);
+  expect(target.searchParams.get('zdr')).toBe('1');
 });
 
 it('cancels the first request without discarding the newly minted key', async () => {

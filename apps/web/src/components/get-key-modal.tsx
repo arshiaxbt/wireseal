@@ -35,6 +35,7 @@ import { EASE_OUT, fadeMotion } from '@/lib/motion';
 import { formatContextLength } from '@/lib/utils';
 import { formatModelUnlockHint, formatProviderShort } from '@/lib/catalog-utils';
 import {
+  parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
@@ -61,7 +62,7 @@ export function GetKeyModal({ onPresenceChange }: OverlayProps = {}) {
     <OverlayPresence onPresenceChange={onPresenceChange}>
       {keyModalModel && (
         <GetKeyModalDialog
-          key={keyModalModel.model.id}
+          key={keyModalModel.requestedModelId ?? keyModalModel.model.id}
           entry={keyModalModel}
           onClose={closeKeyModal}
           reduceMotion={reduceMotion}
@@ -180,8 +181,11 @@ function GetKeyModalDialog({
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
   const unlockHint = formatModelUnlockHint(model);
+  const requestedModelId = entry.requestedModelId || model.id;
+  const effectiveModelId = zdrOnly && !requestedModelId.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr)
+    ? requestedModelId + ':zdr' : requestedModelId;
   const zdrQuerySuffix = zdrOnly ? '&zdr=1' : '';
-  const keysHref = localizePath(zdrOnly ? '/keys?zdr=1' : '/keys', locale);
+  const keysHref = localizePath(`/keys?model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`, locale);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -205,18 +209,13 @@ function GetKeyModalDialog({
   );
   const primaryProviderName = formatProviderShort(effectivePrimaryProvider);
   const providerSetupHref = localizePath(
-    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`,
     locale,
   );
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
-  const effectiveModelId = zdrOnly
-    ? model.id.endsWith(':zdr')
-      ? model.id
-      : `${model.id}:zdr`
-    : model.id;
   const connectHref = localizePath(
-    `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    `/connect?model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`,
     locale,
   );
   const { pingState, pinging, runPing, resetPing } = useKeyPing({
@@ -255,7 +254,7 @@ function GetKeyModalDialog({
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
     const zdrSuffix = zdrOnly ? '&zdr=1' : '';
-    const encoded = encodeURIComponent(model.id);
+    const encoded = encodeURIComponent(requestedModelId);
     const list: Array<{
       readonly provider: 'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter';
       readonly shortName: string;
@@ -289,7 +288,7 @@ function GetKeyModalDialog({
       }
     }
     return list;
-  }, [copy, liveRoutes, model.id, zdrOnly]);
+  }, [copy, liveRoutes, requestedModelId, zdrOnly]);
 
   const unlinkedServingOAuth = React.useMemo(
     () => servingOAuthProviders.filter((opt) => !activeVaultProviders.has(opt.provider)),

@@ -673,7 +673,8 @@ export function DirectoryProvider({
   const keyModalModel = React.useMemo<KeyModalTarget | null>(() => {
     const request = core.keyModalRequest;
     if (!request) return null;
-    const requireZdr = request.requireZdr || parseModelSlugModifiers(request.modelId ?? '').modifiers.zdr;
+    const requestedModelId = request.requestedModelId?.trim() || request.modelId?.trim();
+    const requireZdr = request.requireZdr || requestedModelId?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr);
     let entry: EnrichedModelEntry | undefined;
     if (!request.modelId) {
       const strict = requireZdr || core.zdrOnly;
@@ -683,7 +684,7 @@ export function DirectoryProvider({
         directory.models.find(m => eligible(m).length > 0);
     }
     entry ??= resolveEntry(request.modelId);
-    return entry && requireZdr ? { ...entry, requireZdr } : entry ?? null;
+    return entry ? { ...entry, requireZdr, requestedModelId } : null;
   }, [core.keyModalRequest, core.zdrOnly, directory.models, offlineProviderSet, resolveEntry]);
 
   const proofTarget = React.useMemo<ProofDrawerTarget | null>(() => {

@@ -54,6 +54,7 @@ import {
 import {
   CHAT_STREAM_INTERRUPTED,
   CHAT_CONTEXT_LIMIT,
+  buildChatModelSlug,
   DEFAULT_CHAT_MODIFIERS,
   generateWiresealImage,
   isVirtualRouterModel,
@@ -1143,8 +1144,14 @@ export function ChatWorkspace() {
   function handleOpenMintKeyModal() {
     setKeyError(null);
     setKeyPopoverOpen(false);
+    let requestedModelId = buildChatModelSlug(selectedModelId, modifiers);
+    // Chat sends these flags as headers. The key test carries them in the slug.
+    for (const key of ['zdr', 'redact', 'compact', 'online', 'cache'] as const) {
+      if (modifiers[key] && !selection.some(part => part.modifiers[key])) requestedModelId += ':' + key;
+    }
     openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId, {
       requireZdr: modifiers.zdr,
+      requestedModelId,
     });
   }
 

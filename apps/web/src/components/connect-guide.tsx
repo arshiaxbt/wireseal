@@ -2349,6 +2349,7 @@ export function ConnectGuide() {
   function openSelectedKeyModal() {
     openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId, {
       requireZdr: zdrEnforcedInSnippet,
+      requestedModelId: effectiveModelId,
     });
   }
 

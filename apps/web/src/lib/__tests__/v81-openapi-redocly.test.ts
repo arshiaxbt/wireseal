@@ -83,6 +83,13 @@ function resolveParam(doc: OpenApiDocument, raw: unknown): JsonRecord | undefine
 }
 
 describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () => {
+  it('describes actual receipt write states separately from the boolean storage hint', async () => {
+    const { components } = (await (await getOpenApi()).json()) as OpenApiDocument;
+    expect(components.headers[WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]?.schema)
+      .toEqual({ type: 'string', enum: ['skipped', 'pending', 'confirmed', 'failed'] });
+    expect(components.headers[WIRESEAL_HEADERS.RECEIPT_PERSISTED]?.description).toContain('pending');
+  });
+
   it('distinguishes Zero Data Retention from a training opt-out', async () => {
     const { components } = (await (await getOpenApi()).json()) as OpenApiDocument;
     const parameter = components.parameters.ZdrHeader?.description;
@@ -203,6 +210,7 @@ describe('V8.1 OpenAPI 3.1 Redocly Compliance & Ora.ai 100% API Readiness', () =
       WIRESEAL_HEADERS.WEB_SOURCES,
       WIRESEAL_HEADERS.STRUCTURED_OUTPUT,
       WIRESEAL_HEADERS.RECEIPT_PERSISTED,
+      WIRESEAL_HEADERS.RECEIPT_PERSISTENCE,
     ];
     for (const pathKey of ['/v1/chat/completions', '/v1/responses', '/v1/messages']) {
       const resp200 = (spec.paths[pathKey]?.post?.responses as JsonRecord)?.['200'] as JsonRecord;

@@ -111,6 +111,14 @@ describe('catalog claims and machine parity', () => {
     }
   });
 
+  it('lists the actual storage outcomes in both machine-readable gateway guides', async () => {
+    for (const get of [llms, llmsFull]) {
+      const guide = await (await get()).text();
+      const contract = guide.split('\n').find(line => line.includes('X-Wireseal-Receipt-Persistence'));
+      for (const state of ['pending', 'confirmed', 'failed', 'skipped']) expect.soft(contract).toContain(state);
+    }
+  });
+
   it('separates persistence from signature and inclusion on model detail pages and their mirrors', async () => {
     for (const model of [ALL_MODELS[0]!, MEDIA_MODELS[0]!]) {
       const html = await pageFor(model.id);

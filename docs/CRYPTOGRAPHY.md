@@ -17,7 +17,7 @@ data: [DONE]
 
 The OpenAI-compatible routes use `data: [DONE]`. Anthropic Messages uses `event: message_stop` or a terminal `event: error`. If the source closes without a terminal frame, the gateway can append the comment at EOF. SSE clients that discard comments will miss it. To reproduce the streaming response digest, hash the exact SSE bytes, including the terminal frame and original line endings, excluding the injected receipt comment and its blank line. The summary alone is insufficient for signature verification.
 
-**Persistence.** The default sample rate for ordinary receipts is 1%. Send `X-Wireseal-Persist-Receipt: true` on inference to request storage for lookup and eventual inclusion. Live proofs and qualifying incidents request persistence independently. Storage can finish after the response. Treat `X-Wireseal-Receipt-Persisted` and the stream's `persisted` flag as hints. A 404 can mean a pending write, a missing receipt or expiry. Retry with bounded backoff using the same ID.
+**Persistence.** The default sample rate for ordinary receipts is 1%. Send `X-Wireseal-Persist-Receipt: true` on inference to request storage for lookup and eventual inclusion. Live proofs and qualifying incidents request persistence independently. Storage can finish after the response. `X-Wireseal-Receipt-Persistence` reports `skipped`, `pending`, `confirmed` or `failed`. A confirmed write makes the receipt available for lookup. Check Merkle inclusion separately. Treat `X-Wireseal-Receipt-Persisted` and the stream's `persisted` flag as hints. A 404 can mean a pending write, a missing receipt or expiry. Retry with bounded backoff using the same ID.
 
 ## Signed payload
 

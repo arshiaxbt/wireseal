@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { RECEIPT_STORAGE_GUIDE } from '@/lib/receipt-copy';
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
@@ -141,7 +142,9 @@ export async function GET() {
     '- Multi-Day (7d / 30d) Usage Analytics Dashboard (`/keys` Usage tab & `/api/keys/telemetry?days=7|30`): Durable Object SQLite multi-day rollups (35-day retention) providing daily time series, per-API-key usage, per-model latency & cache breakdown, window totals, and last 50 zero-PII request logs with 1-click receipt verification links.',
     '- Never-Stop Mode (`wireseal/never-stop`, `:never-stop`, `X-Wireseal-Never-Stop`), Inline Chains & Saved Combos: Drop-in cross-provider flagship cascade or peer chain on HTTP 402/429, inline comma-separated chains, and up to ' +
       `${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` presets (${MAX_COMBO_STEPS} steps each), while bare pinned models enforce strict Zero-Silent-Fallback.`,
-    '- Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall: Canonical Ed25519 signature on every response (`X-Wireseal-Signature` on non-streaming JSON or `: wireseal-receipt` SSE trailer on streams; `X-Wireseal-Receipt-Persisted` and `X-Wireseal-Receipt-Persistence` report D1 persistence: 1% default sample, 100% of incidents, or `X-Wireseal-Persist-Receipt: true`), RFC 6962 `tlog-tiles` Merkle compactor running every 15 minutes (up to 500 persisted receipts per batch), Anti-StealC tool-call schema validation, SSRF egress blocking, and fail-closed `:zdr`.',
+    '- For Ed25519 receipt verification, read `X-Wireseal-Signature` on JSON replies or the `: wireseal-receipt` SSE trailer. ' +
+      RECEIPT_STORAGE_GUIDE +
+      ' Read `X-Wireseal-Receipt-Persisted` as a boolean hint. The RFC 6962 C2SP `tlog-tiles` Merkle compactor runs every 15 minutes (up to 500 persisted receipts per batch). The gateway validates tool calls with the Anti-StealC firewall, blocks unsafe egress and fails closed on `:zdr`.',
     '',
     '## Official Zero-Dependency SDKs (Apache-2.0)',
     '- TypeScript / JavaScript SDK (`@wireseal/sdk` v2): `npm install @wireseal/sdk` — zero runtime dependencies (Node >= 20, Cloudflare Workers, Vercel Edge, Deno, Bun, browsers). Exports `createWiresealClient`, `Wireseal`, `buildWiresealModelId`, `parseWiresealHeaders`, and typed methods across the gateway endpoints (`chat.completions`, `responses`, `messages`, `decisions`, `embeddings`, `images.generate`, `audio.speech`, `audio.transcriptions`, `rerank`, `ocr`, `threeD.generate`, `videos.generate`, `models.list`, `receipts.get`, `receipts.verify`, `status`, `observatory`, `incidents`, `account`).',

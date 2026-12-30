@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import {
   getNeverStopChainForModel,
+  parseModelSlugModifiers,
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
@@ -124,7 +125,7 @@ import {
 interface LiveCheckState {
   readonly status: 'checking' | 'verified' | 'error';
   readonly durationMs?: number;
-  readonly receipt?: WiresealReceipt;
+  readonly receipt: WiresealReceipt;
   readonly error?: string;
 }
 
@@ -370,24 +371,17 @@ export function BeamSplitModels() {
     }
     return { allModels, offlineLlmModels };
   }, [directory.models, offlineProviderSet]);
-  const liveMediaModels = React.useMemo(
-    () =>
-      MEDIA_MODELS.filter(
-        (media) =>
-          evaluateMediaModelAvailability(media, { offlineProviders: offlineProviderSet })
-            .liveAvailable,
-      ),
-    [offlineProviderSet],
-  );
-  const offlineMediaModels = React.useMemo(
-    () =>
-      MEDIA_MODELS.filter(
-        (media) =>
-          !evaluateMediaModelAvailability(media, { offlineProviders: offlineProviderSet })
-            .liveAvailable,
-      ),
-    [offlineProviderSet],
-  );
+  const { liveMediaModels, offlineMediaModels, mediaById } = React.useMemo(() => {
+    const liveMediaModels: WiresealMediaModel[] = [];
+    const offlineMediaModels: WiresealMediaModel[] = [];
+    const mediaById = new Map<string, ReturnType<typeof evaluateMediaModelAvailability>>();
+    for (const media of MEDIA_MODELS) {
+      const state = evaluateMediaModelAvailability(media, { offlineProviders: offlineProviderSet });
+      mediaById.set(media.id, state);
+      (state.liveAvailable ? liveMediaModels : offlineMediaModels).push(media);
+    }
+    return { liveMediaModels, offlineMediaModels, mediaById };
+  }, [offlineProviderSet]);
   const defaultModelId = React.useMemo(() => {
     const initialPrimary = allModels.filter((e) => !isNicheLlmEntry(e));
     const firstGroup = groupModelsByBrand(initialPrimary)[0];
@@ -522,7 +516,7 @@ export function BeamSplitModels() {
       const sortParam = params.get('sort')?.trim();
       const dirParam = params.get('dir')?.trim();
       const offlineParam = params.get('offline')?.trim().toLowerCase();
-      const modelParam = params.get('model')?.trim();
+      const { baseModelId: modelParam, modifiers } = parseModelSlugModifiers(params.get('model') ?? '');
       const compareParam = params.get('compare')?.trim();
 
       if (tabParam && VALID_TAB_PARAMS.has(tabParam)) {
@@ -536,7 +530,7 @@ export function BeamSplitModels() {
         setSearchQuery(qParam);
       }
 
-      if (zdrParam === '1' || zdrParam === 'true') {
+      if (modifiers.zdr || zdrParam === '1' || zdrParam === 'true') {
         hasUrlSyncIntentRef.current = true;
         setZdrOnly(true);
       }
@@ -602,11 +596,7 @@ export function BeamSplitModels() {
                 [`media:${matchedMedia.tabGroup}:${mediaBrand}`]: true,
               }));
             }
-            if (
-              !evaluateMediaModelAvailability(matchedMedia, {
-                offlineProviders: offlineProviderSet,
-              }).liveAvailable
-            ) {
+            if (!mediaById.get(matchedMedia.id)?.liveAvailable) {
               setShowOffline(true);
             }
             revealMediaRow(matchedMedia.id);
@@ -637,10 +627,8 @@ export function BeamSplitModels() {
       cancelled = true;
     };
   }, [
-    allModels,
     directory.models,
-    liveMediaModels,
-    offlineProviderSet,
+    mediaById,
     revealMediaRow,
     setActiveModelId,
     setZdrOnly,
@@ -681,6 +669,7 @@ export function BeamSplitModels() {
     if (
       !hasUrlSyncIntentRef.current &&
       !hasFilterOrSearchIntent &&
+      !expandedId &&
       activeModelId === initialActiveModelIdRef.current
     ) {
       return;
@@ -734,13 +723,14 @@ export function BeamSplitModels() {
       url.searchParams.delete('offline');
     }
 
-    if (
-      activeModelId &&
-      category !== 'my-access' &&
-      activeModelId !== initialActiveModelIdRef.current
-    ) {
+    const mediaId = expandedId && mediaById.has(expandedId) ? expandedId : null;
+    if (isMediaTab(category) || (mediaId && trimmedQuery && category === 'all')) {
+      if (mediaId) url.searchParams.set('model', mediaId);
+      else url.searchParams.delete('model');
+    } else if (category !== 'my-access' && activeModelId &&
+      (activeModelId !== initialActiveModelIdRef.current || activeModelId === expandedId)) {
       url.searchParams.set('model', activeModelId);
-    } else if (category === 'my-access') {
+    } else {
       url.searchParams.delete('model');
     }
 
@@ -759,6 +749,8 @@ export function BeamSplitModels() {
     accessFilter,
     activeModelId,
     category,
+    expandedId,
+    mediaById,
     pinnedIds,
     readyNowOnly,
     searchQuery,
@@ -1283,10 +1275,10 @@ export function BeamSplitModels() {
   );
 
   React.useEffect(() => {
-    if (selectedEntry && selectedEntry.model.id !== activeModelId) {
+    if (!activeMediaView && selectedEntry && selectedEntry.model.id !== activeModelId) {
       setActiveModelId(selectedEntry.model.id);
     }
-  }, [selectedEntry, activeModelId, setActiveModelId]);
+  }, [selectedEntry, activeMediaView, activeModelId, setActiveModelId]);
 
   // Keyboard ergonomics: / focuses search, ↑/↓ steps models, Enter opens Get Key modal
   React.useEffect(() => {
@@ -1403,46 +1395,30 @@ export function BeamSplitModels() {
   const handleRunLiveCheck = React.useCallback(
     async (entry: EnrichedModelEntry) => {
       const modelId = entry.model.id;
-      if (!entry.latestReceipt) {
+      const receipt = entry.latestReceipt;
+      if (!receipt) {
         openProofForModel(modelId);
         return;
       }
 
       setSweepingId(modelId);
-      setLiveChecks((prev) => ({ ...prev, [modelId]: { status: 'checking' } }));
+      const checking: LiveCheckState = { status: 'checking', receipt };
+      setLiveChecks((prev) => ({ ...prev, [modelId]: checking }));
+      const finish = (result: LiveCheckState) => {
+        setLiveChecks(prev => prev[modelId] === checking ? { ...prev, [modelId]: result } : prev);
+      };
       if (sweepTimerRef.current !== null) window.clearTimeout(sweepTimerRef.current);
       sweepTimerRef.current = window.setTimeout(() => {
         setSweepingId((prev) => (prev === modelId ? null : prev));
       }, 860);
 
       try {
-        const result = await verifyReceiptInBrowser(entry.latestReceipt, directory.jwks);
-        if (result.ok) {
-          setLiveChecks((prev) => ({
-            ...prev,
-            [modelId]: {
-              status: 'verified',
-              durationMs: result.durationMs,
-              receipt: entry.latestReceipt ?? undefined,
-            },
-          }));
-        } else {
-          setLiveChecks((prev) => ({
-            ...prev,
-            [modelId]: {
-              status: 'error',
-              error: result.reason || 'Signature mismatch',
-            },
-          }));
-        }
+        const result = await verifyReceiptInBrowser(receipt, directory.jwks);
+        finish(result.ok
+          ? { status: 'verified', receipt, durationMs: result.durationMs }
+          : { status: 'error', receipt, error: result.reason || 'Signature mismatch' });
       } catch {
-        setLiveChecks((prev) => ({
-          ...prev,
-          [modelId]: {
-            status: 'error',
-            error: 'Verification unavailable',
-          },
-        }));
+        finish({ status: 'error', receipt, error: 'Verification unavailable' });
       }
     },
     [directory.jwks, openProofForModel],
@@ -1604,7 +1580,8 @@ export function BeamSplitModels() {
     const uniquePools = Array.from(
       new Set(effectiveRoutes.map((r) => formatProviderShort(r.provider))),
     );
-    const checkState = liveChecks[model.id];
+    const check = liveChecks[model.id];
+    const checkState = check?.receipt === entry.latestReceipt ? check : undefined;
     const isSweeping = sweepingId === model.id;
     const isCodeOpen = codeOpenFor === model.id;
     const isSinglePool = uniquePools.length <= 1;
@@ -1905,7 +1882,7 @@ export function BeamSplitModels() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => openProofForModel(model.id, checkState?.receipt)}
+                        onClick={() => openProofForModel(model.id, checkState?.status === 'verified' ? checkState.receipt : undefined)}
                         className="cursor-pointer text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
                       >
                         {t.home.signedReceipt}
@@ -2200,9 +2177,7 @@ export function BeamSplitModels() {
     const { rest } = splitBrandPrefix(media.name);
     const displayName = showBrandIcon ? media.name : rest;
     const brandKey = getModelBrandKey(media.id);
-    const mediaAvailability = evaluateMediaModelAvailability(media, {
-      offlineProviders: offlineProviderSet,
-    });
+    const mediaAvailability = mediaById.get(media.id)!;
     const liveMediaRoutes = mediaAvailability.routes.filter(r => r.live);
     const effectiveMediaRoutes = zdrOnly ? liveMediaRoutes.filter(r => r.privacyPolicy === 'zdr') : liveMediaRoutes;
     const uniqueProviders = [

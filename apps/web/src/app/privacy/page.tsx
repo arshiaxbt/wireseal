@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import { SETUP_ANALYTICS_DISCLOSURE, WIRESEAL_FUNNEL_EVENTS } from '@/lib/analytics';
 import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
@@ -133,11 +134,14 @@ export default function PrivacyPage() {
               <strong className="font-medium text-foreground">Cookieless PostHog analytics.</strong>{' '}
               {SETUP_ANALYTICS_DISCLOSURE} Events omit query strings and credentials and use temporary in-memory IDs.
               Wireseal sets <code>$process_person_profile: false</code> and <code>$ip: null</code>.
-              <details className="mt-1">
-                <summary className="cursor-pointer text-foreground">Event names and endpoints</summary>
+              <MinimalDisclosure
+                compact
+                title="Event names and endpoints"
+                summaryClassName="flex min-h-9 items-center gap-2"
+              >
                 <code className="[overflow-wrap:anywhere]">{WIRESEAL_FUNNEL_EVENTS.join(', ')}</code>
                 <p>US and EU endpoints include us.i.posthog.com and eu.i.posthog.com.</p>
-              </details>
+              </MinimalDisclosure>
             </li>
             <li>
               <strong className="font-medium text-foreground">Retention &amp; Opt-Out:</strong> Clarity session data is governed by Microsoft&apos;s retention schedule (up to 13 months for aggregated telemetry, 30 days for session replays). You may opt out via DNT/GPC headers, script/cookie blockers, or{' '}

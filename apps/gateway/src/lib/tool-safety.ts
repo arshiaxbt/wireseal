@@ -676,13 +676,24 @@ export function createSafeEgressOpenAiSseStream(options: {
 
   type Controller = ReadableStreamDefaultController<Uint8Array>;
 
+  // A validated tool can release hundreds of fragments in one pull. Combine
+  // those writes, but never wait for the next upstream read to flush output.
+  let output = '';
+  function flushOutput(controller: Controller) {
+    if (!output) return;
+    controller.enqueue(encoder.encode(output));
+    output = '';
+  }
+
   function emit(controller: Controller, frame: string) {
     emitted = true;
-    controller.enqueue(encoder.encode(frame + '\n\n'));
+    output += frame + '\n\n';
+    if (output.length >= 16_384) flushOutput(controller);
   }
 
   function emitPayload(controller: Controller, fields: string[], payload: OpenAiSsePayload) {
-    emit(controller, [...fields, 'data: ' + JSON.stringify(payload)].join('\n'));
+    const data = 'data: ' + JSON.stringify(payload);
+    emit(controller, fields.length ? fields.join('\n') + '\n' + data : data);
   }
 
   function errorFrame(controller: Controller, error: OpenAiSsePayload['error']) {
@@ -956,6 +967,7 @@ export function createSafeEgressOpenAiSseStream(options: {
 
   function close(controller: Controller, eof = false) {
     terminal = true;
+    flushOutput(controller);
     // Do not wait on cancellation or another pull to resolve signing metadata.
     finalizeReport();
     if (!eof) void reader.cancel().catch(() => {});
@@ -1000,6 +1012,7 @@ export function createSafeEgressOpenAiSseStream(options: {
               return;
             }
           }
+          flushOutput(controller);
         }
       } catch (err) {
         if (cancelled) return;

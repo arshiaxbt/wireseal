@@ -114,6 +114,42 @@ describe('SSE line endings', () => {
 });
 
 describe('SSE replay and tool safety independent of byte chunking', () => {
+  it('releases validated tool fragments in bounded batches without changing their order', async () => {
+    const body = tool('lookup', '{"city":"') + tool(undefined, '京').repeat(500) + tool(undefined, '"}') + done;
+    const guard = createSafeEgressOpenAiSseStream({
+      source: chunks(body, -1), declaredTools: new Set(['lookup']), receiptId: 'fixture',
+      upstreamModelRequested: 'test', canonicalModelId: 'test',
+    });
+    const reader = guard.readable.getReader();
+    const parts: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      parts.push(new TextDecoder().decode(next.value));
+    }
+    expect(parts.join('')).toBe(body);
+    expect(parts.length).toBeLessThan(10);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(await guard.reportPromise).toMatchObject({ toolCallSafety: 'schema-valid' });
+  });
+
+  it('hashes a burst without expanding one transport read into hundreds of writes or waiting for signing', async () => {
+    const body = welcome + delta({ content: ' é' }).repeat(180) + data({ usage: { completion_tokens: 180 } });
+    let resume!: () => void;
+    const signing = new Promise<void>(resolve => { resume = resolve; });
+    const { readable, telemetryPromise } = createReceiptHashingStream({
+      source: chunks(body + done + welcome, -1), startedAtMs: 1, now: () => 3,
+      signFinalReceipt: async () => { await signing; return null; },
+    });
+    const reader = readable.getReader();
+    const first = await reader.read();
+    resume();
+    expect(first.value?.length).toBe(encoder.encode(body).length);
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(done);
+    expect((await reader.read()).done).toBe(true);
+    expect(await telemetryPromise).toMatchObject({
+      responseSha256: await sha256Hex(body + done), completionTokens: 180, ttftMs: 2,
+    });
+  });
+
   it('replays exact UTF-8 bytes and preserves usage and receipt digests across CRLF splits', async () => {
     const input = (welcome + data({ usage: { prompt_tokens: 7, completion_tokens: 3 } }) + done)
       .replaceAll('\n', '\r\n');

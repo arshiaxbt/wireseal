@@ -27,7 +27,7 @@ import type { AuthenticatedPrincipal } from './auth.js';
 import { releaseQuotaLease, type QuotaRateLimitInfo, type ReleaseQuotaInput } from './quota-do.js';
 import type { RoutedExecutionResult } from './router.js';
 import { getSigningKeyMaterial } from './signing.js';
-import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
+import { IncrementalSseFrameSplitter, type SseFrameChunk } from './sse-frame-splitter.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
 import { extractCachedReadTokens, isTokenCount, type CompatFallback } from './upstreams/types.js';
 
@@ -450,32 +450,43 @@ export function createReceiptHashingStream(options: {
     }
   }
 
-  const emitFrame = async (
-    frameText: string,
-    delimiter: string,
-    controller: ReadableStreamDefaultController<Uint8Array>,
-  ): Promise<void> => {
-    if (cancelled) return;
-    const fullFrame = `${frameText}${delimiter}`;
-    const bytes = encoder.encode(fullFrame);
-    const { event, data, parsed } = parseSseFrame(frameText, ttftMs === null);
-    if (ttftMs === null && hasUsefulStreamDelta(event, parsed)) {
-      ttftMs = Math.max(0, options.now() - ttftOriginMs);
-    }
-    const terminal = inspectSseFrame(event, data, parsed);
+  function hashBytes(text: string): Uint8Array {
+    const bytes = encoder.encode(text);
     bytesStreamed += bytes.byteLength;
-
     hash.update(bytes);
-    if (terminal) {
-      // Seal the terminal frame, then stop pulling. No later bytes can be
-      // forwarded outside the digest, even when they share this read.
-      finished = true;
-      const trailer = await buildTrailerAndSign();
-      if (cancelled) return;
-      if (trailer) controller.enqueue(encoder.encode(trailer));
+    return bytes;
+  }
+
+  async function emitFrames(
+    frames: SseFrameChunk[],
+    controller: ReadableStreamDefaultController<Uint8Array>,
+  ): Promise<void> {
+    // Coalesce only events already in this read. Never hold a delta across
+    // reads or behind the terminal signing/persistence round trip.
+    let batch = '';
+    for (const { frame, delimiter } of frames) {
+      const { event, data, parsed } = parseSseFrame(frame, ttftMs === null);
+      if (ttftMs === null && hasUsefulStreamDelta(event, parsed)) {
+        ttftMs = Math.max(0, options.now() - ttftOriginMs);
+      }
+      if (inspectSseFrame(event, data, parsed)) {
+        if (batch) controller.enqueue(hashBytes(batch));
+        finished = true;
+        const terminal = hashBytes(frame + delimiter);
+        const trailer = await buildTrailerAndSign();
+        if (cancelled) return;
+        if (trailer) controller.enqueue(encoder.encode(trailer));
+        controller.enqueue(terminal);
+        return;
+      }
+      batch += frame + delimiter;
+      if (batch.length >= 16_384) {
+        controller.enqueue(hashBytes(batch));
+        batch = '';
+      }
     }
-    controller.enqueue(bytes);
-  };
+    if (batch) controller.enqueue(hashBytes(batch));
+  }
 
   // Demand-driven pull() backpressure so slow downstream consumers naturally throttle upstream reads
   const guardedReadable = new ReadableStream<Uint8Array>({
@@ -503,7 +514,7 @@ export function createReceiptHashingStream(options: {
             finished = true;
             const tail = frameSplitter.flush() + decoder.decode();
             if (tail.length > 0 && !cancelled) {
-              await emitFrame(tail, '', controller);
+              await emitFrames([{ frame: tail, delimiter: '' }], controller);
             }
             if (!cancelled && !trailerEmitted && options.signFinalReceipt) {
               const trailer = await buildTrailerAndSign();
@@ -527,24 +538,17 @@ export function createReceiptHashingStream(options: {
 
           if (value && value.byteLength > 0) {
             const frames = frameSplitter.push(decoder.decode(value, { stream: true }));
-            let emittedAny = false;
-            for (const { frame, delimiter } of frames) {
-              if (cancelled) return;
-              await emitFrame(frame, delimiter, controller);
-              if (cancelled) return;
-              if (finished) {
-                settleTelemetry();
-                void reader.cancel().catch(() => {});
-                reader.releaseLock();
-                reader = null;
-                controller.close();
-                return;
-              }
-              emittedAny = true;
+            if (!frames.length) continue;
+            await emitFrames(frames, controller);
+            if (cancelled) return;
+            if (finished) {
+              settleTelemetry();
+              void reader.cancel().catch(() => {});
+              reader.releaseLock();
+              reader = null;
+              controller.close();
             }
-            if (emittedAny) {
-              return;
-            }
+            return;
           }
         }
       } catch (err) {

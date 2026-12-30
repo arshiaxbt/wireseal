@@ -26,7 +26,6 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "sync:skills": "vitest run public-skills.test.ts --update",
-    "lint": "tsc --noEmit",
     "cf:build": "node scripts/load-public-wrangler-vars.mjs -- sh -c 'opennextjs-cloudflare build && node scripts/scrub-open-next-env.mjs && node scripts/wrap-open-next-edge-cache.mjs && node scripts/upload-sentry-sourcemaps.mjs'",
     "deploy:staging": "WIRESEAL_WRANGLER_ENV=staging pnpm run cf:build && sh -c 'if [ -f wrangler.staging.local.jsonc ]; then exec wrangler deploy -c wrangler.staging.local.jsonc --env staging; else exec wrangler deploy --env staging; fi'",
     "deploy:prod": "WIRESEAL_WRANGLER_ENV=production WIRESEAL_REQUIRE_PUBLIC_ENV=1 pnpm run cf:build && sh -c 'if [ -f wrangler.production.local.jsonc ]; then exec wrangler deploy -c wrangler.production.local.jsonc --env production; else exec wrangler deploy --env production; fi' && (node ../../scripts/ping-indexnow.mjs || echo \"WARN: IndexNow ping failed (non-fatal)\")"

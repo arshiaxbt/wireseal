@@ -54,8 +54,7 @@
   "scripts": {
     "build": "node scripts/build.mjs && tsc -p tsconfig.build.json --emitDeclarationOnly && node scripts/build.mjs --verify-dts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
-    "lint": "tsc -p tsconfig.json --noEmit"
+    "test": "vitest run"
   },
   "dependencies": {},
   "devDependencies": {

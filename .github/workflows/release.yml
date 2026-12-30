@@ -5,15 +5,10 @@ on:
   push:
     tags:
       - 'v*.*.*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing vX.Y.Z tag (required unless dispatching from that tag)'
-        required: false
-        type: string
+  workflow_dispatch: {}
 
 concurrency:
-  group: release-${{ inputs.tag || github.ref_name }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 permissions:
@@ -29,14 +24,13 @@ jobs:
     steps:
       - name: Resolve lightweight or annotated tag
         id: resolve
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          tag="${INPUT_TAG:-}"
-          if [[ -z "$tag" && "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="${GITHUB_REF#refs/tags/}"
+          if [[ "$GITHUB_REF" != refs/tags/v* ]]; then
+            echo "::error::Select an existing vX.Y.Z release tag. Branches cannot be published."
+            exit 1
           fi
+          tag="${GITHUB_REF#refs/tags/}"
           if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]] || ! git check-ref-format "refs/tags/$tag"; then
             echo "::error::Select an existing vX.Y.Z release tag. Branches cannot be published."
             exit 1
@@ -49,7 +43,7 @@ jobs:
             exit 1
           fi
           sha=$(awk -v ref="$ref" '$2 == ref {tag=$1} $2 == ref "^{}" {commit=$1} END {print commit ? commit : tag}' <<< "$refs")
-          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || ( "$GITHUB_REF" == "$ref" && "$sha" != "$GITHUB_SHA" ) ]]; then
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ || "$sha" != "$GITHUB_SHA" ]]; then
             echo "::error::Release tag is invalid or has moved since this run started."
             exit 1
           fi
@@ -65,7 +59,7 @@ jobs:
       - name: Checkout resolved release commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Verify release checkout
@@ -113,7 +107,7 @@ jobs:
       - name: Checkout resolved release commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Verify release checkout
@@ -180,7 +174,7 @@ jobs:
       - name: Checkout resolved release commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Verify release checkout
@@ -233,7 +227,7 @@ jobs:
       - name: Checkout resolved release commit
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          ref: ${{ needs.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Verify release checkout
@@ -294,7 +288,7 @@ jobs:
     uses: ./.github/workflows/docker.yml
     with:
       release_tag: ${{ needs.resolve.outputs.tag }}
-      release_sha: ${{ needs.resolve.outputs.sha }}
+      release_sha: ${{ github.sha }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

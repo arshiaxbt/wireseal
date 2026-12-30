@@ -152,12 +152,13 @@ rule on every PR.
 2. Make focused changes and add Vitest coverage for new behavior or bug fixes.
 3. Run `pnpm run check:oss && pnpm typecheck && pnpm test && pnpm build`.
 4. Open a Pull Request using the PR template.
-5. On your first PR, our automated CLA assistant will comment with a link to
-   [CLA.md](CLA.md). Reply with a single comment:
+5. To sign our Harmony-1.0 Contributor License Agreement ([CLA.md](CLA.md)),
+   reply on your PR with a single comment:
    ```text
    I have read the CLA Document and I hereby sign the CLA
    ```
-   You retain copyright to your work; signing is only needed once.
+   You retain copyright to your work; signing is only needed once. (Automated
+   first-PR greeting comments are disabled on `pull_request_target`.)
 
 ---
 

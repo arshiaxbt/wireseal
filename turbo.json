@@ -3,7 +3,12 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": [".next/**", ".open-next/**", "dist/**"]
+      "env": ["NEXT_PUBLIC_*", "ENVIRONMENT", "WIRESEAL_WRANGLER_ENV", "TURNSTILE_SITE_KEY", "SENTRY_UPLOAD_SOURCEMAPS"],
+      "outputs": [".next/**", "!.next/cache/**", ".open-next/**", "dist/**"]
+    },
+    "build:standalone": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist-standalone/**"]
     },
     "typecheck": {
       "dependsOn": ["^build"]
@@ -37,9 +42,6 @@
     },
     "@wireseal/cli#test": {
       "dependsOn": ["build"]
-    },
-    "lint": {
-      "dependsOn": ["^lint"]
     },
     "dev": {
       "cache": false,

@@ -3,7 +3,7 @@
 /**
  * Microsoft Clarity Live Insights Reporter (Read-Only)
  *
- * Reads gitignored `/root/freeapi/.env.clarity.local` (`CLARITY_API_TOKEN=...`)
+ * Reads gitignored `.env.clarity.local` (`CLARITY_API_TOKEN=...`)
  * and calls Clarity's Data Export API (`project-live-insights`).
  * Never prints the token. Mind Clarity's 10 requests/day project cap!
  *

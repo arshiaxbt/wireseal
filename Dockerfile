@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Multi-stage self-hosted Wireseal AI Gateway (Node 22 Alpine, non-root, zero node_modules at runtime)
 
-FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS builder
 WORKDIR /workspace
 
 RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
@@ -18,7 +18,7 @@ COPY apps/gateway/package.json apps/gateway/
 COPY apps/verifier/package.json apps/verifier/
 COPY apps/web/package.json apps/web/
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter @wireseal/gateway...
 
 COPY packages/shared packages/shared
 COPY packages/db packages/db

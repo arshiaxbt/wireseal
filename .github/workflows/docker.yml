@@ -13,7 +13,6 @@ on:
       - 'apps/gateway/**'
       - 'packages/shared/**'
       - 'packages/db/**'
-      - 'packages/verify-cli/package.json'
       - '.github/workflows/docker.yml'
   release:
     types: [published]
@@ -47,6 +46,7 @@ env:
 jobs:
   build-and-push:
     name: Build & Push Wireseal
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read

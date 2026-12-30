@@ -9,7 +9,8 @@ concurrency:
   group: indexnow-sync
   cancel-in-progress: true
 
-permissions: read-all
+permissions:
+  contents: read
 
 jobs:
   ping:

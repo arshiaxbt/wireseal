@@ -1,19 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { mkdirSync, statSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const gatewayRoot = path.resolve(__dirname, '..');
-const repoRoot = path.resolve(gatewayRoot, '../..');
 const outDir = path.join(gatewayRoot, 'dist-standalone');
 const shimPath = path.join(gatewayRoot, 'src/__tests__/shims/cloudflare-workers.ts');
-
-// Resolve workspace esbuild without adding an extra runtime dependency to @wireseal/gateway
-const reqFromVerify = createRequire(path.join(repoRoot, 'packages/verify-cli/package.json'));
-const esbuild = reqFromVerify('esbuild');
 
 mkdirSync(outDir, { recursive: true });
 

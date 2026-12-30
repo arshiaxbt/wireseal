@@ -15,7 +15,7 @@ function scratch(t) {
   return dir;
 }
 
-test('manual and push releases resolve lightweight and annotated tags, never branch HEAD', (t) => {
+test('manual and push releases resolve lightweight and annotated tags strictly from github.ref, never branch HEAD', (t) => {
   const root = scratch(t);
   const cwd = join(root, 'fixture.git');
   const git = (...args) =>
@@ -30,16 +30,18 @@ test('manual and push releases resolve lightweight and annotated tags, never bra
   git('tag', '-a', 'v1.0.1-rc.1', '-m', 'candidate');
   git('commit', '-qm', 'later', '--allow-empty');
 
+  assert.doesNotMatch(release, /inputs\.tag/);
+  assert.match(release, /workflow_dispatch:\s*\{\}/);
+
   // Run the actual resolver against local refs without contacting GitHub.
   const script = release.match(/id: resolve[\s\S]*?run: \|\n((?: {10}.*\n)+)/)[1];
-  function resolve(tag, ref = 'refs/heads/main', eventSha = git('rev-parse', 'HEAD')) {
+  function resolve(ref = 'refs/heads/main', eventSha = git('rev-parse', 'HEAD')) {
     const outputs = join(root, 'outputs');
     const result = spawnSync('bash', ['-c', script], {
       cwd,
       encoding: 'utf8',
       env: {
         PATH: process.env.PATH,
-        INPUT_TAG: tag,
         GITHUB_REF: ref,
         GITHUB_SHA: eventSha,
         GITHUB_SERVER_URL: root,
@@ -49,34 +51,32 @@ test('manual and push releases resolve lightweight and annotated tags, never bra
       },
     });
     if (result.status === 0) {
-      assert.equal(read(outputs), `tag=${tag || ref.slice('refs/tags/'.length)}\nsha=${sha}\n`);
+      assert.equal(read(outputs), `tag=${ref.slice('refs/tags/'.length)}\nsha=${sha}\n`);
       rmSync(outputs);
     }
     return result;
   }
   for (const tag of ['v1.0.0', 'v1.0.1-rc.1']) {
-    for (const result of [resolve(tag), resolve('', 'refs/tags/' + tag, sha)]) {
-      assert.equal(result.status, 0, result.stderr);
-    }
+    const result = resolve('refs/tags/' + tag, sha);
+    assert.equal(result.status, 0, result.stderr);
   }
   for (const result of [
-    resolve(''),
-    resolve('main'),
-    resolve('v9.9.9'),
-    resolve('', 'refs/tags/v1.0.0'),
+    resolve('refs/heads/main', sha),
+    resolve('refs/tags/v9.9.9', sha),
+    resolve('refs/tags/v1.0.0'),
   ]) {
     assert.equal(result.status, 1);
     assert.match(result.stdout, /::error::/);
   }
 });
 
-test('release jobs use the resolved commit, including the reusable Docker build', () => {
+test('release jobs use github.sha directly, including the reusable Docker build', () => {
   for (const job of ['verify', 'publish-npm', 'publish-pypi', 'github-release']) {
     const body = release.split(`\n  ${job}:\n`)[1].split(/\n  [a-z-]+:\n/)[0];
-    assert.ok(body.includes('ref: ${{ needs.resolve.outputs.sha }}'), job);
+    assert.ok(body.includes('ref: ${{ github.sha }}'), job);
   }
   assert.ok(release.includes('uses: ./.github/workflows/docker.yml'));
-  assert.ok(release.includes('release_sha: ${{ needs.resolve.outputs.sha }}'));
+  assert.ok(release.includes('release_sha: ${{ github.sha }}'));
   assert.ok(release.includes('release_tag: ${{ needs.resolve.outputs.tag }}'));
   const docker = read('.github/workflows/docker.yml');
   assert.ok(docker.includes('workflow_call:'));
@@ -163,23 +163,21 @@ test('self-hosting defaults and contribution links stay usable', () => {
   }
 });
 
-test('docker latest tagging, canary observatory checks, synthetic MCP Apps, and DeepSource test globs stay aligned', () => {
+test('docker latest tagging, consolidated synthetic observatory/log-verify/MCP Apps, and DeepSource test globs stay aligned', () => {
   const docker = read('.github/workflows/docker.yml');
-  for (const p of ['pnpm-lock.yaml', 'pnpm-workspace.yaml', 'packages/verify-cli/package.json']) {
+  for (const p of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
     assert.ok(docker.includes(`'${p}'`), `docker.yml missing path ${p}`);
   }
   assert.ok(docker.includes("type=raw,value=latest,enable=${{ steps.revision.outputs.tag_latest == 'true' }}"));
 
   const verifyCliPkg = JSON.parse(read('packages/verify-cli/package.json'));
-  const canary = read('.github/workflows/live-canary.yml');
-  assert.ok(
-    canary.includes(`wireseal-verify@${verifyCliPkg.version}`),
-    `live-canary.yml should pin wireseal-verify@${verifyCliPkg.version}`,
-  );
-  assert.ok(!canary.includes('wireseal-verify@4.4.0'));
-  assert.ok(canary.includes('d.generated_at') && canary.includes('d.summary') && canary.includes('d.providers.length === 0'));
-
   const uptime = read('.github/workflows/synthetic-uptime.yml');
+  assert.ok(
+    uptime.includes(`wireseal-verify@${verifyCliPkg.version}`),
+    `synthetic-uptime.yml should pin wireseal-verify@${verifyCliPkg.version}`,
+  );
+  assert.ok(!uptime.includes('wireseal-verify@4.4.0'));
+  assert.ok(uptime.includes('d.generated_at') && uptime.includes('d.summary') && uptime.includes('d.providers.length === 0'));
   for (const uri of [
     'ui://wireseal/model-picker',
     'ui://wireseal/receipt-verifier',

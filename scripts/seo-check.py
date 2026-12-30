@@ -3,8 +3,8 @@
 """Live Google Search Console + Bing Webmaster telemetry helper.
 
 Reads gitignored credentials from:
-  - /root/freeapi/.env.gsc.json.local (Google Cloud Service Account JSON)
-  - /root/freeapi/.env.seo.local (BING_WEBMASTER_API_KEY)
+  - .env.gsc.json.local (Google Cloud Service Account JSON)
+  - .env.seo.local (BING_WEBMASTER_API_KEY)
 Never prints secrets.
 """
 from __future__ import annotations

@@ -23,6 +23,7 @@ concurrency:
 jobs:
   scan:
     name: Scan All Zero-Card Provider Catalogs (Internal)
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     permissions:
       contents: read

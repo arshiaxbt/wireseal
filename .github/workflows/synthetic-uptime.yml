@@ -16,6 +16,7 @@ permissions:
 jobs:
   probe:
     name: Multi-Endpoint Live Synthetic Probe
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
       - name: Run synthetic checks across Portal, Gateway, Sandbox, Merkle & Railway
@@ -24,12 +25,41 @@ jobs:
           node - <<'EOF'
           const ENDPOINTS = [
             {
-              name: 'Portal Edge (wireseal.dev)',
+              name: 'Portal Edge & SSR HTML (wireseal.dev)',
               url: 'https://wireseal.dev/',
+              headers: { Accept: 'text/html' },
               check: async (res) => {
                 const csp = res.headers.get('content-security-policy') || '';
                 if (!csp.includes('static.cloudflareinsights.com')) {
                   return 'Missing Cloudflare Web Analytics CSP allowlist';
+                }
+                const html = await res.text();
+                return /<html/i.test(html) ? null : 'Missing <html> root element in SSR response';
+              },
+            },
+            {
+              name: 'Portal Accept: text/markdown Negotiation',
+              url: 'https://wireseal.dev/',
+              headers: { Accept: 'text/markdown' },
+              check: async (res) => {
+                const ct = res.headers.get('content-type') || '';
+                return ct.toLowerCase().includes('text/markdown')
+                  ? null
+                  : `Expected text/markdown content-type, got "${ct}"`;
+              },
+            },
+            {
+              name: 'Gateway Observatory (api.wireseal.dev/v1/observatory)',
+              url: 'https://api.wireseal.dev/v1/observatory',
+              check: async (res) => {
+                const d = await res.json();
+                if (!d || typeof d !== 'object' || Array.isArray(d) ||
+                    typeof d.generated_at !== 'string' || !d.generated_at.trim() ||
+                    Number.isNaN(Date.parse(d.generated_at)) ||
+                    !d.summary || typeof d.summary !== 'object' || Array.isArray(d.summary) ||
+                    typeof d.summary.total_providers !== 'number' || d.summary.total_providers <= 0 ||
+                    !Array.isArray(d.providers) || d.providers.length === 0) {
+                  return 'Invalid or empty Observatory snapshot';
                 }
                 return null;
               },
@@ -296,6 +326,21 @@ jobs:
             }
           })();
           EOF
+
+      - name: Check 6-hour Merkle log verification gate
+        id: log_verify_gate
+        run: |
+          HOUR=$(date -u +%H)
+          MIN=$(date -u +%M)
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ $((10#$HOUR % 6)) -eq 0 ] && [ $((10#$MIN)) -lt 30 ]; }; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify live C2SP Merkle transparency log (6h cadence or manual)
+        if: steps.log_verify_gate.outputs.run == 'true'
+        run: timeout 120s npx --yes wireseal-verify@4.6.0 log-verify --api https://api.wireseal.dev
 
       - name: Manage uptime alert issue on failure or recovery
         if: always()

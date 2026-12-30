@@ -9,6 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -21,10 +22,10 @@ const assetsDir = path.join(repoRoot, 'docs', 'assets');
 const require = createRequire(import.meta.url);
 
 const playwrightCoreCandidates = [
-  '/root/workspace/node_modules/playwright-core',
-  '/root/job/karchin/node_modules/playwright-core',
+  process.env.PLAYWRIGHT_CORE_PATH,
+  path.join(repoRoot, '.github', 'ci-e2e', 'node_modules', 'playwright-core'),
   'playwright-core',
-];
+].filter(Boolean);
 
 let playwrightCore = null;
 for (const candidate of playwrightCoreCandidates) {
@@ -36,10 +37,29 @@ for (const candidate of playwrightCoreCandidates) {
   }
 }
 if (!playwrightCore) {
-  throw new Error('playwright-core not found on host.');
+  throw new Error('playwright-core not found. Set PLAYWRIGHT_CORE_PATH or install .github/ci-e2e.');
 }
 
-const CHROMIUM_EXECUTABLE = '/root/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome';
+function findChromiumExecutable() {
+  if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE && existsSync(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE)) {
+    return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE;
+  }
+  const browsersRoot = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), '.cache', 'ms-playwright');
+  if (existsSync(browsersRoot)) {
+    const dirs = readdirSync(browsersRoot)
+      .filter((name) => name.startsWith('chromium-'))
+      .sort((a, b) => Number(b.slice('chromium-'.length)) - Number(a.slice('chromium-'.length)));
+    for (const dir of dirs) {
+      for (const sub of ['chrome-linux64/chrome', 'chrome-linux/chrome']) {
+        const candidate = path.join(browsersRoot, dir, sub);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  return undefined;
+}
+
+const CHROMIUM_EXECUTABLE = findChromiumExecutable();
 
 const GEIST_FONT_LINK = `<link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1277,13 +1297,6 @@ async function main() {
     console.log('[3/5] Rendering authentic live-canvas 1280x640 social preview & 1200x630 web OG image...');
     const liveCardBaseUrl = (process.env.WIRESEAL_PREVIEW_BASE_URL || 'https://wireseal.dev').replace(/\/+$/, '');
     const socialSpecs = [
-      {
-        width: 1280,
-        height: 640,
-        out: path.join(assetsDir, 'social-preview.png'),
-        pill: 'Open-Source · 0% BYOK',
-        footerRight: 'github.com/arshiaxbt/wireseal',
-      },
       {
         width: 1200,
         height: 630,

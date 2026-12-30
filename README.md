@@ -232,11 +232,11 @@ Connect directly over Streamable HTTP (`https://api.wireseal.dev/mcp` · OAuth 2
   <a href="https://m8ven.ai/mcp/arshiaxbt-wireseal-hdaz6v?s=readme&mp=tqp500._m_97LcEXvbfijf5s5MGpy"><img alt="M8ven Score" src="https://m8ven.ai/badge/mcp/arshiaxbt-wireseal-hdaz6v?v=a276d26d4b574d726ec652242d6b5278"></a>
   <a href="https://mcprush.com/to/wireseal-verified-free-ai-gateway-mcp?ref=badge"><img alt="Wireseal on mcprush" src="https://mcprush.com/badge/wireseal-verified-free-ai-gateway-mcp/score.svg"></a>
   <a href="https://mcpservers.org/servers/arshiaxbt/wireseal"><img alt="Listed on mcpservers.org" src="https://mcpservers.org/badge.svg"></a>
-  <a href="https://glama.ai/mcp/servers/arshiaxbt/wireseal"><img alt="Listed on Glama" src="https://img.shields.io/badge/MCP-Listed%20on%20Glama-18181B?style=flat-square"></a>
   <a href="https://www.tensorblock.co/mcp/servers/github-arshiaxbt-wireseal-8ccce542"><img src="https://mcp-index.tensorblock.co/v1/servers/github-arshiaxbt-wireseal-8ccce542/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/assets/terminal-verify-light-static.png">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/terminal-verify-dark-static.png">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-verify-dark.gif" type="image/gif">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/terminal-verify-light.gif" type="image/gif">

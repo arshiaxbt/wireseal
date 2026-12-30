@@ -68,6 +68,8 @@ export async function seedApiKeyInKv(
     revokedAt: overrides.revokedAt ?? null,
     expiresAt: overrides.expiresAt ?? null,
     rateLimitMax: overrides.rateLimitMax ?? null,
+    ...(overrides.rateLimitRpd !== undefined ? { rateLimitRpd: overrides.rateLimitRpd } : {}),
+    ...(overrides.rateLimitTpd !== undefined ? { rateLimitTpd: overrides.rateLimitTpd } : {}),
     zdrOnly: overrides.zdrOnly ?? false,
     ...(overrides.scopePreset !== undefined ? { scopePreset: overrides.scopePreset } : {}),
     ...(overrides.allowedModels !== undefined ? { allowedModels: overrides.allowedModels } : {}),

@@ -100,10 +100,11 @@ async function setup(
   options: CreateGatewayAppOptions = {},
   providers: UpstreamProviderId[] = ['openrouter'],
   sampleRate = '0',
+  rateLimitTpd?: number,
 ) {
   const kv = new MockKVNamespace();
   const apiKey = 'wsl_live_audit6a_routes_fixture';
-  await seedApiKeyInKv(kv, apiKey, { id: 'key_audit6a', userId: 'user_audit6a' });
+  await seedApiKeyInKv(kv, apiKey, { id: 'key_audit6a', userId: 'user_audit6a', rateLimitTpd });
   const env = createBaseTestEnv({
     GATEWAY_KV: kv,
     RECEIPT_STORE_DRIVER: 'memory',
@@ -168,6 +169,33 @@ async function setup(
 }
 
 describe('Request-wide fallback policy', () => {
+  it.each([
+    ['/v1/chat/completions', chat],
+    ['/v1/responses', { input: 'hi', model: primary }],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/messages/count_tokens', chat],
+    ['/v1/decisions', decision],
+    ['/mcp', tool('wireseal_delegate_subtask', { prompt: 'hi', model: primary })],
+  ] as const)('does not replace a durable daily budget with an empty isolate on %s', async (path, body) => {
+    const { post, trackLeases, fetchImpl } = await setup({}, ['openrouter'], '0', 100_000);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const quota = trackLeases();
+    const failure = new Error('Network connection lost.');
+    quota.acquire.mockRejectedValue(failure);
+    quota.acquireWithCooldowns.mockRejectedValue(failure);
+    const res = await post(path, body);
+    if (path === '/mcp') {
+      expect(await res.json()).toMatchObject({ result: { isError: true, structuredContent: {
+        status: 503, code: 'quota_coordinator_unavailable',
+      } } });
+    } else {
+      expect(res.status).toBe(503);
+      expect(res.headers.get('Retry-After')).toBe('1');
+      expect(await res.json()).toMatchObject({ error: { code: 'quota_coordinator_unavailable' } });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   const model = 'google/gemma-4-26b-a4b-it:free';
   const options = { model: model + ':never-stop:fast', provider: {
     order: ['vaaya', 'openrouter'], allow_fallbacks: true,

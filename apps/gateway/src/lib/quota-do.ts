@@ -343,6 +343,11 @@ function isUserOwnedQuotaSource(quotaSource: QuotaSource): boolean {
   );
 }
 
+function hasKeyDayBudget(input: AcquireQuotaInput): boolean {
+  return Boolean(input.apiKeyId) && isUserOwnedQuotaSource(input.quotaSource ?? 'sandbox') &&
+    (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+}
+
 function resolveLimits(
   env: GatewayBindings,
   quotaSource: QuotaSource,
@@ -2117,10 +2122,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const minute = minuteBucket(nowMs);
     const limits = resolveLimits(this.env, quotaSource, input.limits);
 
-    const usePerKeyDailyBudget =
-      Boolean(input.apiKeyId) &&
-      isUserOwnedQuotaSource(quotaSource) &&
-      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+    const usePerKeyDailyBudget = hasKeyDayBudget(input);
 
     if (usePerKeyDailyBudget) this.loadCappedLeases(nowMs, day);
 
@@ -3833,10 +3835,7 @@ export class FallbackInMemoryQuotaLimiter {
     const keyMinKey = input.apiKeyId ? `key:${input.apiKeyId}:${minute}` : null;
     const userDayKey = `${input.userId}:${day}`;
     const keyDayKey = input.apiKeyId ? `${input.userId}:${input.apiKeyId}:${day}` : null;
-    const usePerKeyDailyBudget =
-      Boolean(keyDayKey) &&
-      isUserOwnedQuotaSource(quotaSource) &&
-      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+    const usePerKeyDailyBudget = hasKeyDayBudget(input);
     const userRpmUsed = this.userMinuteReq.get(minKey) ?? 0;
     const keyRpmUsed = keyMinKey ? (this.userMinuteReq.get(keyMinKey) ?? 0) : 0;
     const accountRpmCap = Math.max(limits.rpm, resolveLimits(env, quotaSource).rpm);
@@ -4897,6 +4896,18 @@ export class FallbackInMemoryQuotaLimiter {
 
 const defaultFallbackLimiter = new FallbackInMemoryQuotaLimiter();
 
+export class QuotaCoordinatorUnavailableError extends Error {
+  readonly code = 'quota_coordinator_unavailable';
+}
+
+function admissionFallback(env: GatewayBindings, input: AcquireQuotaInput) {
+  // An isolate cannot account for reservations already accepted by a configured DO.
+  if (env.QUOTA_DO && hasKeyDayBudget(input)) {
+    throw new QuotaCoordinatorUnavailableError('Daily key budget temporarily unavailable. Retry shortly.');
+  }
+  return defaultFallbackLimiter;
+}
+
 export function resetFallbackQuotaLimiterForTests(): void {
   defaultFallbackLimiter.reset();
 }
@@ -4905,6 +4916,25 @@ function getShardedUserStub(env: GatewayBindings, userId: string) {
   if (!env.QUOTA_DO) return null;
   const shardKey = userId.trim() || 'anonymous';
   return env.QUOTA_DO.get(env.QUOTA_DO.idFromName(shardKey));
+}
+
+async function quotaPost(
+  stub: NonNullable<ReturnType<typeof getShardedUserStub>>, path: string, input: unknown,
+): Promise<Response> {
+  const response = await stub.fetch(`https://quota-do/${path}`, {
+    method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const { status } = response;
+  // Older deployments expose only the separate operations.
+  if (status === 404 && (path === 'acquire-with-cooldowns' || path === 'release-and-record')) return response;
+  if ((status >= 300 && status < 400) || !response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw Object.assign(new QuotaCoordinatorUnavailableError('Quota service temporarily unavailable.'), {
+      overloaded: status === 429, retryable: status >= 500,
+    });
+  }
+  return response;
 }
 
 export function isTransientDurableObjectError(err: unknown): boolean {
@@ -4981,14 +5011,10 @@ export async function acquireQuotaLease(
       if (typeof stub.acquire === 'function') {
         return (await stub.acquire(attempt)) as AcquireQuotaResult;
       }
-      const response = await stub.fetch('https://quota-do/acquire', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(attempt),
-      });
+      const response = await quotaPost(stub, 'acquire', attempt);
       return (await response.json()) as AcquireQuotaResult;
     },
-    () => defaultFallbackLimiter.acquire(env, input),
+    () => admissionFallback(env, input).acquire(env, input),
   );
 }
 
@@ -5005,11 +5031,7 @@ export async function acquireQuotaWithCooldowns(
       if (typeof stub.acquireWithCooldowns === 'function') {
         return (await stub.acquireWithCooldowns(attempt)) as AcquireWithCooldownsResult;
       }
-      const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(attempt),
-      });
+      const response = await quotaPost(stub, 'acquire-with-cooldowns', attempt);
       if (response.status === 404) {
         void response.body?.cancel().catch(() => {});
         // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
@@ -5021,7 +5043,7 @@ export async function acquireQuotaWithCooldowns(
       }
       return (await response.json()) as AcquireWithCooldownsResult;
     },
-    () => defaultFallbackLimiter.acquireWithCooldowns(env, input),
+    () => admissionFallback(env, input).acquireWithCooldowns(env, input),
   );
 }
 
@@ -5037,11 +5059,7 @@ export async function releaseQuotaAndRecordCall(
       if (typeof stub.releaseAndRecordCall === 'function') {
         return (await stub.releaseAndRecordCall(input)) as ReleaseAndRecordCallResult;
       }
-      const response = await stub.fetch('https://quota-do/release-and-record', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'release-and-record', input);
       if (response.status === 404) {
         void response.body?.cancel().catch(() => {});
         const { leaseId, actualTokens, ...usage } = input;
@@ -5075,11 +5093,7 @@ export async function releaseQuotaLease(
       if (typeof stub.release === 'function') {
         return (await stub.release(input)) as ReleaseQuotaResult;
       }
-      const response = await stub.fetch('https://quota-do/release', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'release', input);
       return (await response.json()) as ReleaseQuotaResult;
     },
     () => defaultFallbackLimiter.release(input),
@@ -5098,11 +5112,7 @@ export async function setProviderCooldown(
       if (typeof stub.setCooldown === 'function') {
         return (await stub.setCooldown(input)) as CooldownRecord;
       }
-      const response = await stub.fetch('https://quota-do/cooldown/set', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'cooldown/set', input);
       return (await response.json()) as CooldownRecord;
     },
     () => defaultFallbackLimiter.setCooldown(input),
@@ -5120,11 +5130,7 @@ export async function clearProviderCooldown(
   if (typeof stub.clearCooldown === 'function') {
     return (await stub.clearCooldown(input)) as ClearCooldownResult;
   }
-  const response = await stub.fetch('https://quota-do/cooldown/clear', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
+  const response = await quotaPost(stub, 'cooldown/clear', input);
   return (await response.json()) as ClearCooldownResult;
 }
 
@@ -5140,11 +5146,7 @@ export async function getActiveProviderCooldowns(
       if (typeof stub.getActiveCooldowns === 'function') {
         return (await stub.getActiveCooldowns(input)) as CooldownRecord[];
       }
-      const response = await stub.fetch('https://quota-do/cooldown/list', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'cooldown/list', input);
       return (await response.json()) as CooldownRecord[];
     },
     () => defaultFallbackLimiter.getActiveCooldowns(input),
@@ -5162,11 +5164,7 @@ export async function recordUserCompletedCall(
   if (typeof stub.recordCompletedCall === 'function') {
     return (await stub.recordCompletedCall(input)) as UserDailyTelemetry;
   }
-  const response = await stub.fetch('https://quota-do/telemetry/record', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
+  const response = await quotaPost(stub, 'telemetry/record', input);
   return (await response.json()) as UserDailyTelemetry;
 }
 
@@ -5182,11 +5180,7 @@ export async function getUserDailyTelemetry(
       if (typeof stub.getDailyTelemetry === 'function') {
         return (await stub.getDailyTelemetry(input)) as UserDailyTelemetry;
       }
-      const response = await stub.fetch('https://quota-do/telemetry/get', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'telemetry/get', input);
       return (await response.json()) as UserDailyTelemetry;
     },
     () => defaultFallbackLimiter.getDailyTelemetry(input),

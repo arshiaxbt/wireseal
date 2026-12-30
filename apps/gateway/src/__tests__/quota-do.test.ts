@@ -644,6 +644,23 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     }
   });
 
+  it.each([[307, 1], [429, 1], [503, 2]])('does not trust an HTTP %i quota reply or reset a capped budget', async (status, attempts) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ allowed: true }, { status }));
+      const env = createBaseTestEnv({ QUOTA_DO: { idFromName: name => name, get: () => ({ fetch: send }) } });
+      await expect(acquireQuotaLease(env, {
+        modelId: 'm', userId: 'daily', apiKeyId: 'limited', quotaSource: 'byok',
+        limits: { rpd: 2 }, estimatedTokens: 10,
+      })).rejects.toMatchObject({ code: 'quota_coordinator_unavailable' });
+      expect(send).toHaveBeenCalledTimes(attempts);
+      expect(send.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
+      expect(new Set(send.mock.calls.map(([, init]) => init?.body)).size).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('keeps the first late reconciliation for an unknown lease and ignores a repeated release', async () => {
     const { state } = createSqliteDoState();
     const coordinator = new QuotaCoordinatorDO(state, createBaseTestEnv());

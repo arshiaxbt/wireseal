@@ -397,6 +397,10 @@ jobs:
                 });
               }
             } else if (existing) {
+              const awaitingLogVerify =
+                (existing.body || '').includes('C2SP Merkle transparency log-verify') &&
+                process.env.LOG_VERIFY_OUTCOME !== 'success';
+              if (awaitingLogVerify) return;
               const table = results
                 .map((r) => `- **${r.name}**: PASS (${r.latencyMs}ms)`)
                 .join('\n');

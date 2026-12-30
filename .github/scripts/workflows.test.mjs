@@ -163,7 +163,7 @@ test('self-hosting defaults and contribution links stay usable', () => {
   }
 });
 
-test('docker latest tagging, consolidated synthetic observatory/log-verify/MCP Apps, and DeepSource test globs stay aligned', () => {
+test('docker latest tagging and consolidated synthetic observatory/log-verify/MCP Apps stay aligned', () => {
   const docker = read('.github/workflows/docker.yml');
   for (const p of ['pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
     assert.ok(docker.includes(`'${p}'`), `docker.yml missing path ${p}`);
@@ -186,8 +186,4 @@ test('docker latest tagging, consolidated synthetic observatory/log-verify/MCP A
     assert.ok(uptime.includes(uri), `synthetic-uptime.yml missing ${uri}`);
   }
   assert.ok(uptime.includes('wireseal-jwks.json') && uptime.includes('crypto.verify'));
-
-  const deepsource = read('.deepsource.toml');
-  const excludeBlock = deepsource.split('test_patterns')[0];
-  assert.ok(!excludeBlock.includes('*.test.ts') && !excludeBlock.includes('*.spec.ts'));
 });

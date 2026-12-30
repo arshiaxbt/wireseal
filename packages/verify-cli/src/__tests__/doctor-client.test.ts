@@ -155,7 +155,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
 
   it.each([
     'missing', 'malformed', 'id', 'request', 'response', 'privacy', 'header', 'unrelated-422', 'zdr-422',
-    'application-error', 'sse-error', 'sse-empty', 'sse-privacy',
+    'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy',
   ])(
     'reports only evidence from the current live probe (%s)', async mode => {
       const { jwks, cpNote, receipt } = await makeFixture({
@@ -177,6 +177,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           }, { status: 422 });
           if (JSON.parse(String(init?.body)).stream) {
             const body = mode === 'sse-error' ? 'data: {"type":"error"}\n\n' :
+              mode === 'sse-ping' ? 'data: {"type":"ping"}\n\n' :
               mode === 'sse-empty' ? ': keep-alive\n\n' : 'data: {"type":"message_start"}\n\n';
             return new Response(body, {
               headers: { 'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'sse-privacy') },
@@ -208,22 +209,31 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
   );
 
   it.each([
-    ['opencode', { choices: [{ message: { content: 'ok' } }] }, { choices: [{ delta: { content: 'ok' } }] }],
-    ['grok-build', { object: 'response', status: 'completed', output: [] }, { type: 'response.completed' }],
-  ] as const)('recognizes %s completions and SSE without claiming a tool invocation', async (client, body, frame) => {
+    ['opencode', { choices: [{ message: { content: 'ok' } }] }, ['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']],
+    ['grok-build', { object: 'response', status: 'completed', output: [] }, ['{"type":"response.completed"}']],
+    ['claude-code', reply, ['{"type":"message_start"}', '{"type":"ping"}', '{"type":"message_stop"}']],
+  ] as const)('recognizes %s terminal SSE without waiting for EOF or claiming a tool invocation', async (client, body, frames) => {
     const { jwks, cpNote } = await makeFixture();
-    const result = await runClientDoctor({ client, live: true, apiKey: FAKE_KEY, fetchFn: async (url, init) => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const data of frames) controller.enqueue(new TextEncoder().encode('data: ' + data + '\r\n\r\n'));
+      }, cancel,
+    });
+    const result = await runClientDoctor({ client, timeoutMs: 200, live: true, apiKey: FAKE_KEY, fetchFn: async (url, init) => {
       if (String(url).endsWith('/health')) return Response.json({ ok: true });
       if (String(url).endsWith('jwks.json')) return Response.json(jwks);
       if (String(url).endsWith('/checkpoint')) return new Response(cpNote);
       if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'm' }] });
       const headers = { [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true' };
       return JSON.parse(String(init?.body)).stream
-        ? new Response(`data: ${JSON.stringify(frame)}\r\n\r\ndata: [DONE]\r\n\r\n`, {
+        ? new Response(stream, {
           headers: { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8' },
         }) : Response.json(body, { headers });
     } });
     expect(result).toMatchObject({ ok: true, receiptVerified: null, zdrPreserved: true });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
     expect(result.checks.some(c => c.id === 'tool-call' && c.status === 'pass')).toBe(false);
     expect(result.checks.find(c => c.id === 'streaming')?.status).toBe('pass');
   });

@@ -5,6 +5,7 @@ import {
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
   HEADER_WIRESEAL_ZDR_ENFORCED,
+  readBoundedText,
   sha256Hex,
   verifyCheckpoint,
   verifyReceipt,
@@ -16,6 +17,7 @@ import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import {
   DEFAULT_API_BASE_URL,
   fetchJwks,
+  fetchStreamHeaders,
   normalizeApiBaseUrl,
   resolvePublicKeys,
   type FetchLike,
@@ -158,11 +160,10 @@ function zdrRefusal(response: Response, body: string): boolean {
   return response.status === 422 && JSON.parse(body)?.error?.code === 'zdr_route_unavailable';
 }
 
-function protocolFrame(text: string, protocol: DoctorProtocol, stream: boolean): boolean {
-  const frame = JSON.parse(text);
+function protocolFrame(frame: Record<string, unknown>, protocol: DoctorProtocol, stream: boolean): boolean {
   if (!frame || typeof frame !== 'object' || extractMidStreamError(frame)) return false;
   if (protocol === 'messages') return stream
-    ? /^(?:message|content_block)_(?:start|delta|stop)$/.test(frame.type)
+    ? typeof frame.type === 'string' && /^(?:message|content_block)_(?:start|delta|stop)$/.test(frame.type)
     : frame.type === 'message' && Array.isArray(frame.content);
   if (protocol === 'responses') return stream
     ? typeof frame.type === 'string' && frame.type.startsWith('response.')
@@ -170,11 +171,16 @@ function protocolFrame(text: string, protocol: DoctorProtocol, stream: boolean):
   return Array.isArray(frame.choices) && (stream || !!frame.choices[0]?.message);
 }
 
-async function validStream(text: string, protocol: DoctorProtocol): Promise<boolean> {
+async function validStream(response: Response, protocol: DoctorProtocol, signal: AbortSignal): Promise<boolean> {
+  if (!response.body) return false;
   let seen = false;
-  for await (const event of readSseData(new Response(text).body!)) {
+  for await (const event of readSseData(response.body, signal, { maxBytes: MAX_BODY_BYTES })) {
     if (event.trim() === '[DONE]') break;
-    if (!protocolFrame(event, protocol, true)) return false;
+    const frame = JSON.parse(event);
+    if (protocol === 'messages' && frame?.type === 'ping' && !frame.error) continue;
+    if (!protocolFrame(frame, protocol, true)) return false;
+    if (frame.type === 'message_stop') return seen;
+    if (frame.type === 'response.completed') return true;
     seen = true;
   }
   return seen;
@@ -550,7 +556,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         if (zdrRefusal(res, text)) {
           zdrPreserved = true;
           checks.push({ ...privacy, status: 'pass', detail: 'Fail-closed HTTP 422 confirmed (zdr_route_unavailable)' });
-        } else if (!res.ok || !protocolFrame(text, primaryProto, false)) {
+        } else if (!res.ok || !protocolFrame(JSON.parse(text), primaryProto, false)) {
           checks.push({
             ...protocol, status: 'fail',
             detail: `HTTP ${res.status} ${isRedirect(res.status) ? 'redirect refused' : 'without a valid completion'}`,
@@ -602,19 +608,25 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       }
 
       const streaming = { id: 'streaming', name: 'SSE Streaming' };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let response: Response | undefined;
       try {
-        const { response, rawResponseBody } = await request(url, {
-          method: 'POST', headers: { ...authHeaders, Accept: 'text/event-stream' },
+        const { signal } = controller;
+        response = await fetchStreamHeaders(fetchFn, url, {
+          method: 'POST', credentials: 'omit', headers: { ...authHeaders, Accept: 'text/event-stream' },
           body: JSON.stringify({ ...reqBody, stream: true }),
-        });
-        if (zdrRefusal(response, rawResponseBody)) {
+        }, signal);
+        const errorText = response.status === 422
+          ? (await readBoundedText(response, { signal, maxBytes: MAX_BODY_BYTES })).rawResponseBody : '';
+        if (zdrRefusal(response, errorText)) {
           checks.push({ ...streaming, status: 'pass', detail: 'Streaming request failed closed (zdr_route_unavailable)' });
         } else if (response.ok && response.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED) === 'false') {
           zdrPreserved = false;
           checks.push({ ...streaming, status: 'fail', detail: 'Streaming response reported ZDR was not enforced' });
         } else {
           const sse = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
-          const ok = response.ok && sse && await validStream(rawResponseBody, primaryProto);
+          const ok = response.ok && sse && await validStream(response, primaryProto, signal);
           checks.push({
             ...streaming, status: ok ? 'pass' : 'fail',
             detail: ok ? 'Received protocol events' : `HTTP ${response.status} without a valid stream`,
@@ -622,6 +634,9 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
         }
       } catch {
         checks.push({ ...streaming, status: 'fail', detail: 'Streaming probe timed out or failed' });
+      } finally {
+        clearTimeout(timer);
+        if (response && !response.bodyUsed) void response.body?.cancel().catch(() => {});
       }
     }
   }

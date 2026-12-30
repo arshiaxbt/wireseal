@@ -309,6 +309,7 @@ export const en: Messages = {
     subtitleTemplate:
       'One free key for {models} verified models across {providers} providers.',
     signOut: 'Sign out',
+    signOutFailed: 'Couldn’t confirm sign-out. Try again.',
     instantFreeKey: 'Get your free API key',
     activeKeys: 'Active Keys',
     createKey: 'Create Wireseal Key',

@@ -306,6 +306,7 @@ export const zh: Messages = {
     title: 'API 密钥',
     subtitleTemplate: '一把免费密钥，畅用来自 {providers} 家供应商的 {models} 个真实模型。',
     signOut: '退出登录',
+    signOutFailed: '无法确认是否已退出登录。请重试。',
     instantFreeKey: '获取你的免费 API 密钥',
     activeKeys: '已激活密钥',
     createKey: '创建 Wireseal 密钥',

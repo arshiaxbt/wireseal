@@ -313,6 +313,7 @@ export const fa: Messages = {
     subtitleTemplate:
       'یک کلید رایگان برای {models} مدل تأییدشده از {providers} سرویس‌دهنده.',
     signOut: 'خروج',
+    signOutFailed: 'خروج از حساب تأیید نشد. دوباره تلاش کنید.',
     instantFreeKey: 'دریافت کلید API رایگان',
     activeKeys: 'کلیدهای فعال',
     createKey: 'ساخت کلید Wireseal',

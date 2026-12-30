@@ -308,6 +308,7 @@ export const tr: Messages = {
     title: 'API Anahtarları',
     subtitleTemplate: '{providers} sağlayıcıdaki {models} doğrulanmış model için tek ücretsiz anahtar.',
     signOut: 'Çıkış yap',
+    signOutFailed: 'Çıkış doğrulanamadı. Tekrar deneyin.',
     instantFreeKey: 'Ücretsiz API anahtarınızı alın',
     activeKeys: 'Etkin Anahtarlar',
     createKey: 'Wireseal Anahtarı Oluştur',

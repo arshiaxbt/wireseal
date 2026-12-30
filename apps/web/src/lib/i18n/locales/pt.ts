@@ -309,6 +309,7 @@ export const pt: Messages = {
     subtitleTemplate:
       'Uma chave gratuita para {models} modelos verificados em {providers} provedores.',
     signOut: 'Sair',
+    signOutFailed: 'Não foi possível confirmar a saída. Tente novamente.',
     instantFreeKey: 'Obtenha sua chave de API gratuita',
     activeKeys: 'Chaves ativas',
     createKey: 'Criar chave Wireseal',

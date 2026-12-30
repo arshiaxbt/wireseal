@@ -364,6 +364,7 @@ export interface Messages {
     readonly title: string;
     readonly subtitleTemplate: string;
     readonly signOut: string;
+    readonly signOutFailed: string;
     readonly instantFreeKey: string;
     readonly activeKeys: string;
     readonly createKey: string;

@@ -12,6 +12,7 @@ import { getServerMessages } from '@/lib/i18n/server';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
 
 const state = vi.hoisted(() => ({
+  signOut: vi.fn(),
   magic: vi.fn(),
   link: vi.fn(),
   params: new URLSearchParams(),
@@ -30,7 +31,7 @@ vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context 
 vi.mock('@/lib/auth-client', () => ({
   authClient: { signIn: { magicLink: state.magic }, linkSocial: state.link },
   useSession: () => ({ data: state.session, isPending: false }),
-  signOut: async () => {},
+  signOut: state.signOut,
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
 
@@ -77,6 +78,7 @@ beforeEach(() => {
   state.context.turnstileSiteKey = '';
   state.context.zdrOnly = false;
   state.context.lastMintedKey = null;
+  state.signOut.mockReset().mockResolvedValue({ error: null });
   state.session = { user: { id: 'a' } };
   requests.length = 0;
   vi.stubGlobal('fetch', fetcher.mockReset().mockImplementation(respond));
@@ -801,9 +803,11 @@ describe('First key and test request', () => {
       const { keys } = getServerMessages(locale);
       expect(keys.moreSignIn?.trim()).toBeTruthy();
       expect(keys.challengeRetry?.trim()).toBeTruthy();
+      expect(keys.signOutFailed.trim()).toBeTruthy();
       if (locale !== 'en') {
         expect(keys.moreSignIn).not.toBe('More sign-in options');
         expect(keys.challengeRetry).not.toBe(getServerMessages('en').keys.challengeRetry);
+        expect(keys.signOutFailed).not.toBe(getServerMessages('en').keys.signOutFailed);
       }
     }
   });
@@ -1149,6 +1153,32 @@ describe('First key and test request', () => {
     const event = { preventDefault() {} };
     await act(async () => { await Promise.all([submit(event), submit(event)]); });
     expect(requests.map(({ action }) => action)).toEqual(['create']);
+  });
+
+  it('does not clear a newly active account when a previous tab sign-out resolves late', async () => {
+    const pending = Promise.withResolvers<{ error: null }>();
+    state.signOut.mockReturnValueOnce(pending.promise);
+    await mount();
+    await act(async () => { probe.button('Sign out')!.props.onClick!(); });
+    state.session = { user: { id: 'b' } };
+    await probe.render();
+    await submitKey();
+    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
+    await act(async () => pending.resolve({ error: null }));
+    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
+  });
+
+  it('coalesces repeated sign-out clicks and allows retry after an unconfirmed response', async () => {
+    state.signOut.mockResolvedValue({ error: { status: 503 } });
+    await mount();
+    const click = probe.button('Sign out')!.props.onClick!;
+    await act(async () => { click(); click(); });
+    expect(state.signOut).toHaveBeenCalledTimes(1);
+    expect(probe.find('role', 'alert')).toBeDefined();
+    await submitKey();
+    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
+    await act(async () => { probe.button('Sign out')!.props.onClick!(); });
+    expect(state.signOut).toHaveBeenCalledTimes(2);
   });
 
   it('does not repopulate the in-memory key from a previous session after sign-out', async () => {

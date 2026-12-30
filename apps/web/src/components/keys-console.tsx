@@ -226,7 +226,7 @@ interface AccountIdentities {
 }
 
 interface VaultAction {
-  kind: 'test' | 'save' | 'remove' | 'pools' | 'revoke' | 'link';
+  kind: 'test' | 'save' | 'remove' | 'pools' | 'revoke' | 'link' | 'sign-out';
   controller: AbortController;
   edited: boolean;
 }
@@ -774,6 +774,7 @@ export function KeysConsole({
   const [minting, setMinting] = React.useState(false);
   const pendingMint = React.useRef<symbol | null>(null);
   const [mintError, setMintError] = React.useState<string | null>(null);
+  const [signOutState, setSignOutState] = React.useState<'idle' | 'pending' | 'failed'>('idle');
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
@@ -1038,6 +1039,7 @@ export function KeysConsole({
   }, []);
 
   const clearAccountViews = React.useCallback(() => {
+    setSignOutState('idle');
     keyRevision.current++;
     pendingMint.current = null;
     setMinting(false);
@@ -2138,19 +2140,34 @@ export function KeysConsole({
   }
 
   async function handleSignOut() {
-    if (session?.user) await signOut();
-    if (demoSignedIn) {
-      await fetch('/api/keys', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'demo_signout' }),
-      }).catch(() => {});
+    const action = beginVaultAction('sign-out', 'sign-out');
+    if (!action) return;
+    const { signal } = action.controller;
+    setSignOutState('pending');
+    try {
+      if (session?.user) {
+        const result = await signOut({ fetchOptions: { signal } });
+        if (result?.error) throw new Error('Sign-out failed');
+      }
+      if (demoSignedIn && !signal.aborted) {
+        const response = await fetch('/api/keys', {
+          method: 'POST', redirect: 'manual', signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'demo_signout' }),
+        });
+        if (!response.ok) throw new Error('Demo sign-out failed');
+      }
+      if (signal.aborted) return;
+      activeAccount.current = null;
+      refreshRef.current?.abort();
+      setDemoSignedIn(false);
+      clearAccountViews();
+      resetAccountQuotas();
+    } catch {
+      if (!signal.aborted) setSignOutState('failed');
+    } finally {
+      if (!signal.aborted) vaultActions.current.delete('sign-out');
     }
-    activeAccount.current = null;
-    refreshRef.current?.abort();
-    setDemoSignedIn(false);
-    clearAccountViews();
-    resetAccountQuotas();
   }
 
   const showCreateBar = createBarOpen;
@@ -2352,6 +2369,7 @@ export function KeysConsole({
           <button
             type="button"
             onClick={() => void handleSignOut()}
+            disabled={signOutState === 'pending'}
             className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
           >
             <LogOut className="size-3" aria-hidden="true" />
@@ -2359,6 +2377,7 @@ export function KeysConsole({
           </button>
         </div>
       )}
+      {signOutState === 'failed' && <p role="alert" className="text-end text-xs text-failed">{t.keys.signOutFailed}</p>}
       {sessionPending && hasInitialSessionCookie && !isAuthenticated && <ConsoleSkeleton />}
 
       {/* OAuth & Policy Notices (All 6 OAuth Providers Handled Cleanly) */}

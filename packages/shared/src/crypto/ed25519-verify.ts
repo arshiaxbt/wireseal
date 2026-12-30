@@ -243,7 +243,7 @@ export function sha512Pure(data: Uint8Array): Uint8Array<ArrayBuffer> {
   let h6 = SHA512_IV[6]!;
   let h7 = SHA512_IV[7]!;
 
-  const W = new Array<bigint>(80);
+  const W = new BigUint64Array(80);
 
   for (let offset = 0; offset < totalLen; offset += 128) {
     for (let t = 0; t < 16; t++) {

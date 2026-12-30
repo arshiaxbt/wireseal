@@ -244,7 +244,7 @@ describe('Red-Team Security Hardening (F-01..F-16) & Late-2026 Gateway Superpowe
             Authorization: `Bearer ${rawKey}`,
             'Content-Type': 'application/json',
             [WIRESEAL_HEADERS.PROVIDER_KEY]: reqSpec.providerKey,
-            ...(reqSpec.headers ?? {}),
+            ...reqSpec.headers,
           },
           body: JSON.stringify(reqSpec.body),
         },

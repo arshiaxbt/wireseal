@@ -508,3 +508,213 @@ export function extractLiveRequestyFreeIds(payload: unknown): string[] {
 
   return ids;
 }
+
+export interface SyncedCatalogProviderSpec<
+  TProvider extends string = string,
+  TEnvKey extends string = string,
+> {
+  readonly provider: TProvider;
+  readonly envUrlKey: TEnvKey;
+  readonly defaultUrl: string;
+  readonly legacyKvKey: string;
+  readonly extractIds: (payload: unknown) => string[];
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+export const SYNCED_CATALOG_PROVIDER_SPECS = [
+  {
+    provider: 'openrouter',
+    envUrlKey: 'OPENROUTER_MODELS_URL',
+    defaultUrl: 'https://openrouter.ai/api/v1/models',
+    legacyKvKey: 'openrouter:free:live-ids:v1',
+    extractIds: extractLiveOpenRouterFreeIds,
+  },
+  {
+    provider: 'nvidia-nim',
+    envUrlKey: 'NVIDIA_NIM_MODELS_URL',
+    defaultUrl: 'https://integrate.api.nvidia.com/v1/models',
+    legacyKvKey: 'nvidia-nim:free:live-ids:v1',
+    extractIds: extractLiveNvidiaNimIds,
+  },
+  {
+    provider: 'kilo-gateway',
+    envUrlKey: 'KILO_GATEWAY_MODELS_URL',
+    defaultUrl: 'https://ai-gateway.kilo.ai/api/v1/models',
+    legacyKvKey: 'kilo-gateway:free:live-ids:v1',
+    extractIds: extractLiveKiloGatewayFreeIds,
+  },
+  {
+    provider: 'requesty',
+    envUrlKey: 'REQUESTY_MODELS_URL',
+    defaultUrl: 'https://router.requesty.ai/v1/models',
+    legacyKvKey: 'requesty:free:live-ids:v1',
+    extractIds: extractLiveRequestyFreeIds,
+  },
+  {
+    provider: 'modelscope',
+    envUrlKey: 'MODELSCOPE_MODELS_URL',
+    defaultUrl: 'https://api-inference.modelscope.cn/v1/models',
+    legacyKvKey: 'modelscope:free:live-ids:v1',
+    extractIds: extractLiveModelScopeIds,
+  },
+  {
+    provider: 'vaaya',
+    envUrlKey: 'VAAYA_MODELS_URL',
+    defaultUrl: 'https://vaaya.ai/api/llm/v1/models',
+    legacyKvKey: 'vaaya:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'clod',
+    envUrlKey: 'CLOD_MODELS_URL',
+    defaultUrl: 'https://api.clod.io/v1/models',
+    legacyKvKey: 'clod:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'freeinference',
+    envUrlKey: 'FREEINFERENCE_MODELS_URL',
+    defaultUrl: 'https://freeinference.org/v1/models',
+    legacyKvKey: 'freeinference:free:live-ids:v1',
+    // Exposes reference list prices on /v1/models alongside Harvard SEAS recurring $0 daily quota.
+    extractIds: extractLiveRuncrateFreeIds,
+  },
+  {
+    provider: 'orcarouter',
+    envUrlKey: 'ORCAROUTER_MODELS_URL',
+    defaultUrl: 'https://api.orcarouter.ai/v1/models',
+    legacyKvKey: 'orcarouter:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'bazaarlink',
+    envUrlKey: 'BAZAARLINK_MODELS_URL',
+    defaultUrl: 'https://api.bazaarlink.ai/v1/models',
+    legacyKvKey: 'bazaarlink:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'nous-portal',
+    envUrlKey: 'NOUS_PORTAL_MODELS_URL',
+    defaultUrl: 'https://inference-api.nousresearch.com/v1/models',
+    legacyKvKey: 'nous-portal:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'coarena',
+    envUrlKey: 'COARENA_MODELS_URL',
+    defaultUrl: 'https://coarena.ai/api/v1/models',
+    legacyKvKey: 'coarena:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'kado',
+    envUrlKey: 'KADO_MODELS_URL',
+    defaultUrl: 'https://api.kado.so/v1/models',
+    legacyKvKey: 'kado:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'aihorde',
+    envUrlKey: 'AIHORDE_MODELS_URL',
+    defaultUrl: 'https://oai.aihorde.net/v1/models',
+    legacyKvKey: 'aihorde:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+    headers: { 'Client-Agent': 'wireseal:1.0:https://wireseal.dev' },
+  },
+  {
+    provider: 'blockrun',
+    envUrlKey: 'BLOCKRUN_MODELS_URL',
+    defaultUrl: 'https://blockrun.ai/api/v1/models',
+    legacyKvKey: 'blockrun:free:live-ids:v1',
+    extractIds: extractLiveBlockRunFreeIds,
+  },
+  {
+    provider: 'munito',
+    envUrlKey: 'MUNITO_MODELS_URL',
+    defaultUrl: 'https://api.munito.ai/inference/v1/models',
+    legacyKvKey: 'munito:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'kitani',
+    envUrlKey: 'KITANI_MODELS_URL',
+    defaultUrl: 'https://api.kitani.ai/v1/models',
+    legacyKvKey: 'kitani:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'waterfall',
+    envUrlKey: 'WATERFALL_MODELS_URL',
+    defaultUrl: 'https://api.getwaterfall.org/v1/models',
+    legacyKvKey: 'waterfall:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'llmtr',
+    envUrlKey: 'LLMTR_MODELS_URL',
+    defaultUrl: 'https://llmtr.com/v1/models',
+    legacyKvKey: 'llmtr:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'gonka',
+    envUrlKey: 'GONKA_MODELS_URL',
+    defaultUrl: 'https://proxy.gonkabroker.com/v1/models',
+    legacyKvKey: 'gonka:free:live-ids:v1',
+    // Exposes reference list prices on /v1/models alongside recurring 1M–1.2M tokens/mo free tier.
+    extractIds: extractLiveRuncrateFreeIds,
+  },
+  {
+    provider: 'runcrate',
+    envUrlKey: 'RUNCRATE_MODELS_URL',
+    defaultUrl: 'https://api.runcrate.ai/v1/models',
+    legacyKvKey: 'runcrate:free:live-ids:v1',
+    extractIds: extractLiveRuncrateFreeIds,
+  },
+  {
+    provider: 'routeway',
+    envUrlKey: 'ROUTEWAY_MODELS_URL',
+    defaultUrl: 'https://api.routeway.ai/v1/models',
+    legacyKvKey: 'routeway:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'opentyphoon',
+    envUrlKey: 'OPENTYPHOON_MODELS_URL',
+    defaultUrl: 'https://api.opentyphoon.ai/v1/models',
+    legacyKvKey: 'opentyphoon:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'plugsky',
+    envUrlKey: 'PLUGSKY_MODELS_URL',
+    defaultUrl: 'https://api.plugsky.com/v1/models',
+    legacyKvKey: 'plugsky:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'malibu',
+    envUrlKey: 'MALIBU_MODELS_URL',
+    defaultUrl: 'https://api.malibu.tech/v1/models',
+    legacyKvKey: 'malibu:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+  {
+    provider: 'synap402',
+    envUrlKey: 'SYNAP402_MODELS_URL',
+    defaultUrl: 'https://synap402.com/v1/models',
+    legacyKvKey: 'synap402:free:live-ids:v1',
+    // Exposes reference list prices on /v1/models alongside recurring $0 free tier allowance.
+    extractIds: extractLiveRuncrateFreeIds,
+  },
+  {
+    provider: 'moondream',
+    envUrlKey: 'MOONDREAM_MODELS_URL',
+    defaultUrl: 'https://api.moondream.ai/v1/models',
+    legacyKvKey: 'moondream:free:live-ids:v1',
+    extractIds: extractLiveOpenAiCompatFreeIds,
+  },
+] as const;
+
+export type SyncedCatalogProviderId = (typeof SYNCED_CATALOG_PROVIDER_SPECS)[number]['provider'];

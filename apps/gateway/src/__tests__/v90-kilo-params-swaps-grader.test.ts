@@ -800,26 +800,26 @@ describe('v90: kilo-gateway parameter stripping, silent-swap normalization, and 
     const pendingBg: Promise<unknown>[] = [];
     const envWithKv = createBaseTestEnv({ GATEWAY_KV: kv });
     const mockCatalogFetch: typeof globalThis.fetch = async (input) => {
-      const url = String(input);
-      if (url.includes('blockrun.ai')) {
+      const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+      if (host === 'blockrun.ai') {
         return new Response(
           JSON.stringify({ data: [{ id: 'nvidia/nemotron-3-super-120b', billing_mode: 'free', available: false }] }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('freeinference.org')) {
+      if (host === 'freeinference.org') {
         return new Response(
           JSON.stringify({ data: [{ id: 'glm-5.3-flash', pricing: { prompt: '0.3', completion: '1.0' } }] }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('proxy.gonkabroker.com')) {
+      if (host === 'proxy.gonkabroker.com') {
         return new Response(
           JSON.stringify({ data: [{ id: 'deepseek-ai/DeepSeek-V4-Flash-0731', pricing: { input: 0.1, output: 0.1 } }] }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
-      if (url.includes('synap402.com')) {
+      if (host === 'synap402.com') {
         return new Response(
           JSON.stringify({
             data: [

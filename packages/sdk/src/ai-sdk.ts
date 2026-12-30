@@ -288,7 +288,7 @@ export function createWireseal(options: CreateWiresealAiSdkOptions): WiresealAiS
         return {
           requestId: id,
           headers: {
-            ...(extra ?? {}),
+            ...extra,
             [WIRESEAL_CLIENT_REQUEST_ID_HEADER]: id,
           },
         };

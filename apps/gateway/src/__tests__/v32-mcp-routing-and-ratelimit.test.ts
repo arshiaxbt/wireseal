@@ -60,7 +60,7 @@ function makeOpenAiCompletion(model: string, content: string, extraHeaders?: Rec
       status: 200,
       headers: {
         'Content-Type': 'application/json',
-        ...(extraHeaders ?? {}),
+        ...extraHeaders,
       },
     },
   );

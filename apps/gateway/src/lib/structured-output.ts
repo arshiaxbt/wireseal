@@ -25,7 +25,7 @@ import {
 
 export type StructuredOutputHeaderStatus = 'native' | 'validated' | 'repaired' | 'failed';
 
-export { extractJsonSchemaSpec, type ExtractedJsonSchemaSpec } from './json-compat.js';
+export { extractJsonSchemaSpec } from './json-compat.js';
 
 /**
  * Extracts raw JSON from markdown fences (```` ```json ... ``` ````) or surrounding prose

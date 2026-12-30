@@ -325,20 +325,20 @@ describe('Anthropic Tool Search, cache_control & OpenAI defer_loading / tool_sea
     const { request: compacted, stats } = compactNormalizedChatRequest(translated);
     expect(stats.compactedChars).toBeGreaterThan(0);
 
-    const sysPart = (compacted.messages[0]?.content as readonly Record<string, unknown>[])[0]!;
+    const sysPart = (compacted.messages[0]!.content as readonly Record<string, unknown>[])[0]!;
     expect(sysPart.cache_control).toEqual({ type: 'ephemeral', ttl: '1h' });
     expect(String(sysPart.text)).not.toContain('\n\n\n\n');
 
-    const userPart = (compacted.messages[1]?.content as readonly Record<string, unknown>[])[0]!;
+    const userPart = (compacted.messages[1]!.content as readonly Record<string, unknown>[])[0]!;
     expect(userPart.cache_control).toEqual({ type: 'ephemeral' });
     expect(String(userPart.text)).toContain('identical frames omitted');
 
     const assistantPart = (
-      compacted.messages[2]?.content as readonly Record<string, unknown>[]
+      compacted.messages[2]!.content as readonly Record<string, unknown>[]
     )[0]!;
     expect(assistantPart.cache_control).toEqual({ type: 'ephemeral' });
 
-    const toolPart = (compacted.messages[3]?.content as readonly Record<string, unknown>[])[0]!;
+    const toolPart = (compacted.messages[3]!.content as readonly Record<string, unknown>[])[0]!;
     expect(toolPart.cache_control).toEqual({ type: 'ephemeral' });
     expect(String(toolPart.text)).toContain('middle tool output compacted');
 

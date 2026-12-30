@@ -20,7 +20,7 @@ import {
 import type { NormalizedChatRequest, NormalizedMessage } from '../lib/upstreams/index.js';
 
 export const SANDBOX_TEST_API_KEY = 'wsl_test_sandbox';
-export const SANDBOX_HEADER_NAME = 'X-Wireseal-Sandbox';
+const SANDBOX_HEADER_NAME = 'X-Wireseal-Sandbox';
 export const SANDBOX_UPSTREAM_PROVIDER = 'wireseal-sandbox';
 
 export const SANDBOX_MODELS = [

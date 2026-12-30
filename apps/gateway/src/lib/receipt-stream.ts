@@ -31,11 +31,10 @@ import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 import type { StructuredOutputHeaderStatus } from './structured-output.js';
 import { extractCachedReadTokens, isTokenCount, type CompatFallback } from './upstreams/types.js';
 
-export const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
-export const HEADER_WIRESEAL_FAILOVER_REASON = WIRESEAL_HEADERS.FAILOVER_REASON;
-export const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS;
-export const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
-export const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
+const HEADER_WIRESEAL_FAILOVER_COUNT = WIRESEAL_HEADERS.FAILOVER_COUNT;
+const HEADER_WIRESEAL_ATTEMPTED_PROVIDERS = WIRESEAL_HEADERS.ATTEMPTED_PROVIDERS;
+const HEADER_WIRESEAL_ZDR_ENFORCED = WIRESEAL_HEADERS.ZDR_ENFORCED;
+const HEADER_WIRESEAL_TOOL_SAFETY = WIRESEAL_HEADERS.TOOL_SAFETY;
 export const HEADER_WIRESEAL_SILENT_SWAP = WIRESEAL_HEADERS.SILENT_SWAP;
 export const HEADER_WIRESEAL_MAPPED_FROM = WIRESEAL_HEADERS.MAPPED_FROM;
 export const HEADER_WIRESEAL_COMPAT_FALLBACK = 'X-Wireseal-Compat-Fallback';
@@ -211,6 +210,8 @@ export function stripWiresealReceiptTrailer(sseText: string): string {
  * - Right before `data: [DONE]` (or Anthropic `event: message_stop`), calls `signFinalReceipt`
  *   and injects `: wireseal-receipt {"id":"...","kid":"...","sig":"...","sha256":"...","toolCallSafety":"..."}\n\n`.
  */
+const FINISH_REASON_NON_NULL_RE = /"finish_reason"\s*:\s*"/;
+
 export function createReceiptHashingStream(options: {
   readonly source: ReadableStream<Uint8Array>;
   readonly signal?: AbortSignal;
@@ -261,18 +262,40 @@ export function createReceiptHashingStream(options: {
     cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(u));
   }
 
-  function hasUsefulStreamDelta(frameText: string): boolean {
+  function parseSseFrame(frameText: string, forceJson: boolean): {
+    readonly event: string;
+    readonly data: string;
+    readonly parsed: Record<string, unknown> | null;
+  } {
     const { event, dataLines } = sseFields(frameText);
-    const data = dataLines.join('\n').trim();
-    if (!data || data === '[DONE]') return false;
-    let parsed: Record<string, unknown>;
+    const data = dataLines.length === 1 ? dataLines[0]!.trim() : dataLines.join('\n').trim();
+    if (!data || data === '[DONE]') {
+      return { event, data, parsed: null };
+    }
+    const needsJson = forceJson ||
+      FINISH_REASON_NON_NULL_RE.test(data) ||
+      data.includes('"stop_reason"') ||
+      data.includes('response.completed') ||
+      data.includes('response.incomplete') ||
+      data.includes('"usage"') ||
+      data.includes('\\u') ||
+      data.includes('\\U');
+    if (!needsJson) {
+      return { event, data, parsed: null };
+    }
     try {
       const decoded = JSON.parse(data) as unknown;
-      if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return false;
-      parsed = decoded as Record<string, unknown>;
+      if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+        return { event, data, parsed: decoded as Record<string, unknown> };
+      }
     } catch {
-      return false;
+      // Ignore non-JSON SSE frames.
     }
+    return { event, data, parsed: null };
+  }
+
+  function hasUsefulStreamDelta(event: string, parsed: Record<string, unknown> | null): boolean {
+    if (!parsed) return false;
 
     if (protocol === 'anthropic') {
       if (event === 'content_block_delta') {
@@ -311,35 +334,28 @@ export function createReceiptHashingStream(options: {
     return hasUsefulOpenAiDelta(parsed.choices);
   }
 
-  function inspectSseFrame(frame: string): boolean {
-    const { event, dataLines } = sseFields(frame);
-    const data = dataLines.join('\n').trim();
-    // Decode usage once per event without changing any bytes entering the digest.
-    if (data.includes('"finish_reason"') || data.includes('"stop_reason"') ||
-        data.includes('response.completed') || data.includes('response.incomplete') ||
-        data.includes('"usage"') || data.includes('\\u') || data.includes('\\U')) {
-      try {
-        const parsed = JSON.parse(data);
-        recordUsage(parsed.usage);
-        if (Array.isArray(parsed.choices)) {
-          for (const choice of parsed.choices) {
-            if (typeof choice?.finish_reason === 'string') finishReasons.push(choice.finish_reason);
-          }
+  function inspectSseFrame(event: string, data: string, parsed: Record<string, unknown> | null): boolean {
+    if (parsed) {
+      recordUsage(parsed.usage);
+      if (Array.isArray(parsed.choices)) {
+        for (const choice of parsed.choices) {
+          if (typeof choice?.finish_reason === 'string') finishReasons.push(choice.finish_reason);
         }
-        if (typeof parsed.delta?.stop_reason === 'string') finishReasons.push(parsed.delta.stop_reason);
-        if (parsed.type === 'response.completed') {
-          finishReasons.push(parsed.response?.output?.some?.((item: {type?: string}) =>
-            item.type === 'function_call') ? 'tool_calls' : 'stop');
-        }
-        if (parsed.type === 'response.incomplete') {
-          finishReasons.push(parsed.response?.incomplete_details?.reason ?? 'incomplete');
-        }
-        if (parsed.type === 'response.completed' || parsed.type === 'response.incomplete') {
-          recordUsage(parsed.response?.usage);
-        }
-        if (parsed.type === 'message_start') recordUsage(parsed.message?.usage);
-      } catch {
-        // Ignore non-JSON SSE frames.
+      }
+      const delta = parsed.delta as { stop_reason?: unknown } | undefined;
+      if (typeof delta?.stop_reason === 'string') finishReasons.push(delta.stop_reason);
+      if (parsed.type === 'response.completed') {
+        const response = parsed.response as { output?: Array<{ type?: string }>; usage?: unknown } | undefined;
+        finishReasons.push(response?.output?.some?.((item) =>
+          item.type === 'function_call') ? 'tool_calls' : 'stop');
+        recordUsage(response?.usage);
+      } else if (parsed.type === 'response.incomplete') {
+        const response = parsed.response as { incomplete_details?: { reason?: string }; usage?: unknown } | undefined;
+        finishReasons.push(response?.incomplete_details?.reason ?? 'incomplete');
+        recordUsage(response?.usage);
+      } else if (parsed.type === 'message_start') {
+        const message = parsed.message as { usage?: unknown } | undefined;
+        recordUsage(message?.usage);
       }
     }
     return protocol === 'anthropic'
@@ -441,10 +457,11 @@ export function createReceiptHashingStream(options: {
     if (cancelled) return;
     const fullFrame = `${frameText}${delimiter}`;
     const bytes = encoder.encode(fullFrame);
-    if (ttftMs === null && hasUsefulStreamDelta(frameText)) {
+    const { event, data, parsed } = parseSseFrame(frameText, ttftMs === null);
+    if (ttftMs === null && hasUsefulStreamDelta(event, parsed)) {
       ttftMs = Math.max(0, options.now() - ttftOriginMs);
     }
-    const terminal = inspectSseFrame(frameText);
+    const terminal = inspectSseFrame(event, data, parsed);
     bytesStreamed += bytes.byteLength;
 
     hash.update(bytes);

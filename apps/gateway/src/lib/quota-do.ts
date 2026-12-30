@@ -14,7 +14,6 @@ import { parsePositiveInt, type GatewayBindings } from '../env.js';
 export {
   PROVIDER_RATE_WINDOW_DEFAULTS,
   type ProviderRateLimitSnapshot,
-  type ProviderRateWindowDefault,
 };
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
@@ -3764,6 +3763,30 @@ export class FallbackInMemoryQuotaLimiter {
           if (!key.endsWith(day)) counters.delete(key);
         }
       }
+      const cutoffDay = subtractDaysFromDayBucket(day, 32);
+      for (const key of this.dailyTelemetry.keys()) {
+        const sep = key.lastIndexOf(':');
+        if (sep !== -1 && key.slice(sep + 1) < cutoffDay) this.dailyTelemetry.delete(key);
+      }
+      for (const [k, v] of this.dailyUsage) {
+        if (v.day < cutoffDay) this.dailyUsage.delete(k);
+      }
+      for (const [k, v] of this.keyUsage) {
+        if (v.day < cutoffDay) this.keyUsage.delete(k);
+      }
+      for (const [k, v] of this.modelUsage) {
+        if (v.day < cutoffDay) this.modelUsage.delete(k);
+      }
+      const cutoffHour = subtractHoursFromHourBucket(utcHourBucket(nowMs), TELEMETRY_HOURLY_RETENTION_HOURS);
+      for (const [k, v] of this.hourlyUsage) {
+        if (v.hour < cutoffHour) this.hourlyUsage.delete(k);
+      }
+      for (const [k, cd] of this.cooldowns) {
+        if (cd.cooldownUntilMs <= nowMs) this.cooldowns.delete(k);
+      }
+      for (const [k, snap] of this.fallbackRateLimits) {
+        if (nowMs - snap.observedAtMs > DAY_MS) this.fallbackRateLimits.delete(k);
+      }
     }
     for (const [id, lease] of this.leases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
@@ -5106,25 +5129,6 @@ export async function recordUserCompletedCall(
     return (await stub.recordCompletedCall(input)) as UserDailyTelemetry;
   }
   const response = await stub.fetch('https://quota-do/telemetry/record', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
-  return (await response.json()) as UserDailyTelemetry;
-}
-
-export async function recordUserFailover(
-  env: GatewayBindings,
-  input: RecordFailoverInput,
-): Promise<UserDailyTelemetry> {
-  const stub = getShardedUserStub(env, input.userId);
-  if (!stub) {
-    return defaultFallbackLimiter.recordFailover(input);
-  }
-  if (typeof stub.recordFailover === 'function') {
-    return (await stub.recordFailover(input)) as UserDailyTelemetry;
-  }
-  const response = await stub.fetch('https://quota-do/telemetry/failover', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),

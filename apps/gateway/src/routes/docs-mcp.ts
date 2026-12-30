@@ -45,19 +45,6 @@ export const DOCS_MCP_SERVER_NAME = 'dev.wireseal/docs';
 export const DOCS_MCP_SERVER_TITLE = 'Wireseal Documentation MCP';
 export const DOCS_MCP_SERVER_VERSION = GATEWAY_VERSION;
 
-export const DOCS_MCP_SERVER_ICONS = [
-  {
-    src: 'https://wireseal.dev/icon.svg',
-    mimeType: 'image/svg+xml',
-    sizes: ['any'],
-  },
-  {
-    src: 'https://wireseal.dev/apple-touch-icon.png',
-    mimeType: 'image/png',
-    sizes: ['180x180'],
-  },
-] as const;
-
 export const DOCS_MCP_INSTRUCTIONS =
   'Read-only zero-auth Wireseal documentation MCP server. Start with search_docs to query guides, modifiers (:zdr, :redact, :cache, :online, :never-stop), zero-spend sandbox (/v1/sandbox), auth, and CLI verification. Call get_docs_page or read resources/list (wireseal://docs/<topic>) for full guides, or get_endpoint for exact REST/MCP schemas and curl examples.';
 

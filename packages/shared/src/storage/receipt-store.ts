@@ -815,6 +815,7 @@ export class InMemoryReceiptStore implements ReceiptStore {
   private readonly logEntries: StoredLogEntry[] = [];
   private latestCheckpointOrigin: string | null = null;
   private insertSeq = 0;
+  private lastSweepMs = 0;
 
   async putReceipt(
     receipt: WiresealReceipt,
@@ -822,6 +823,12 @@ export class InMemoryReceiptStore implements ReceiptStore {
   ): Promise<void> {
     const validated = WiresealReceiptSchema.parse(receipt);
     const nowMs = Date.now();
+    if (this.receipts.size > 1024 && nowMs - this.lastSweepMs >= 60_000) {
+      this.lastSweepMs = nowMs;
+      for (const [id, record] of this.receipts) {
+        if (record.expiresAtMs <= nowMs) this.receipts.delete(id);
+      }
+    }
     const expiresAtMs = nowMs + Math.max(1, ttlSeconds) * 1000;
     const existing = this.receipts.get(validated.receiptId);
     const merkleIndex =

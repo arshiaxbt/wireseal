@@ -87,6 +87,8 @@ export function maybeTriggerPiggybackCompaction(
         void response.body?.cancel().catch(() => undefined);
         return response.status;
       });
+      // Prevent unhandled rejection if the timeout branch wins Promise.race while keeping immediate rejections caught below.
+      void delivery.catch(() => undefined);
       const timeout = new Promise<null>((resolve) => {
         timer = setTimeout(() => {
           resolve(null);

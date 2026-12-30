@@ -284,6 +284,13 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
     c.header('Cache-Control', 'private, no-store');
   });
 
+  const sandboxSubApp = new Hono<AppEnv>();
+  sandboxSubApp.use('*', async (subC, subNext) => {
+    subC.set('runtime', runtimeDeps);
+    await subNext();
+  });
+  sandboxSubApp.route('/', sandboxRoute);
+
   app.use('*', async (c, next) => {
     c.set('runtime', runtimeDeps);
     const reqUrl = new URL(c.req.url);
@@ -303,12 +310,6 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
                   ? '/v1/sandbox/responses'
                   : null;
       if (sandboxTargetPath) {
-        const subApp = new Hono<AppEnv>();
-        subApp.use('*', async (subC, subNext) => {
-          subC.set('runtime', runtimeDeps);
-          await subNext();
-        });
-        subApp.route('/', sandboxRoute);
         const rewrittenUrl = new URL(reqUrl.toString());
         rewrittenUrl.pathname = sandboxTargetPath;
         let forwardedBody: Uint8Array<ArrayBuffer> | undefined;
@@ -342,10 +343,10 @@ export function createGatewayApp(options: CreateGatewayAppOptions = {}) {
         } catch {
           execCtx = undefined;
         }
-        return subApp.fetch(
+        return sandboxSubApp.fetch(
           forwardedReq,
           c.env,
-          execCtx as Parameters<typeof subApp.fetch>[2],
+          execCtx as Parameters<typeof sandboxSubApp.fetch>[2],
         );
       }
     }

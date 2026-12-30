@@ -1636,7 +1636,7 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       env: { ...env, GATEWAY_KV: unavailable },
       store,
       nowMs,
-      fetchFn: async (input) => String(input).includes('blockrun.ai')
+      fetchFn: async (input) => new URL(input instanceof Request ? input.url : String(input)).hostname === 'blockrun.ai'
         ? Response.json({ data: [{ id: 'stepfun/step-5-preview', billing_mode: 'free', available: false }] })
         : new Response(null, { status: 401 }),
     });
@@ -1650,10 +1650,10 @@ describe('Zero-Token 15-Minute Batch C2SP Merkle Compactor & Passive Telemetry P
       store,
       nowMs,
       fetchFn: async input => {
-        const url = String(input);
-        const id = url.includes('freeinference.org') ? 'glm-5.3-flash'
-          : url.includes('proxy.gonkabroker.com') ? 'deepseek-ai/DeepSeek-V4-Flash-0731'
-          : url.includes('synap402.com') ? 'meta/muse-glimmer-30b' : null;
+        const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+        const id = host === 'freeinference.org' ? 'glm-5.3-flash'
+          : host === 'proxy.gonkabroker.com' ? 'deepseek-ai/DeepSeek-V4-Flash-0731'
+          : host === 'synap402.com' ? 'meta/muse-glimmer-30b' : null;
         return Response.json({ data: [
           { id: id ?? 'other', pricing: { prompt: '0.5', completion: '1' }, output_modalities: ['text'] },
         ] });

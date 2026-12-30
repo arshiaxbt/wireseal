@@ -604,6 +604,3 @@ export async function executeLiveProof(
     },
   };
 }
-
-/** Canonical V3.0 export alias for `executeLiveProof`. */
-export const runLiveProof = executeLiveProof;

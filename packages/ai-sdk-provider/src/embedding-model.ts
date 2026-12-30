@@ -113,7 +113,7 @@ function decodeBase64Float32Vector(
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const dims = bytes.byteLength / 4;
-  const vector = new Array<number>(dims);
+  const vector = Array.from<number>({ length: dims });
   for (let i = 0; i < dims; i++) {
     const val = view.getFloat32(i * 4, true);
     if (!Number.isFinite(val)) {
@@ -173,7 +173,7 @@ function parseBatchEmbeddings(
   }
 
   const indexed = record.data.some((entry) => entry != null && Object.hasOwn(entry, 'index'));
-  const embeddings = new Array<EmbeddingModelV3Embedding>(expectedCount);
+  const embeddings = Array.from<EmbeddingModelV3Embedding | undefined>({ length: expectedCount });
   for (const [pos, entry] of record.data.entries()) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
       throw new WiresealProviderError({
@@ -190,7 +190,7 @@ function parseBatchEmbeddings(
       !Number.isInteger(idx) ||
       idx < 0 ||
       idx >= expectedCount ||
-      Object.hasOwn(embeddings, idx)
+      embeddings[idx] !== undefined
     ) {
       throw new WiresealProviderError({
         message: `Invalid or duplicate embedding index at position ${pos}. Supply each index from 0 to ${expectedCount - 1} once, or omit all indexes.`,
@@ -225,7 +225,7 @@ function parseBatchEmbeddings(
         ? record.usage.total_tokens
         : undefined;
 
-  return { embeddings, tokens };
+  return { embeddings: embeddings as EmbeddingModelV3Embedding[], tokens };
 }
 
 /**

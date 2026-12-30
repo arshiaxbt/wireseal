@@ -10,19 +10,13 @@ import {
   createEmptyPassiveModelMetrics,
   fetchBoundedText,
   hasCatalogModelRows,
-  extractLiveBlockRunFreeIds,
-  extractLiveKiloGatewayFreeIds,
-  extractLiveModelScopeIds,
-  extractLiveNvidiaNimIds,
-  extractLiveOpenAiCompatFreeIds,
-  extractLiveOpenRouterFreeIds,
-  extractLiveRequestyFreeIds,
-  extractLiveRuncrateFreeIds,
+  getModelById,
   isNewerChallenge,
   KV_PROVIDER_MANUAL_PAUSES_KEY,
   ModelStatusRecordSchema,
   QuantizationSummarySchema,
   resolveModelOrAlias,
+  SYNCED_CATALOG_PROVIDER_SPECS,
   UPSTREAM_PROVIDER_IDS,
   type HourlyMetricBucket,
   type IncidentRecord,
@@ -76,33 +70,6 @@ function isConcurrentDuplicateLogEntryError(err: unknown): boolean {
   return /receipt_id/i.test(msg) && /(UNIQUE|SQLITE_CONSTRAINT)/i.test(msg);
 }
 
-const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
-const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
-const KILO_GATEWAY_MODELS_API_URL = 'https://ai-gateway.kilo.ai/api/v1/models';
-const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
-const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
-const VAAYA_MODELS_API_URL = 'https://vaaya.ai/api/llm/v1/models';
-const CLOD_MODELS_API_URL = 'https://api.clod.io/v1/models';
-const FREEINFERENCE_MODELS_API_URL = 'https://freeinference.org/v1/models';
-const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
-const BAZAARLINK_MODELS_API_URL = 'https://api.bazaarlink.ai/v1/models';
-const NOUS_PORTAL_MODELS_API_URL = 'https://inference-api.nousresearch.com/v1/models';
-const COARENA_MODELS_API_URL = 'https://coarena.ai/api/v1/models';
-const KADO_MODELS_API_URL = 'https://api.kado.so/v1/models';
-const AIHORDE_MODELS_API_URL = 'https://oai.aihorde.net/v1/models';
-const BLOCKRUN_MODELS_API_URL = 'https://blockrun.ai/api/v1/models';
-const MUNITO_MODELS_API_URL = 'https://api.munito.ai/inference/v1/models';
-const KITANI_MODELS_API_URL = 'https://api.kitani.ai/v1/models';
-const WATERFALL_MODELS_API_URL = 'https://api.getwaterfall.org/v1/models';
-const LLMTR_MODELS_API_URL = 'https://llmtr.com/v1/models';
-const GONKA_MODELS_API_URL = 'https://proxy.gonkabroker.com/v1/models';
-const RUNCRATE_MODELS_API_URL = 'https://api.runcrate.ai/v1/models';
-const ROUTEWAY_MODELS_API_URL = 'https://api.routeway.ai/v1/models';
-const OPENTYPHOON_MODELS_API_URL = 'https://api.opentyphoon.ai/v1/models';
-const PLUGSKY_MODELS_API_URL = 'https://api.plugsky.com/v1/models';
-const MALIBU_MODELS_API_URL = 'https://api.malibu.tech/v1/models';
-const SYNAP402_MODELS_API_URL = 'https://synap402.com/v1/models';
-const MOONDREAM_MODELS_API_URL = 'https://api.moondream.ai/v1/models';
 const LIGHTWEIGHT_CATALOG_TIMEOUT_MS = 2000;
 const LIGHTWEIGHT_CATALOG_CONCURRENCY = 5;
 
@@ -110,35 +77,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const KNOWN_UPSTREAM_PROVIDER_IDS = new Set<string>(UPSTREAM_PROVIDER_IDS);
 
-export const SYNCED_CATALOG_PROVIDER_IDS = [
-  'openrouter',
-  'nvidia-nim',
-  'kilo-gateway',
-  'requesty',
-  'modelscope',
-  'vaaya',
-  'clod',
-  'freeinference',
-  'orcarouter',
-  'bazaarlink',
-  'nous-portal',
-  'coarena',
-  'kado',
-  'aihorde',
-  'blockrun',
-  'munito',
-  'kitani',
-  'waterfall',
-  'llmtr',
-  'gonka',
-  'runcrate',
-  'routeway',
-  'opentyphoon',
-  'plugsky',
-  'malibu',
-  'synap402',
-  'moondream',
-] as const satisfies readonly UpstreamProviderId[];
+export const SYNCED_CATALOG_PROVIDER_IDS = SYNCED_CATALOG_PROVIDER_SPECS.map(
+  (spec) => spec.provider,
+) as readonly UpstreamProviderId[];
 
 const SYNCED_CATALOG_PROVIDERS = new Set<UpstreamProviderId>(SYNCED_CATALOG_PROVIDER_IDS);
 
@@ -388,144 +329,12 @@ async function fetchLightweightLiveCatalogFallback(
     readonly url: string;
     readonly extract: (payload: unknown) => string[];
     readonly headers?: Readonly<Record<string, string>>;
-  }> = [
-    {
-      provider: 'openrouter',
-      url: env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
-      extract: extractLiveOpenRouterFreeIds,
-    },
-    {
-      provider: 'nvidia-nim',
-      url: env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
-      extract: extractLiveNvidiaNimIds,
-    },
-    {
-      provider: 'kilo-gateway',
-      url: env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
-      extract: extractLiveKiloGatewayFreeIds,
-    },
-    {
-      provider: 'requesty',
-      url: env.REQUESTY_MODELS_URL?.trim() || REQUESTY_MODELS_API_URL,
-      extract: extractLiveRequestyFreeIds,
-    },
-    {
-      provider: 'modelscope',
-      url: env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
-      extract: extractLiveModelScopeIds,
-    },
-    {
-      provider: 'vaaya',
-      url: env.VAAYA_MODELS_URL?.trim() || VAAYA_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'clod',
-      url: env.CLOD_MODELS_URL?.trim() || CLOD_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'freeinference',
-      url: env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
-      extract: extractLiveRuncrateFreeIds,
-    },
-    {
-      provider: 'orcarouter',
-      url: env.ORCAROUTER_MODELS_URL?.trim() || ORCAROUTER_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'bazaarlink',
-      url: env.BAZAARLINK_MODELS_URL?.trim() || BAZAARLINK_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'nous-portal',
-      url: env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'coarena',
-      url: env.COARENA_MODELS_URL?.trim() || COARENA_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'kado',
-      url: env.KADO_MODELS_URL?.trim() || KADO_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'aihorde',
-      url: env.AIHORDE_MODELS_URL?.trim() || AIHORDE_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-      headers: { 'Client-Agent': 'wireseal:1.0:https://wireseal.dev' },
-    },
-    {
-      provider: 'blockrun',
-      url: env.BLOCKRUN_MODELS_URL?.trim() || BLOCKRUN_MODELS_API_URL,
-      extract: extractLiveBlockRunFreeIds,
-    },
-    {
-      provider: 'munito',
-      url: env.MUNITO_MODELS_URL?.trim() || MUNITO_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'kitani',
-      url: env.KITANI_MODELS_URL?.trim() || KITANI_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'waterfall',
-      url: env.WATERFALL_MODELS_URL?.trim() || WATERFALL_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'llmtr',
-      url: env.LLMTR_MODELS_URL?.trim() || LLMTR_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'gonka',
-      url: env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
-      extract: extractLiveRuncrateFreeIds,
-    },
-    {
-      provider: 'runcrate',
-      url: env.RUNCRATE_MODELS_URL?.trim() || RUNCRATE_MODELS_API_URL,
-      extract: extractLiveRuncrateFreeIds,
-    },
-    {
-      provider: 'routeway',
-      url: env.ROUTEWAY_MODELS_URL?.trim() || ROUTEWAY_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'opentyphoon',
-      url: env.OPENTYPHOON_MODELS_URL?.trim() || OPENTYPHOON_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'plugsky',
-      url: env.PLUGSKY_MODELS_URL?.trim() || PLUGSKY_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'malibu',
-      url: env.MALIBU_MODELS_URL?.trim() || MALIBU_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-    {
-      provider: 'synap402',
-      url: env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
-      extract: extractLiveRuncrateFreeIds,
-    },
-    {
-      provider: 'moondream',
-      url: env.MOONDREAM_MODELS_URL?.trim() || MOONDREAM_MODELS_API_URL,
-      extract: extractLiveOpenAiCompatFreeIds,
-    },
-  ];
+  }> = SYNCED_CATALOG_PROVIDER_SPECS.map((spec) => ({
+    provider: spec.provider,
+    url: env[spec.envUrlKey]?.trim() || spec.defaultUrl,
+    extract: spec.extractIds,
+    ...('headers' in spec ? { headers: spec.headers } : {}),
+  }));
 
   for (let i = 0; i < targets.length; i += LIGHTWEIGHT_CATALOG_CONCURRENCY) {
     const batch = targets.slice(i, i + LIGHTWEIGHT_CATALOG_CONCURRENCY);
@@ -534,7 +343,7 @@ async function fetchLightweightLiveCatalogFallback(
         try {
           const { response: res, rawResponseBody } = await fetchBoundedText(fetchFn, target.url, {
             method: 'GET',
-            headers: { Accept: 'application/json', ...(target.headers ?? {}) },
+            headers: { Accept: 'application/json', ...target.headers },
           }, {
             timeoutMs: LIGHTWEIGHT_CATALOG_TIMEOUT_MS,
             maxBytes: 4 * 1024 * 1024,
@@ -784,9 +593,11 @@ function applyHonestStalenessToChallengeScore(
       ? Math.max(0, (previousEvaluatedAtMs - receiptMs) / 60_000)
       : undefined;
 
-  return applyChallengeScoreStaleness(existingScore, stalenessMinutes, {
-    ...(previousEvaluatedAgeMinutes !== undefined ? { previousEvaluatedAgeMinutes } : {}),
-  });
+  return applyChallengeScoreStaleness(
+    existingScore,
+    stalenessMinutes,
+    previousEvaluatedAgeMinutes !== undefined ? { previousEvaluatedAgeMinutes } : {},
+  );
 }
 
 function snapshotChallenges(snapshot: StatusSnapshot): ModelChallengeState[] {
@@ -944,7 +755,7 @@ export async function publishModelStatus(
       if (!record) {
         // A live proof can race another model on cold KV. Recreate only
         // evidence tied to a current route, without inventing traffic.
-        const model = ALL_MODELS.find(m => m.id === state.modelId);
+        const model = getModelById(state.modelId);
         const route = model?.routes.find(r => r.provider === receipt.upstreamProvider);
         if (!liveProofStates || !route) continue;
         record = {

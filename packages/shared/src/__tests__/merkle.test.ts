@@ -96,7 +96,7 @@ describe('C2SP tlog-tiles Merkle tree & checkpoints', () => {
     }
 
     // Rewrite historical leaf 2 -> consistency proof against old root MUST fail
-    const rewritten = [...allLeaves.slice(0, 12)];
+    const rewritten = allLeaves.slice(0, 12);
     rewritten[2] = await hashLeaf('rewritten-history');
     const rewrittenRoot12 = await computeMerkleRoot(rewritten);
     const forgedProof = await buildConsistencyProof(rewritten, 7);

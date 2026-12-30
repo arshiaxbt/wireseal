@@ -164,7 +164,7 @@ const AnthropicContentBlockSchema = z.union([
   AnthropicUnknownBlockSchema,
 ]);
 
-export type AnthropicContentBlock = z.infer<typeof AnthropicContentBlockSchema>;
+type AnthropicContentBlock = z.infer<typeof AnthropicContentBlockSchema>;
 
 const AnthropicMessageSchema = z
   .object({

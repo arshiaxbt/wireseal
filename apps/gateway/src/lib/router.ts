@@ -684,14 +684,17 @@ export function parseProviderRoutingPreferences(
   };
 }
 
+function normalizePrincipalForModelScope(principal: AuthenticatedPrincipal): AuthenticatedPrincipal {
+  // Direct lookup resolves fixed shorthands while leaving wildcards and semantic aliases intact.
+  const allowedModels = principal.allowedModels?.map((id) => getModelById(id)?.id ?? id);
+  return allowedModels ? { ...principal, allowedModels } : principal;
+}
+
 export function isWiresealModelAllowedByPrincipal(
   principal: AuthenticatedPrincipal,
   model: WiresealModel,
 ): boolean {
-  // Direct lookup resolves fixed shorthands while leaving wildcards and semantic aliases intact.
-  const allowedModels = principal.allowedModels?.map((id) => getModelById(id)?.id ?? id);
-  const scopedPrincipal = allowedModels ? { ...principal, allowedModels } : principal;
-  return isModelAllowedForPrincipal(scopedPrincipal, model.id, {
+  return isModelAllowedForPrincipal(normalizePrincipalForModelScope(principal), model.id, {
     isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
     isFlagship: model.isFlagship === true,
     isSubagent: model.isSubagent === true,
@@ -822,22 +825,6 @@ export async function loadUnifiedModelStatusMap(
 ): Promise<Map<string, NormalizedModelStatusEntry>> {
   const snapshot = await loadUnifiedModelStatusSnapshot(env, nowMs);
   return snapshot.entries;
-}
-
-/**
- * Backward-compatible loader returning legacy `ModelStatusSnapshot` entries when present.
- */
-export async function loadModelStatusMap(
-  env: GatewayBindings,
-): Promise<Map<string, ModelStatusSnapshot>> {
-  const unified = await loadUnifiedModelStatusMap(env);
-  const out = new Map<string, ModelStatusSnapshot>();
-  for (const [id, entry] of unified.entries()) {
-    if (entry.legacySnapshot) {
-      out.set(id, entry.legacySnapshot);
-    }
-  }
-  return out;
 }
 
 // The configured display chain is a preference. Semantic routing can rank any
@@ -1223,6 +1210,22 @@ function computeLiveLatencyBonus(
   return delta;
 }
 
+const NEVER_STOP_CASCADE_INDEX_CACHE = new WeakMap<SemanticAlias, ReadonlyMap<string, number>>();
+const POOL_LIMIT_ERROR_RE = /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/;
+
+function getNeverStopCascadeIndexMap(alias: SemanticAlias): ReadonlyMap<string, number> {
+  const cached = NEVER_STOP_CASCADE_INDEX_CACHE.get(alias);
+  if (cached) return cached;
+  const map = new Map<string, number>();
+  map.set(alias.targetModelId, 0);
+  for (let i = 0; i < alias.fallbackModelIds.length; i++) {
+    const id = alias.fallbackModelIds[i]!;
+    if (!map.has(id)) map.set(id, i + 1);
+  }
+  NEVER_STOP_CASCADE_INDEX_CACHE.set(alias, map);
+  return map;
+}
+
 function scoreModelForSemanticAlias(
   model: WiresealModel,
   alias: SemanticAlias,
@@ -1236,10 +1239,9 @@ function scoreModelForSemanticAlias(
 
   switch (alias.id) {
     case 'wireseal/never-stop': {
-      const cascade = [alias.targetModelId, ...alias.fallbackModelIds];
-      const cascadeIdx = cascade.indexOf(model.id);
+      const cascadeIdx = getNeverStopCascadeIndexMap(alias).get(model.id);
 
-      if (cascadeIdx !== -1) {
+      if (cascadeIdx !== undefined) {
         return 1000 - cascadeIdx * 30 + visionBoost;
       }
       return (
@@ -1382,6 +1384,9 @@ function expandCandidatesForModel(options: {
   readonly preferredProvider: UpstreamProviderId | undefined;
   readonly restrictProvider?: UpstreamProviderId;
   readonly providerPrefs?: ProviderRoutingPreferences;
+  readonly precomputedOnlySet?: ReadonlySet<UpstreamProviderId>;
+  readonly precomputedIgnoreSet?: ReadonlySet<UpstreamProviderId>;
+  readonly precomputedOrderIndexMap?: ReadonlyMap<UpstreamProviderId, number>;
   readonly stickyProvider?: LlmUpstreamProviderId;
   readonly preferNativeJsonSchema?: boolean;
   readonly zdrOnly: boolean;
@@ -1445,7 +1450,7 @@ function expandCandidatesForModel(options: {
   // A shared account can exhaust its quota while a personal key on the same route is healthy.
   const poolLimit = (provider: UpstreamProviderId, code?: string) =>
     ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(provider) &&
-    /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/.test(code ?? '');
+    POOL_LIMIT_ERROR_RE.test(code ?? '');
   const modelPrunedByHealth =
     healthEntry !== undefined &&
     (healthEntry.state === 'pruned' ||
@@ -1463,7 +1468,7 @@ function expandCandidatesForModel(options: {
     : model.routes;
 
   if (providerPrefs?.only) {
-    const onlySet = new Set(providerPrefs.only);
+    const onlySet = options.precomputedOnlySet ?? new Set(providerPrefs.only);
     const hadCredsBeforeOnly = baseRoutes.some((r) => (userCreds.get(r.provider)?.length ?? 0) > 0);
     const filtered = baseRoutes.filter((route) => {
       if (onlySet.has(route.provider)) return true;
@@ -1477,7 +1482,7 @@ function expandCandidatesForModel(options: {
   }
 
   if (providerPrefs?.ignore && providerPrefs.ignore.length > 0) {
-    const ignoreSet = new Set<UpstreamProviderId>(providerPrefs.ignore);
+    const ignoreSet = options.precomputedIgnoreSet ?? new Set<UpstreamProviderId>(providerPrefs.ignore);
     const removedCredRoute = baseRoutes.some(
       (r) => ignoreSet.has(r.provider) && (userCreds.get(r.provider)?.length ?? 0) > 0,
     );
@@ -1492,10 +1497,13 @@ function expandCandidatesForModel(options: {
     baseRoutes = filtered;
   }
 
-  const orderIndexMap = new Map<UpstreamProviderId, number>();
-  if (providerPrefs?.order && providerPrefs.order.length > 0) {
-    providerPrefs.order.forEach((p, idx) => orderIndexMap.set(p, idx));
-  }
+  const orderIndexMap = options.precomputedOrderIndexMap ?? (() => {
+    const map = new Map<UpstreamProviderId, number>();
+    if (providerPrefs?.order && providerPrefs.order.length > 0) {
+      providerPrefs.order.forEach((p, idx) => map.set(p, idx));
+    }
+    return map;
+  })();
 
   const sortedRoutes = [...baseRoutes].sort((a, b) => {
     if (orderIndexMap.size > 0) {
@@ -1825,9 +1833,18 @@ export async function planRouteExecution(options: {
     });
   }
 
+  const scopedPrincipal = normalizePrincipalForModelScope(options.principal);
+  const modelAllowedForScopedPrincipal = (model: WiresealModel) =>
+    isModelAllowedForPrincipal(scopedPrincipal, model.id, {
+      isZdr: model.routes.some((r) => r.privacyPolicy === 'zdr'),
+      isFlagship: model.isFlagship === true,
+      isSubagent: model.isSubagent === true,
+      category: model.category,
+    });
+
   // V5.0 Scoped Virtual Key fast-fail check on pinned canonical models (before vault/DO RPCs!)
   if (!inlineChain && !isComboAttempt && !alias && resolved) {
-    if (!isWiresealModelAllowedByPrincipal(options.principal, resolved.model)) {
+    if (!modelAllowedForScopedPrincipal(resolved.model)) {
       throw new RouteResolutionError({
         status: 403,
         code: 'model_not_allowed_for_key',
@@ -1892,7 +1909,11 @@ export async function planRouteExecution(options: {
   const { killedProviders } = featureFlags;
   // Keep connected, disabled accounts visible for 503 classification without refreshing them.
   const ignoredProviders = new Set(providerPrefs?.ignore);
-  const onlyProviders = providerPrefs?.only && new Set(providerPrefs.only);
+  const onlyProviders = providerPrefs?.only ? new Set(providerPrefs.only) : undefined;
+  const orderIndexMap = new Map<UpstreamProviderId, number>();
+  if (providerPrefs?.order && providerPrefs.order.length > 0) {
+    providerPrefs.order.forEach((p, idx) => orderIndexMap.set(p, idx));
+  }
   const providerAllowed = (id: UpstreamProviderId) =>
     (!onlyProviders || onlyProviders.has(id)) && !ignoredProviders.has(id);
   const skipOAuthRefresh = options.dryRun || onlyProviders?.size === 0 ? true
@@ -2051,6 +2072,9 @@ export async function planRouteExecution(options: {
     cooldownMap,
     preferredProvider: options.principal.preferredProvider,
     providerPrefs,
+    precomputedOnlySet: onlyProviders,
+    precomputedIgnoreSet: ignoredProviders,
+    precomputedOrderIndexMap: orderIndexMap,
     stickyProvider,
     preferNativeJsonSchema,
     nowMs,
@@ -2456,7 +2480,7 @@ export async function planRouteExecution(options: {
         : undefined;
 
     const scopeFilteredModels = semanticAliasPool(alias.id).models.filter(
-      (model) => isWiresealModelAllowedByPrincipal(options.principal, model),
+      (model) => modelAllowedForScopedPrincipal(model),
     );
 
     if (scopeFilteredModels.length === 0) {
@@ -2467,10 +2491,12 @@ export async function planRouteExecution(options: {
       });
     }
 
+    const aliasScores = new Map<string, number>();
+    for (const model of scopeFilteredModels) {
+      aliasScores.set(model.id, scoreModelForSemanticAlias(model, alias, statusMap.get(model.id), complexity));
+    }
     const eligibleModels = scopeFilteredModels.sort((a, b) => {
-      const scoreDiff =
-        scoreModelForSemanticAlias(b, alias, statusMap.get(b.id), complexity) -
-        scoreModelForSemanticAlias(a, alias, statusMap.get(a.id), complexity);
+      const scoreDiff = (aliasScores.get(b.id) ?? 0) - (aliasScores.get(a.id) ?? 0);
       if (scoreDiff !== 0) return scoreDiff;
       return a.popularityRank - b.popularityRank;
     });
@@ -2553,7 +2579,6 @@ export async function planRouteExecution(options: {
       // and `wireseal/auto`: prefer connected high-headroom fast routes FIRST so flagship daily
       // quotas are reserved for `standard` and `frontier` turns.
       const isInlineChain = isInlineModelChain(resolved.requestedId);
-      const resultCandidates = isInlineChain ? list : prioritizeIndependentQuotaPools(list);
       if (isPromptAwareAlias && complexity?.tier === 'trivial' && list.length > 1) {
         const offloadBuckets: RouteCandidate[][] = NEVER_STOP_TRIVIAL_OFFLOAD_MODELS.map(() => []);
         const otherCandidates: RouteCandidate[] = [];
@@ -2590,7 +2615,7 @@ export async function planRouteExecution(options: {
         }
       }
 
-      return resultCandidates;
+      return isInlineChain ? list : prioritizeIndependentQuotaPools(list);
     };
 
     let allCandidates = expandAliasCandidates();
@@ -2789,52 +2814,40 @@ export async function planRouteExecution(options: {
   let fallbackCandidates: RouteCandidate[] = [];
   if (allowModelFailover) {
     fallbackModelIds = [];
+    const seenFallbackIds = new Set<string>([targetModel.id]);
+    const pushFallbackId = (id: string) => {
+      if (seenFallbackIds.has(id)) return;
+      seenFallbackIds.add(id);
+      fallbackModelIds.push(id);
+    };
     if (effectiveNeverStop) {
       const peerChain = getNeverStopChainForModel(targetModel.id, {
         zdrOnly: effectiveZdrOnly,
       });
       for (const peerId of peerChain) {
-        if (peerId !== targetModel.id && !fallbackModelIds.includes(peerId)) {
-          fallbackModelIds.push(peerId);
-        }
+        pushFallbackId(peerId);
       }
     }
     for (const candidateModel of ELITE_MODELS) {
-      if (
-        candidateModel.id !== targetModel.id &&
-        candidateModel.category === targetModel.category &&
-        !fallbackModelIds.includes(candidateModel.id)
-      ) {
-        fallbackModelIds.push(candidateModel.id);
+      if (candidateModel.category === targetModel.category) {
+        pushFallbackId(candidateModel.id);
       }
     }
     for (const candidateModel of ALL_MODELS) {
-      if (
-        candidateModel.id !== targetModel.id &&
-        candidateModel.category === targetModel.category &&
-        !fallbackModelIds.includes(candidateModel.id)
-      ) {
-        fallbackModelIds.push(candidateModel.id);
+      if (candidateModel.category === targetModel.category) {
+        pushFallbackId(candidateModel.id);
       }
     }
     for (const candidateModel of ELITE_MODELS) {
-      if (candidateModel.id !== targetModel.id && !fallbackModelIds.includes(candidateModel.id)) {
-        fallbackModelIds.push(candidateModel.id);
+      pushFallbackId(candidateModel.id);
+    }
+    for (const candidateModel of ALL_MODELS) {
+      if (candidateModel.isFlagship) {
+        pushFallbackId(candidateModel.id);
       }
     }
     for (const candidateModel of ALL_MODELS) {
-      if (
-        candidateModel.id !== targetModel.id &&
-        candidateModel.isFlagship &&
-        !fallbackModelIds.includes(candidateModel.id)
-      ) {
-        fallbackModelIds.push(candidateModel.id);
-      }
-    }
-    for (const candidateModel of ALL_MODELS) {
-      if (candidateModel.id !== targetModel.id && !fallbackModelIds.includes(candidateModel.id)) {
-        fallbackModelIds.push(candidateModel.id);
-      }
+      pushFallbackId(candidateModel.id);
     }
 
     // First collect strictly uncooled fallback candidates so healthy providers ALWAYS run ahead of 429-cooled providers!

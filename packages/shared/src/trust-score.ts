@@ -10,6 +10,8 @@ import {
 } from './headers.js';
 import { UPSTREAM_PROVIDER_IDS } from './models.js';
 
+const UPSTREAM_PROVIDER_ID_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
+
 /**
  * Honest verification states distinguishing live catalog availability,
  * passive user-traffic observation, active cryptographic challenge verification,
@@ -416,7 +418,9 @@ export function parseModelHealthSnapshotV1(raw: unknown): ModelHealthSnapshotV1 
       else delete route.lastErrorMessage;
       if (route.state === 'pruned' && !summary && code) {
         const provider = route.routeKey.split(':', 1)[0];
-        summary = UPSTREAM_PROVIDER_IDS.some(id => id === provider) ? provider + ': ' + code : code;
+        summary = provider !== undefined && UPSTREAM_PROVIDER_ID_SET.has(provider)
+          ? provider + ': ' + code
+          : code;
       }
     }
     if (model.state !== 'pruned') delete model.prunedReason;

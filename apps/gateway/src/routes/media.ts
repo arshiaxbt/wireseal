@@ -977,28 +977,26 @@ export async function buildMediaCandidates(options: {
         },
       ]);
     }
-  } else {
-    // Pass the authentic principal (preserving real `isPlayground`!) so anonymous Playground traffic never wakes Neon Postgres!
-    const allCreds = await resolveAllUserProviderCredentials({
-      principal: {
-        ...options.principal,
-        zdrOnly,
-      },
-      env: c.env,
-      nowMs,
-      fetchImpl: runtime.fetchImpl,
-      skipOAuthRefresh: killedProviders,
-      candidateProviders: candidateProviderAllowlist,
-      onBackgroundWrite: (p) => safeWaitUntil(c, p),
-      runtimeResolver: runtime.resolveProviderCredential,
-      runtimeListResolver: runtime.resolveUserCredentials,
-    });
-    for (const [provider, list] of allCreds.entries()) {
-      credsByProvider.set(provider, [...list]);
-    }
   }
 
-  const [cooldowns, activeOutages, healthSnapshot, cachedCatalog, statuses] = await Promise.all([
+  const [allCreds, cooldowns, activeOutages, healthSnapshot, cachedCatalog, statuses] = await Promise.all([
+    explicitKey
+      ? Promise.resolve(null)
+      // Pass the authentic principal (preserving real `isPlayground`!) so anonymous Playground traffic never wakes Neon Postgres!
+      : resolveAllUserProviderCredentials({
+          principal: {
+            ...options.principal,
+            zdrOnly,
+          },
+          env: c.env,
+          nowMs,
+          fetchImpl: runtime.fetchImpl,
+          skipOAuthRefresh: killedProviders,
+          candidateProviders: candidateProviderAllowlist,
+          onBackgroundWrite: (p) => safeWaitUntil(c, p),
+          runtimeResolver: runtime.resolveProviderCredential,
+          runtimeListResolver: runtime.resolveUserCredentials,
+        }),
     options.preloadedCooldowns !== undefined
       ? Promise.resolve(options.preloadedCooldowns)
       : getActiveProviderCooldowns(c.env, {
@@ -1010,6 +1008,11 @@ export async function buildMediaCandidates(options: {
     readCachedCatalogSyncV2(c.env, nowMs),
     loadUnifiedModelStatusMap(c.env, nowMs),
   ]);
+  if (allCreds) {
+    for (const [provider, list] of allCreds.entries()) {
+      credsByProvider.set(provider, [...list]);
+    }
+  }
   const active = new Map(
     cooldowns.filter((cd) => cd.cooldownUntilMs > nowMs).map((cd) => [`${cd.provider}:${cd.keyLabel}`, cd]),
   );
@@ -1236,14 +1239,14 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
     }
   }
 
-  const featureFlags = await getRequestFlags(c, principal.userId);
   const tokenMetered = expectedModalities.includes('embeddings') || expectedModalities.includes('decision');
   const estimatedTokens = tokenMetered ? Math.max(1, Math.ceil(requestBytes.byteLength / 4)) : 0;
   let actualTokens = 0;
 
-  // Enforce per-key RPM / Playground caps + load active cooldowns in ONE QuotaCoordinatorDO RPC
-  const { lease: mediaQuota, activeCooldowns: preloadedMediaCooldowns } =
-    await acquireQuotaWithCooldowns(c.env, {
+  // Overlap feature flags with the single QuotaCoordinatorDO acquire+cooldowns RPC
+  const [featureFlags, { lease: mediaQuota, activeCooldowns: preloadedMediaCooldowns }] = await Promise.all([
+    getRequestFlags(c, principal.userId),
+    acquireQuotaWithCooldowns(c.env, {
       userId: principal.userId,
       ...(principal.apiKeyId ? { apiKeyId: principal.apiKeyId } : {}),
       modelId: preResolved?.model.id ?? parsedSlug.baseModelId,
@@ -1259,7 +1262,8 @@ async function runMediaPipeline(options: MediaPipelineOptions): Promise<Response
         ...(principal.rateLimitRpd !== undefined ? { rpd: principal.rateLimitRpd } : {}),
         ...(principal.rateLimitTpd !== undefined ? { tpd: principal.rateLimitTpd } : {}),
       },
-    });
+    }),
+  ]);
   if (!mediaQuota.allowed) {
     const retryAfter = Math.max(1, Math.ceil(mediaQuota.retryAfterSeconds));
     const mediaQuotaCtx: WiresealErrorContext = {

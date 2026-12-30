@@ -1294,17 +1294,25 @@ export function parseWiresealHeaders(headers: WiresealHeadersLike): WiresealResp
   };
 }
 
+const SDK_TEXT_ENCODER = new TextEncoder();
+const SDK_HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, '0'),
+);
+
 /**
  * Edge-compatible SHA-256 hex digest using standard WebCrypto (`crypto.subtle`).
  */
 export async function sha256Hex(input: string | Uint8Array): Promise<string> {
-  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', copy.buffer);
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  const bytes = typeof input === 'string' ? SDK_TEXT_ENCODER.encode(input) : input;
+  const data = bytes.buffer instanceof ArrayBuffer
+    ? (bytes as Uint8Array<ArrayBuffer>)
+    : new Uint8Array(bytes);
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', data));
+  let out = '';
+  for (let i = 0; i < digest.length; i++) {
+    out += SDK_HEX_TABLE[digest[i]!]!;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -2091,8 +2099,8 @@ export class Wireseal {
       providerRouting: options.providerRouting,
       sessionId: options.sessionId ?? this.sessionId,
       extraHeaders: {
-        ...(this.defaultHeaders ?? {}),
-        ...(options.headers ?? {}),
+        ...this.defaultHeaders,
+        ...options.headers,
       },
     });
 
@@ -2448,7 +2456,7 @@ export class Wireseal {
 
     const extraHeaders: Record<string, string> = {
       'anthropic-version': params.anthropicVersion ?? '2023-06-01',
-      ...(params.headers ?? {}),
+      ...params.headers,
     };
 
     const isStream = params.stream === true;

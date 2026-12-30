@@ -97,14 +97,17 @@ export class SqliteD1Database implements D1DatabaseLike {
   }
 
   prepare(query: string): D1PreparedStatementLike {
-    const db = this;
+    const getSqlite = () => this.sqlite;
+    const bumpQueryCount = () => {
+      this.queryCount++;
+    };
     const makeStatement = (bound: unknown[]): D1PreparedStatementLike => ({
       bind(...values: unknown[]) {
         return makeStatement(values);
       },
       async first<T = Record<string, unknown>>(colName?: string): Promise<T | null> {
-        db.queryCount++;
-        const stmt = db.sqlite.prepare(query);
+        bumpQueryCount();
+        const stmt = getSqlite().prepare(query);
         const normalized = bound.map((v) => (v instanceof Uint8Array ? v : (v as never)));
         const row = stmt.get(...(normalized as never[])) as Record<string, unknown> | undefined;
         if (!row) return null;
@@ -114,8 +117,8 @@ export class SqliteD1Database implements D1DatabaseLike {
         return row as T;
       },
       async run<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
-        db.queryCount++;
-        const stmt = db.sqlite.prepare(query);
+        bumpQueryCount();
+        const stmt = getSqlite().prepare(query);
         const normalized = bound.map((v) => (v instanceof Uint8Array ? v : (v as never)));
         const res = stmt.run(...(normalized as never[]));
         return {
@@ -127,8 +130,8 @@ export class SqliteD1Database implements D1DatabaseLike {
         };
       },
       async all<T = Record<string, unknown>>(): Promise<D1ResultLike<T>> {
-        db.queryCount++;
-        const stmt = db.sqlite.prepare(query);
+        bumpQueryCount();
+        const stmt = getSqlite().prepare(query);
         const normalized = bound.map((v) => (v instanceof Uint8Array ? v : (v as never)));
         const rows = stmt.all(...(normalized as never[])) as T[];
         return { success: true, results: rows };

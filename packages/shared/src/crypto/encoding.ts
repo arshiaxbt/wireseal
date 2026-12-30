@@ -5,6 +5,13 @@ const textDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 export function utf8ToBytes(value: string): Uint8Array<ArrayBuffer> {
   const encoded = textEncoder.encode(value);
+  if (
+    encoded.buffer instanceof ArrayBuffer &&
+    encoded.byteOffset === 0 &&
+    encoded.byteLength === encoded.buffer.byteLength
+  ) {
+    return encoded as Uint8Array<ArrayBuffer>;
+  }
   const copy = new Uint8Array(new ArrayBuffer(encoded.byteLength));
   copy.set(encoded);
   return copy;
@@ -23,11 +30,14 @@ export function toArrayBufferBytes(data: Uint8Array | ArrayBuffer): Uint8Array<A
   return copy;
 }
 
+const HEX_TABLE: readonly string[] = Array.from({ length: 256 }, (_, i) =>
+  i.toString(16).padStart(2, '0'),
+);
+
 export function bytesToHex(bytes: Uint8Array): string {
   let out = '';
   for (let i = 0; i < bytes.length; i++) {
-    const byte = bytes[i]!;
-    out += byte.toString(16).padStart(2, '0');
+    out += HEX_TABLE[bytes[i]!]!;
   }
   return out;
 }

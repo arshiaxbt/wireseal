@@ -21,7 +21,7 @@ export const KV_MODELS_HEALTH_KEY = 'models:health:v1';
 export const KV_MODELS_HEALTH_TTL_SECONDS = 86_400;
 export const KV_OBSERVATORY_TELEMETRY_KEY = 'observatory:telemetry:v1';
 
-export const ROUTE_DEGRADED_FAILURE_THRESHOLD = 1;
+const ROUTE_DEGRADED_FAILURE_THRESHOLD = 1;
 export const ROUTE_PRUNE_FAILURE_THRESHOLD = 2;
 export const ROUTE_RECOVERY_PASS_THRESHOLD = 3;
 export const PASSIVE_FAILURE_PRUNE_THRESHOLD = 3;

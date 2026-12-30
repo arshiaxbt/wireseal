@@ -164,6 +164,10 @@ function credentialFields(provider: UpstreamProviderId) {
   };
 }
 
+const ENRICHED_PROVIDERS = Object.fromEntries(
+  UPSTREAM_PROVIDER_IDS.map((pid) => [pid, { ...PROVIDER_METADATA[pid], ...credentialFields(pid) }]),
+);
+
 function resolveLiveTtftMs(entry: NormalizedModelStatusEntry | undefined): number | null {
   if (entry?.v3Record) {
     return entry.v3Record.passive.p50TtftMs;
@@ -491,6 +495,32 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
   const matchesRoute = (route: MediaUpstreamRoute) =>
     (!providerFilter || route.provider === providerFilter) && (!zdrOnly || route.privacyPolicy === 'zdr');
 
+  // Compute-on-miss memos avoid re-evaluating shared pool members while respecting query filters.
+  const llmLiveMemo = new Map<string, boolean>();
+  const llmAccessMemo = new Map<string, boolean>();
+  const checkLlmLive = (model: WiresealModel): boolean => {
+    const cached = llmLiveMemo.get(model.id);
+    if (cached !== undefined) return cached;
+    const value = isLlmModelLive(model, liveRouteCtx, liveOpts);
+    llmLiveMemo.set(model.id, value);
+    return value;
+  };
+  const checkLlmAccessible = (model: WiresealModel): boolean => {
+    if (!principal) return false;
+    const cached = llmAccessMemo.get(model.id);
+    if (cached !== undefined) return cached;
+    const value = isModelAccessibleForUser(
+      model,
+      principal,
+      connectedProviders,
+      zdrOnly,
+      liveRouteCtx,
+      providerFilter,
+    );
+    llmAccessMemo.set(model.id, value);
+    return value;
+  };
+
   const allMappedModelEntries = sourceModels
     .filter((model) => {
       if (!model.routes.some(matchesRoute)) return false;
@@ -503,17 +533,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     .map((model) => {
       const statusEntry = statusMap.get(model.id);
       const healthEntry = healthSnapshot?.models[model.id];
-      const liveAvailable = isLlmModelLive(model, liveRouteCtx, liveOpts);
-      const accessible = principal
-        ? isModelAccessibleForUser(
-            model,
-            principal,
-            connectedProviders,
-            zdrOnly,
-            liveRouteCtx,
-            providerFilter,
-          )
-        : false;
+      const liveAvailable = checkLlmLive(model);
+      const accessible = checkLlmAccessible(model);
       const primaryProvider = model.routes[0]!.provider;
       const freeLimits = PROVIDER_METADATA[primaryProvider].freeLimits;
       const liveTtftMs = resolveLiveTtftMs(statusEntry);
@@ -596,16 +617,12 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     if (flagshipOnly && !target.isFlagship) return null;
     if (featuredOnly && !target.isFeaturedTop) return null;
     if (subagentOnly && alias.id !== 'wireseal/subagent' && !target.isSubagent) return null;
-    const aliasAccessible = principal
-      ? compatible.some((m) =>
-          isModelAccessibleForUser(m, principal, connectedProviders, zdrOnly, liveRouteCtx, providerFilter),
-        )
-      : false;
+    const aliasAccessible = principal ? compatible.some(checkLlmAccessible) : false;
 
     if (filterToConnected && !aliasAccessible) return null;
 
     const statusEntry = statusMap.get(target.id);
-    const liveAvailable = compatible.some((m) => isLlmModelLive(m, liveRouteCtx, liveOpts));
+    const liveAvailable = compatible.some(checkLlmLive);
     if (!includeOffline && !liveAvailable) return null;
     const primaryProvider = target.routes[0]!.provider;
 
@@ -743,6 +760,31 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
     })
     .filter((item): item is NonNullable<typeof item> => item !== null);
 
+  const mediaLiveMemo = new Map<string, boolean>();
+  const mediaAccessMemo = new Map<string, boolean>();
+  const checkMediaLive = (m: WiresealMediaModel): boolean => {
+    const cached = mediaLiveMemo.get(m.id);
+    if (cached !== undefined) return cached;
+    const value = isMediaModelLive(m, liveRouteCtx, liveOpts);
+    mediaLiveMemo.set(m.id, value);
+    return value;
+  };
+  const checkMediaAccessible = (m: WiresealMediaModel): boolean => {
+    if (!principal) return false;
+    const cached = mediaAccessMemo.get(m.id);
+    if (cached !== undefined) return cached;
+    const value = isMediaModelAccessibleForUser(
+      m,
+      principal,
+      connectedProviders,
+      zdrOnly,
+      liveRouteCtx,
+      providerFilter,
+    );
+    mediaAccessMemo.set(m.id, value);
+    return value;
+  };
+
   const allMappedMediaEntries =
     includeMedia || modalityFilter || tabGroupFilter
       ? MEDIA_MODELS.filter((m) => {
@@ -752,17 +794,8 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           if (flagshipOnly && !m.isFlagship) return false;
           return true;
         }).map((m) => {
-          const liveAvailable = isMediaModelLive(m, liveRouteCtx, liveOpts);
-          const accessible = principal
-            ? isMediaModelAccessibleForUser(
-                m,
-                principal,
-                connectedProviders,
-                zdrOnly,
-                liveRouteCtx,
-                providerFilter,
-              )
-            : false;
+          const liveAvailable = checkMediaLive(m);
+          const accessible = checkMediaAccessible(m);
           return {
             id: m.id,
             object: 'model' as const,
@@ -824,23 +857,10 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
           const routes = chainModels.flatMap((model) => model.routes);
           if (!target || !routes.some(matchesRoute)) return null;
 
-          const aliasAccessible = principal
-            ? chainModels.some((m) =>
-                isMediaModelAccessibleForUser(
-                  m,
-                  principal,
-                  connectedProviders,
-                  zdrOnly,
-                  liveRouteCtx,
-                  providerFilter,
-                ),
-              )
-            : false;
+          const aliasAccessible = principal ? chainModels.some(checkMediaAccessible) : false;
           if (filterToConnected && !aliasAccessible) return null;
 
-          const aliasLiveAvailable = chainModels.some((m) =>
-            isMediaModelLive(m, liveRouteCtx, liveOpts),
-          );
+          const aliasLiveAvailable = chainModels.some(checkMediaLive);
           if (!includeOffline && !aliasLiveAvailable) return null;
 
           return {
@@ -873,10 +893,6 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       ? [...mediaEntries, ...mediaAliasEntries]
       : [...modelEntries, ...aliasEntries, ...comboEntries, ...mediaEntries, ...mediaAliasEntries];
 
-  const enrichedProviders = Object.fromEntries(
-    UPSTREAM_PROVIDER_IDS.map((pid) => [pid, { ...PROVIDER_METADATA[pid], ...credentialFields(pid) }]),
-  );
-
   const response = new Response(
     JSON.stringify({
       object: 'list',
@@ -889,7 +905,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         live_free_count: catalogSync.openrouter.ids.size,
       },
       catalog_sync: catalogSync.summary,
-      providers: enrichedProviders,
+      providers: ENRICHED_PROVIDERS,
       data: responseData,
     }),
     {

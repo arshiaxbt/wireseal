@@ -1032,7 +1032,7 @@ export async function loadVerifierState(
         state = {
           version: 1,
           cursor: typeof parsed.cursor === 'number' && parsed.cursor >= 0 ? parsed.cursor : 0,
-          consecutiveFailuresByRoute: { ...(parsed.consecutiveFailuresByRoute ?? {}) },
+          consecutiveFailuresByRoute: { ...parsed.consecutiveFailuresByRoute },
           quarantinedRoutesByModel: Object.fromEntries(
             Object.entries(parsed.quarantinedRoutesByModel ?? {}).map(([k, v]) => [
               k,

@@ -118,7 +118,7 @@ function anthropicErrorResponse(
 ): Response {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    ...(extraHeaders ?? {}),
+    ...extraHeaders,
   };
   const retryAfter =
     retryAfterSeconds !== undefined && retryAfterSeconds !== null
@@ -135,7 +135,7 @@ function anthropicErrorResponse(
         ...(code ? { code } : {}),
         message,
         ...(retryAfter !== undefined ? { retry_after: retryAfter } : {}),
-        ...(extraErrorFields ?? {}),
+        ...extraErrorFields,
       },
     }),
     { status, headers },
@@ -368,17 +368,20 @@ export const messagesRoute = new Hono<AppEnv>()
       online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online),
       cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache),
     };
-    const preflight = await resolvePresetPreflight({
-      baseModelId: parsedSlug.baseModelId,
-      comboSlug: parsedInline ? null : parsedSlug.comboSlug,
-      isPlayground: auth.principal.isPlayground,
-      zdrRequired: auth.principal.zdrOnly || effectiveModifiers.zdr,
-      userId: auth.principal.userId,
-      env: c.env,
-      nowMs: runtime.now(),
-      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-      runtimeResolver: runtime.resolveUserCombos,
-    });
+    const [preflight, featureFlags] = await Promise.all([
+      resolvePresetPreflight({
+        baseModelId: parsedSlug.baseModelId,
+        comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+        isPlayground: auth.principal.isPlayground,
+        zdrRequired: auth.principal.zdrOnly || effectiveModifiers.zdr,
+        userId: auth.principal.userId,
+        env: c.env,
+        nowMs: runtime.now(),
+        onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+        runtimeResolver: runtime.resolveUserCombos,
+      }),
+      getRequestFlags(c, auth.principal.userId),
+    ]);
     if (preflight.error !== undefined) {
       return anthropicErrorResponse(404, 'invalid_request_error', preflight.error, null, 'combo_not_found');
     }
@@ -472,7 +475,6 @@ export const messagesRoute = new Hono<AppEnv>()
         Boolean(parsedInline?.modifiers.neverStop) ||
         parsedSlug.baseModelId === 'wireseal/never-stop');
     const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
-    const featureFlags = await getRequestFlags(c, auth.principal.userId);
     const isAliasOrVirtual =
       Boolean(parsedInline) ||
       Boolean(parsedSlug.comboSlug) ||

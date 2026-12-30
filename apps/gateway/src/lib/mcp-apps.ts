@@ -1640,14 +1640,6 @@ export function renderLiveObservatoryAppHtml(options: RenderMcpAppOptions = {}):
   });
 }
 
-export function isMcpAppResourceUri(uri: string): uri is McpAppUri {
-  return (
-    uri === MCP_APP_URIS.MODEL_PICKER ||
-    uri === MCP_APP_URIS.RECEIPT_VERIFIER ||
-    uri === MCP_APP_URIS.LIVE_OBSERVATORY
-  );
-}
-
 export function readMcpAppResource(
   uri: string,
   options: RenderMcpAppOptions = {},

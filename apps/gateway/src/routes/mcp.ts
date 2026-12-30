@@ -151,19 +151,6 @@ export const MCP_SERVER_CARD_NAME = 'dev.wireseal/gateway';
 export const MCP_SERVER_TITLE = 'Wireseal Verified Free AI Gateway';
 export const MCP_SERVER_VERSION = GATEWAY_VERSION;
 
-export const MCP_SERVER_ICONS = [
-  {
-    src: 'https://wireseal.dev/icon.svg',
-    mimeType: 'image/svg+xml',
-    sizes: ['any'],
-  },
-  {
-    src: 'https://wireseal.dev/apple-touch-icon.png',
-    mimeType: 'image/png',
-    sizes: ['180x180'],
-  },
-] as const;
-
 export const MCP_SERVER_INSTRUCTIONS =
   'Wireseal is a verified free AI gateway with Ed25519 receipts and a /v1/sandbox test API. Call wireseal_list_live_models (zero-auth) or wireseal_verify_receipt, and read resources/list for catalog and checkpoint data. With Bearer wsl_live_ or OAuth, use wireseal_check_pool_health, wireseal_list_recent_receipts, wireseal_delegate_subtask, or multimodal tools.';
 
@@ -1300,7 +1287,7 @@ function jsonRpcResult(
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
-        ...(extraHeaders ?? {}),
+        ...extraHeaders,
       },
     },
   );
@@ -1329,7 +1316,7 @@ function jsonRpcError(
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
-        ...(extraHeaders ?? {}),
+        ...extraHeaders,
       },
     },
   );
@@ -1380,7 +1367,7 @@ function mcpToolErrorResult(
           text: message,
         },
       ],
-      structuredContent: { error: message, ...(details ?? {}) },
+      structuredContent: { error: message, ...details },
     },
     200,
   );
@@ -1893,17 +1880,20 @@ async function handleDelegateSubtaskTool(
     online: parsedSlug.modifiers.online || Boolean(parsedInline?.modifiers.online) || args.online,
     cache: parsedSlug.modifiers.cache || Boolean(parsedInline?.modifiers.cache) || args.cache,
   };
-  const preflight = await resolvePresetPreflight({
-    baseModelId: parsedSlug.baseModelId,
-    comboSlug: parsedInline ? null : parsedSlug.comboSlug,
-    isPlayground: authCheck.principal.isPlayground,
-    zdrRequired: authCheck.principal.zdrOnly || effectiveModifiers.zdr,
-    userId: authCheck.principal.userId,
-    env: c.env,
-    nowMs: runtime.now(),
-    onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
-    runtimeResolver: runtime.resolveUserCombos,
-  });
+  const [preflight, featureFlags] = await Promise.all([
+    resolvePresetPreflight({
+      baseModelId: parsedSlug.baseModelId,
+      comboSlug: parsedInline ? null : parsedSlug.comboSlug,
+      isPlayground: authCheck.principal.isPlayground,
+      zdrRequired: authCheck.principal.zdrOnly || effectiveModifiers.zdr,
+      userId: authCheck.principal.userId,
+      env: c.env,
+      nowMs: runtime.now(),
+      onBackgroundWrite: (promise) => safeWaitUntil(c, promise),
+      runtimeResolver: runtime.resolveUserCombos,
+    }),
+    getRequestFlags(c, authCheck.principal.userId),
+  ]);
   if (preflight.error !== undefined) {
     return mcpToolErrorResult(id, preflight.error, { code: 'combo_not_found', status: 404 });
   }
@@ -1994,7 +1984,6 @@ async function handleDelegateSubtaskTool(
       Boolean(parsedInline?.modifiers.neverStop) ||
       parsedSlug.baseModelId === 'wireseal/never-stop');
   const effectiveFast = parsedSlug.modifiers.fast || Boolean(parsedInline?.modifiers.fast);
-  const featureFlags = await getRequestFlags(c, effectivePrincipal.userId);
   const isAliasOrVirtual =
     Boolean(parsedInline) ||
     Boolean(parsedSlug.comboSlug) ||

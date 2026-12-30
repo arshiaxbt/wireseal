@@ -5467,6 +5467,8 @@ const OPT_IN_REGIONAL_PROVIDERS = new Set<UpstreamProviderId>([
  * When `modelId` is `wireseal/never-stop`, returns its ordered cross-provider flagship cascade
  * (filtered for ZDR when `zdrOnly` is active).
  */
+const NEVER_STOP_CHAIN_CACHE = new Map<string, readonly string[]>();
+
 export function getNeverStopChainForModel(
   modelId: string,
   options: NeverStopChainOptions = {},
@@ -5476,16 +5478,22 @@ export function getNeverStopChainForModel(
 
   const parsed = parseModelSlugModifiers(trimmed);
   const zdrOnly = options.zdrOnly === true || parsed.modifiers.zdr;
+  const cacheKey = `${zdrOnly ? 'zdr' : 'all'}:${parsed.baseModelId}`;
+  const cached = NEVER_STOP_CHAIN_CACHE.get(cacheKey);
+  if (cached) return cached;
 
   const alias = getAliasByIdMap().get(parsed.baseModelId);
   if (alias) {
     const cascade = [alias.targetModelId, ...alias.fallbackModelIds];
-    const filtered = zdrOnly
-      ? cascade.filter((id) => {
-          const m = getModelByIdMap().get(id);
-          return Boolean(m?.routes.some((r) => r.privacyPolicy === 'zdr'));
-        })
-      : cascade;
+    const filtered = Object.freeze(
+      zdrOnly
+        ? cascade.filter((id) => {
+            const m = getModelByIdMap().get(id);
+            return Boolean(m?.routes.some((r) => r.privacyPolicy === 'zdr'));
+          })
+        : cascade,
+    );
+    NEVER_STOP_CHAIN_CACHE.set(cacheKey, filtered);
     return filtered;
   }
 
@@ -5596,7 +5604,9 @@ export function getNeverStopChainForModel(
     }
   }
 
-  return chain.map((m) => m.id);
+  const result = Object.freeze(chain.map((m) => m.id));
+  NEVER_STOP_CHAIN_CACHE.set(cacheKey, result);
+  return result;
 }
 
 /**

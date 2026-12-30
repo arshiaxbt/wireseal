@@ -1,17 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { IncrementalSseFrameSplitter } from './sse-frame-splitter.js';
 
+const RECEIPT_COMMENT_RE = /^:\s*wireseal-receipt(?:\s|$)/i;
+const LINE_SPLIT_RE = /\r\n?|\n/;
+
 export function sseFields(frame: string) {
   const dataLines: string[] = [];
   const fields: string[] = [];
   let event = '';
-  for (const line of frame.split(/\r\n?|\n/)) {
+  if (!frame.includes('\n') && !frame.includes('\r')) {
+    const trimmed = frame.trim();
+    if (trimmed.startsWith('data:') || trimmed === 'data') {
+      dataLines.push(trimmed.slice(5).trimStart());
+    } else if (!RECEIPT_COMMENT_RE.test(trimmed)) {
+      if (trimmed.startsWith('event:')) event = trimmed.slice(6).trim();
+      fields.push(frame);
+    }
+    return { dataLines, fields, event };
+  }
+  for (const line of frame.split(LINE_SPLIT_RE)) {
     const trimmed = line.trim();
     if (trimmed.startsWith('data:') || trimmed === 'data') {
       dataLines.push(trimmed.slice(5).trimStart());
     } else {
       // Only a locally signed trailer can annotate bytes emitted by Wireseal.
-      if (/^:\s*wireseal-receipt(?:\s|$)/i.test(trimmed)) continue;
+      if (RECEIPT_COMMENT_RE.test(trimmed)) continue;
       if (trimmed.startsWith('event:')) event = trimmed.slice(6).trim();
       fields.push(line);
     }

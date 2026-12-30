@@ -233,6 +233,7 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
 // Match across invisible formatting marks, but replace the original span so
 // reversible mode keeps the exact input and unrelated Unicode text unchanged.
 const INVISIBLE_MARK = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/;
+const INVISIBLE_MARK_GLOBAL = /[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 
 function visibleText(input: string, stripMarks: boolean) {
   if (!stripMarks || !INVISIBLE_MARK.test(input)) return { text: input };
@@ -242,7 +243,7 @@ function visibleText(input: string, stripMarks: boolean) {
     if (INVISIBLE_MARK.test(input[i]!)) continue;
     offsets[length++] = i;
   }
-  return { text: input.replace(new RegExp(INVISIBLE_MARK, 'g'), ''), offsets };
+  return { text: input.replace(INVISIBLE_MARK_GLOBAL, ''), offsets };
 }
 
 class SecretScrubberState {

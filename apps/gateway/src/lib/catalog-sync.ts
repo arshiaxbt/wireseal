@@ -18,6 +18,8 @@ import {
   parseModelHealthSnapshotV1,
   PROVIDER_LIST,
   QuantizationSummarySchema,
+  SYNCED_CATALOG_PROVIDER_SPECS,
+  type SyncedCatalogProviderId,
   type ModelHealthSnapshotV1,
   type QuantizationSummary,
   type UpstreamRoute,
@@ -121,64 +123,10 @@ const ENDPOINTS_FETCH_TIMEOUT_MS = 1400;
 const ENDPOINTS_CONCURRENCY = 3;
 const MAX_OPENROUTER_ENDPOINTS_PER_SYNC = 12;
 
-export type SyncedCatalogProviderId =
-  | 'openrouter'
-  | 'nvidia-nim'
-  | 'kilo-gateway'
-  | 'requesty'
-  | 'modelscope'
-  | 'vaaya'
-  | 'clod'
-  | 'freeinference'
-  | 'orcarouter'
-  | 'bazaarlink'
-  | 'nous-portal'
-  | 'coarena'
-  | 'kado'
-  | 'aihorde'
-  | 'blockrun'
-  | 'munito'
-  | 'kitani'
-  | 'waterfall'
-  | 'llmtr'
-  | 'gonka'
-  | 'runcrate'
-  | 'routeway'
-  | 'opentyphoon'
-  | 'plugsky'
-  | 'malibu'
-  | 'synap402'
-  | 'moondream';
+export type { SyncedCatalogProviderId };
 
-export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] = [
-  'openrouter',
-  'nvidia-nim',
-  'kilo-gateway',
-  'requesty',
-  'modelscope',
-  'vaaya',
-  'clod',
-  'freeinference',
-  'orcarouter',
-  'bazaarlink',
-  'nous-portal',
-  'coarena',
-  'kado',
-  'aihorde',
-  'blockrun',
-  'munito',
-  'kitani',
-  'waterfall',
-  'llmtr',
-  'gonka',
-  'runcrate',
-  'routeway',
-  'opentyphoon',
-  'plugsky',
-  'malibu',
-  'synap402',
-  'moondream',
-] as const;
+export const SYNCED_CATALOG_PROVIDERS: readonly SyncedCatalogProviderId[] =
+  SYNCED_CATALOG_PROVIDER_SPECS.map((spec) => spec.provider);
 
 const SYNCED_CATALOG_PROVIDER_SET = new Set<string>(SYNCED_CATALOG_PROVIDERS);
 
@@ -539,7 +487,11 @@ async function readSingleOutageBucket(
         // Independent records can become visible after a concurrent aggregate put.
         await serializeOutageMutation(async () => {
           if (memoryProviderOutagesEntry === currentMem) {
-            await publishAutomaticOutages(env, merged, nowMs);
+            try {
+              await publishAutomaticOutages(env, merged, nowMs);
+            } catch {
+              // Repair failure must not discard the merged outage view.
+            }
           }
         });
       }
@@ -547,6 +499,8 @@ async function readSingleOutageBucket(
       if (memoryProviderOutagesEntry && memoryProviderOutagesEntry !== currentMem) {
         return pruneExpiredOutageEntries(memoryProviderOutagesEntry.entries, nowMs).entries;
       }
+      setMem({ fetchedAtMs: nowMs, entries: merged });
+      return merged;
     }
     setMem({ fetchedAtMs: nowMs, entries: active });
     return active;
@@ -857,173 +811,18 @@ interface ProviderSyncSpec {
   readonly extractIds: (payload: unknown) => string[];
 }
 
-const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSyncSpec>> = {
-  openrouter: {
-    provider: 'openrouter',
-    legacyKvKey: KV_OPENROUTER_FREE_SYNC_KEY,
-    resolveEndpoint: (env) => env.OPENROUTER_MODELS_URL?.trim() || OPENROUTER_MODELS_API_URL,
-    extractIds: extractLiveOpenRouterFreeIds,
-  },
-  'nvidia-nim': {
-    provider: 'nvidia-nim',
-    legacyKvKey: KV_NVIDIA_NIM_SYNC_KEY,
-    resolveEndpoint: (env) => env.NVIDIA_NIM_MODELS_URL?.trim() || NVIDIA_NIM_MODELS_API_URL,
-    extractIds: extractLiveNvidiaNimIds,
-  },
-  'kilo-gateway': {
-    provider: 'kilo-gateway',
-    legacyKvKey: KV_KILO_GATEWAY_FREE_SYNC_KEY,
-    resolveEndpoint: (env) => env.KILO_GATEWAY_MODELS_URL?.trim() || KILO_GATEWAY_MODELS_API_URL,
-    extractIds: extractLiveKiloGatewayFreeIds,
-  },
-  requesty: {
-    provider: 'requesty',
-    legacyKvKey: KV_REQUESTY_FREE_SYNC_KEY,
-    resolveEndpoint: (env) => env.REQUESTY_MODELS_URL?.trim() || REQUESTY_MODELS_API_URL,
-    extractIds: extractLiveRequestyFreeIds,
-  },
-  modelscope: {
-    provider: 'modelscope',
-    legacyKvKey: KV_MODELSCOPE_SYNC_KEY,
-    resolveEndpoint: (env) => env.MODELSCOPE_MODELS_URL?.trim() || MODELSCOPE_MODELS_API_URL,
-    extractIds: extractLiveModelScopeIds,
-  },
-  vaaya: {
-    provider: 'vaaya',
-    legacyKvKey: KV_VAAYA_SYNC_KEY,
-    resolveEndpoint: (env) => env.VAAYA_MODELS_URL?.trim() || VAAYA_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  clod: {
-    provider: 'clod',
-    legacyKvKey: KV_CLOD_SYNC_KEY,
-    resolveEndpoint: (env) => env.CLOD_MODELS_URL?.trim() || CLOD_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  freeinference: {
-    provider: 'freeinference',
-    legacyKvKey: KV_FREEINFERENCE_SYNC_KEY,
-    resolveEndpoint: (env) => env.FREEINFERENCE_MODELS_URL?.trim() || FREEINFERENCE_MODELS_API_URL,
-    // Exposes reference list prices on /v1/models alongside Harvard SEAS recurring $0 daily quota.
-    extractIds: extractLiveRuncrateFreeIds,
-  },
-  orcarouter: {
-    provider: 'orcarouter',
-    legacyKvKey: KV_ORCAROUTER_SYNC_KEY,
-    resolveEndpoint: (env) => env.ORCAROUTER_MODELS_URL?.trim() || ORCAROUTER_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  bazaarlink: {
-    provider: 'bazaarlink',
-    legacyKvKey: KV_BAZAARLINK_SYNC_KEY,
-    resolveEndpoint: (env) => env.BAZAARLINK_MODELS_URL?.trim() || BAZAARLINK_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  'nous-portal': {
-    provider: 'nous-portal',
-    legacyKvKey: KV_NOUS_PORTAL_SYNC_KEY,
-    resolveEndpoint: (env) => env.NOUS_PORTAL_MODELS_URL?.trim() || NOUS_PORTAL_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  coarena: {
-    provider: 'coarena',
-    legacyKvKey: KV_COARENA_SYNC_KEY,
-    resolveEndpoint: (env) => env.COARENA_MODELS_URL?.trim() || COARENA_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  kado: {
-    provider: 'kado',
-    legacyKvKey: KV_KADO_SYNC_KEY,
-    resolveEndpoint: (env) => env.KADO_MODELS_URL?.trim() || KADO_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  aihorde: {
-    provider: 'aihorde',
-    legacyKvKey: KV_AIHORDE_SYNC_KEY,
-    resolveEndpoint: (env) => env.AIHORDE_MODELS_URL?.trim() || AIHORDE_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  blockrun: {
-    provider: 'blockrun',
-    legacyKvKey: KV_BLOCKRUN_SYNC_KEY,
-    resolveEndpoint: (env) => env.BLOCKRUN_MODELS_URL?.trim() || BLOCKRUN_MODELS_API_URL,
-    extractIds: extractLiveBlockRunFreeIds,
-  },
-  munito: {
-    provider: 'munito',
-    legacyKvKey: KV_MUNITO_SYNC_KEY,
-    resolveEndpoint: (env) => env.MUNITO_MODELS_URL?.trim() || MUNITO_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  kitani: {
-    provider: 'kitani',
-    legacyKvKey: KV_KITANI_SYNC_KEY,
-    resolveEndpoint: (env) => env.KITANI_MODELS_URL?.trim() || KITANI_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  waterfall: {
-    provider: 'waterfall',
-    legacyKvKey: KV_WATERFALL_SYNC_KEY,
-    resolveEndpoint: (env) => env.WATERFALL_MODELS_URL?.trim() || WATERFALL_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  llmtr: {
-    provider: 'llmtr',
-    legacyKvKey: KV_LLMTR_SYNC_KEY,
-    resolveEndpoint: (env) => env.LLMTR_MODELS_URL?.trim() || LLMTR_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  gonka: {
-    provider: 'gonka',
-    legacyKvKey: KV_GONKA_SYNC_KEY,
-    resolveEndpoint: (env) => env.GONKA_MODELS_URL?.trim() || GONKA_MODELS_API_URL,
-    // Exposes reference list prices on /v1/models alongside recurring 1M–1.2M tokens/mo free tier.
-    extractIds: extractLiveRuncrateFreeIds,
-  },
-  runcrate: {
-    provider: 'runcrate',
-    legacyKvKey: KV_RUNCRATE_SYNC_KEY,
-    resolveEndpoint: (env) => env.RUNCRATE_MODELS_URL?.trim() || RUNCRATE_MODELS_API_URL,
-    extractIds: extractLiveRuncrateFreeIds,
-  },
-  routeway: {
-    provider: 'routeway',
-    legacyKvKey: KV_ROUTEWAY_SYNC_KEY,
-    resolveEndpoint: (env) => env.ROUTEWAY_MODELS_URL?.trim() || ROUTEWAY_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  opentyphoon: {
-    provider: 'opentyphoon',
-    legacyKvKey: KV_OPENTYPHOON_SYNC_KEY,
-    resolveEndpoint: (env) => env.OPENTYPHOON_MODELS_URL?.trim() || OPENTYPHOON_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  plugsky: {
-    provider: 'plugsky',
-    legacyKvKey: KV_PLUGSKY_SYNC_KEY,
-    resolveEndpoint: (env) => env.PLUGSKY_MODELS_URL?.trim() || PLUGSKY_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  malibu: {
-    provider: 'malibu',
-    legacyKvKey: KV_MALIBU_SYNC_KEY,
-    resolveEndpoint: (env) => env.MALIBU_MODELS_URL?.trim() || MALIBU_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-  synap402: {
-    provider: 'synap402',
-    legacyKvKey: KV_SYNAP402_SYNC_KEY,
-    resolveEndpoint: (env) => env.SYNAP402_MODELS_URL?.trim() || SYNAP402_MODELS_API_URL,
-    // Exposes reference list prices on /v1/models alongside recurring $0 free tier allowance.
-    extractIds: extractLiveRuncrateFreeIds,
-  },
-  moondream: {
-    provider: 'moondream',
-    legacyKvKey: KV_MOONDREAM_SYNC_KEY,
-    resolveEndpoint: (env) => env.MOONDREAM_MODELS_URL?.trim() || MOONDREAM_MODELS_API_URL,
-    extractIds: extractLiveOpenAiCompatFreeIds,
-  },
-};
+const PROVIDER_SYNC_SPECS: Readonly<Record<SyncedCatalogProviderId, ProviderSyncSpec>> =
+  Object.fromEntries(
+    SYNCED_CATALOG_PROVIDER_SPECS.map((spec) => [
+      spec.provider,
+      {
+        provider: spec.provider,
+        legacyKvKey: spec.legacyKvKey,
+        resolveEndpoint: (env: GatewayBindings) => env[spec.envUrlKey]?.trim() || spec.defaultUrl,
+        extractIds: spec.extractIds,
+      } satisfies ProviderSyncSpec,
+    ]),
+  ) as Record<SyncedCatalogProviderId, ProviderSyncSpec>;
 
 function buildMultiProviderResultFromSets(
   cache: ConsolidatedCatalogCacheV2,

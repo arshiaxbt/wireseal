@@ -609,8 +609,11 @@ async function loadApiKey(
     && isApiKeyRecordActive(local.record, now) ? local.record : null;
   let generation: string | null = null;
   try {
-    const record = hit ?? await kv?.get<CachedApiKeyRecord>(key, 'json');
-    generation = await keyFence(env, hash);
+    const [record, fenced] = await Promise.all([
+      hit ? Promise.resolve(hit) : (kv?.get<CachedApiKeyRecord>(key, 'json') ?? Promise.resolve(null)),
+      keyFence(env, hash),
+    ]);
+    generation = fenced;
     if (record && !isRevoked(generation) && (record.generation ?? '') === generation) {
       if (!hit && isApiKeyRecordActive(record, now)) {
         setBoundedMapEntry(apiKeyIsolateCache, hash, { record, cachedAtMs: now }, API_KEY_ISOLATE_MAX_ENTRIES);
@@ -742,7 +745,7 @@ async function flushUsage(env: GatewayBindings, entry: PendingApiKeyUsageEntry):
 
 export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<number> {
   let flushed = 0;
-  for (const id of [...pendingApiKeyUsage.keys()]) {
+  for (const id of Array.from(pendingApiKeyUsage.keys())) {
     const entry = pendingApiKeyUsage.get(id);
     if (!entry) continue;
     pendingApiKeyUsage.delete(id);
@@ -1474,8 +1477,13 @@ async function cachedVaultRows(
   const hit = local && nowMs >= local.cachedAtMs && nowMs - local.cachedAtMs < ttl ? local : null;
   let generation: string | null = null;
   try {
-    const cached = hit ?? await kv?.get<EncryptedCredentialsKvEnvelope>(key, 'json');
-    generation = kv ? await readCredentialGeneration(env, userId) : 'standalone-empty';
+    const [cached, fenced] = await Promise.all([
+      hit
+        ? Promise.resolve(hit)
+        : (kv?.get<EncryptedCredentialsKvEnvelope>(key, 'json') ?? Promise.resolve(null)),
+      kv ? readCredentialGeneration(env, userId) : Promise.resolve('standalone-empty'),
+    ]);
+    generation = fenced;
     // Standalone KV-only deployments may have legacy, non-refreshable snapshots.
     const legacy = !env.DATABASE_URL && !env.NEON_HD && generation === '0';
     if (cached && (hit || ('version' in cached && cached.version === 1)) && Array.isArray(cached.rows)
@@ -1925,12 +1933,26 @@ export async function resolveAllUserProviderCredentials(options: {
     }
   }
 
+  const hasExplicitTestResolverOverride = Boolean(runtimeListResolver || runtimeResolver);
+  const suppressZeroSignupForStateless =
+    Boolean(principal.statelessProviderKey) &&
+    (statelessResolved || defaultStatelessProvider !== undefined);
+
   // 4. Reuse one request-scoped client for cold loads, refreshes and reconciliation.
   const masterKey = env.WIRESEAL_BYOK_MASTER_KEY?.trim();
   if (!skipVaultLookup && !principal.isPlayground && masterKey) {
     const userId = principal.userId;
     let db: VaultDb | null = null;
     const getDb = () => db ??= openPostgresDb(env);
+    const shouldPrefetchPools =
+      !suppressZeroSignupForStateless &&
+      !hasExplicitTestResolverOverride &&
+      ZERO_SIGNUP_CLOUD_PROVIDER_IDS.some(
+        (pid) => !ignoredProviders?.has(pid) && (!candidateProviders?.size || candidateProviders.has(pid)),
+      );
+    if (shouldPrefetchPools) {
+      void readPools().catch(() => {});
+    }
     try {
       const rows = await cachedVaultRows(env, userId, nowMs, getDb, onBackgroundWrite);
       const eligible = rows.filter((row) => row &&
@@ -2000,10 +2022,6 @@ export async function resolveAllUserProviderCredentials(options: {
   //    - an explicit `runtimeListResolver` / `runtimeResolver` test override is forcing a closed vault
   //    - provider is disabled in `prefs:pools:v1:${userId}` or `ignoredProviders`
   //    - user already has an authenticated OAuth / BYOK / stateless credential for that provider
-  const hasExplicitTestResolverOverride = Boolean(runtimeListResolver || runtimeResolver);
-  const suppressZeroSignupForStateless =
-    Boolean(principal.statelessProviderKey) &&
-    (statelessResolved || defaultStatelessProvider !== undefined);
   if (
     !principal.isPlayground &&
     !suppressZeroSignupForStateless &&
@@ -2037,30 +2055,4 @@ export async function resolveAllUserProviderCredentials(options: {
   }
 
   return byProvider;
-}
-
-/**
- * Resolves the primary user-owned credential for a specific upstream provider.
- */
-export async function resolveUserProviderCredential(options: {
-  readonly principal: AuthenticatedPrincipal;
-  readonly provider: UpstreamProviderId;
-  readonly env: GatewayBindings;
-  readonly fetchImpl?: typeof globalThis.fetch;
-  readonly defaultStatelessProvider?: UpstreamProviderId;
-  readonly runtimeResolver?: ProviderCredentialResolver;
-  readonly runtimeListResolver?: UserCredentialsListResolver;
-  readonly nowMs?: number;
-}): Promise<ResolvedProviderCredential | null> {
-  const all = await resolveAllUserProviderCredentials({
-    principal: options.principal,
-    env: options.env,
-    candidateProviders: new Set([options.provider]),
-    nowMs: options.nowMs,
-    fetchImpl: options.fetchImpl,
-    defaultStatelessProvider: options.defaultStatelessProvider,
-    runtimeResolver: options.runtimeResolver,
-    runtimeListResolver: options.runtimeListResolver,
-  });
-  return all.get(options.provider)?.[0] ?? null;
 }

@@ -320,7 +320,7 @@ function parseIpv6Words(rawIpv6: string): readonly number[] | null {
   if (!left || !right) return null;
   const missing = 8 - (left.length + right.length);
   if (missing < 1) return null;
-  return [...left, ...new Array<number>(missing).fill(0), ...right];
+  return [...left, ...Array.from<number>({ length: missing }).fill(0), ...right];
 }
 
 function isPublicIpv6(words: readonly number[]): boolean {

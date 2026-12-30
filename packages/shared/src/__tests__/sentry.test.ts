@@ -117,7 +117,7 @@ describe('buildSentryEnvelope & secret redaction', () => {
 
     // Sentry frames are ordered oldest-to-newest (crash site last)
     const frames = (
-      excValues[0]?.stacktrace as { frames: Array<Record<string, unknown>> }
+      excValues[0]!.stacktrace as { frames: Array<Record<string, unknown>> }
     ).frames;
     expect(frames).toHaveLength(3);
     expect(frames[0]).toMatchObject({

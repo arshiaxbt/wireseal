@@ -319,7 +319,7 @@ async function fetchWithTimeout(url, init = {}) {
     ...init,
     headers: {
       'User-Agent': USER_AGENT,
-      ...(init.headers ?? {}),
+      ...init.headers,
     },
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
@@ -1412,7 +1412,7 @@ async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
 }
 
 async function runPool(items, concurrency, worker) {
-  const results = new Array(items.length);
+  const results = Array.from({ length: items.length });
   let nextIdx = 0;
 
   async function runOne() {

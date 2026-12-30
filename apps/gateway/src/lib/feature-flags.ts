@@ -10,11 +10,33 @@ export interface GatewayFeatureFlags {
   readonly routeExplainEnabled: boolean;
 }
 
+const EMPTY_KILLED_PROVIDERS: ReadonlySet<UpstreamProviderId> = new Set<UpstreamProviderId>();
+const UPSTREAM_PROVIDER_ID_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
+const FEATURE_FLAG_USER_HASH_CACHE = new Map<string, string>();
+const FEATURE_FLAG_USER_HASH_CACHE_LIMIT = 512;
+
 const defaults: GatewayFeatureFlags = {
-  killedProviders: new Set(),
+  killedProviders: EMPTY_KILLED_PROVIDERS,
   hedgingEnabled: true,
   routeExplainEnabled: true,
 };
+
+async function getHashedFlagUserId(userId: string): Promise<string> {
+  const cached = FEATURE_FLAG_USER_HASH_CACHE.get(userId);
+  if (cached !== undefined) {
+    // Refresh recency for simple bounded LRU eviction.
+    FEATURE_FLAG_USER_HASH_CACHE.delete(userId);
+    FEATURE_FLAG_USER_HASH_CACHE.set(userId, cached);
+    return cached;
+  }
+  const hashed = await sha256Hex(`wireseal:featureflip:${userId}`);
+  if (FEATURE_FLAG_USER_HASH_CACHE.size >= FEATURE_FLAG_USER_HASH_CACHE_LIMIT) {
+    const oldest = FEATURE_FLAG_USER_HASH_CACHE.keys().next().value;
+    if (oldest !== undefined) FEATURE_FLAG_USER_HASH_CACHE.delete(oldest);
+  }
+  FEATURE_FLAG_USER_HASH_CACHE.set(userId, hashed);
+  return hashed;
+}
 
 let singleton: { key: string; client: EdgeClient } | undefined;
 
@@ -56,7 +78,7 @@ export async function loadGatewayFlags(
 
     // Also bound the Workers Cache API lookup, which precedes the SDK's origin timeout.
     const snapshot = await Promise.race([
-      singleton.client.load(ctx),
+      singleton.client.load(ctx).catch(() => null),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), 8);
       }),
@@ -64,16 +86,17 @@ export async function loadGatewayFlags(
     if (!snapshot || snapshot.ready === false) return defaults;
 
     // Stable rollout buckets without putting account IDs, keys or prompts in SDK events.
-    const context = { user_id: await sha256Hex(`wireseal:featureflip:${userId}`) };
+    const context = { user_id: await getHashedFlagUserId(userId) };
     const killed = evaluate(
       () => snapshot.jsonVariation<unknown>('gateway-provider-kill-switches', context, []),
       [],
     );
     const enabled = (name: string) => evaluate(() => snapshot.boolVariation(name, context, true), true) !== false;
+    const killedIds = Array.isArray(killed)
+      ? killed.filter((id): id is UpstreamProviderId => typeof id === 'string' && UPSTREAM_PROVIDER_ID_SET.has(id))
+      : [];
     return {
-      killedProviders: new Set(
-        Array.isArray(killed) ? UPSTREAM_PROVIDER_IDS.filter((id) => killed.includes(id)) : [],
-      ),
+      killedProviders: killedIds.length > 0 ? new Set(killedIds) : EMPTY_KILLED_PROVIDERS,
       hedgingEnabled: enabled('gateway-never-stop-fast-enabled'),
       routeExplainEnabled: enabled('gateway-route-explain-enabled'),
     };

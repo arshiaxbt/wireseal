@@ -5789,7 +5789,7 @@ function isClaudeHaikuModel(modelId: string): boolean {
  * 1. Any receipt flagged with `silentSwapDetected === true` fails immediately.
  * 2. Dynamic routing (user combos `wireseal/combo/<slug>`, semantic aliases like `wireseal/auto`
  *    or `wireseal/auto-code`, Claude-Haiku auto-mapped calls, explicit `:fallback` slug modifier,
- *    or explicit failover with `failoverCount > 0`) accepts any known canonical model from the Wireseal catalog.
+ *    or explicit failover with `failoverCount > 0`) accepts canonical models of the requested modality.
  * 3. Pinned canonical model requests (with optional `:zdr`/`:fast`/`:redact`/`:compact`/`:online`/`:cache`
  *    modifiers) and 0 failovers must match `resolveModelOrAlias(parsed.baseModelId)` strictly.
  */
@@ -5817,12 +5817,12 @@ export function isValidReceiptModelMatch(
       };
     }
     if (chain.hasAliasStep || chain.modifiers.fallback || chain.modifiers.neverStop) {
-      if (getModelById(served) !== undefined) {
+      if (getModelById(served)?.id === served) {
         return { ok: true };
       }
       return {
         ok: false,
-        reason: `Model mismatch: requested chain ${requested}, served unknown model ${served}.`,
+        reason: `Model mismatch: requested chain ${requested}, served unknown or noncanonical model ${served}.`,
       };
     }
     if (chain.modelIds.includes(served)) {
@@ -5849,12 +5849,15 @@ export function isValidReceiptModelMatch(
     (typeof receipt.failoverCount === 'number' && receipt.failoverCount > 0);
 
   if (isDynamicRouting) {
-    if (getModelById(served) !== undefined || getMediaModelById(served) !== undefined) {
+    const compatible = mediaResolved
+      ? getMediaModelById(served)?.modality === mediaResolved.model.modality
+      : getModelById(served)?.id === served;
+    if (compatible) {
       return { ok: true };
     }
     return {
       ok: false,
-      reason: `Model mismatch: requested ${requested}, served unknown model ${served}.`,
+      reason: `Model mismatch: requested ${requested}, served unknown or incompatible model ${served}.`,
     };
   }
 

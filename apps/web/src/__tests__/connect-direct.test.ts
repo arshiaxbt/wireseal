@@ -14,6 +14,7 @@ import { componentProbe } from './component-probe';
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   owner: 'a' as string | null,
+  sessionPending: false,
   context: {
     directory: {
       models: [] as { model: WiresealModel; offlineRouteKeys: string[] }[],
@@ -27,7 +28,7 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/lib/auth-client', () => ({
-  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: false }),
+  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: state.sessionPending }),
 }));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
@@ -44,6 +45,7 @@ const successful = () => probe.all().some(({ props }) =>
 
 beforeEach(async () => {
   state.owner = 'a';
+  state.sessionPending = false;
   resetClientJwksCacheForTests();
   state.context.lastMintedKey = crypto.randomUUID();
   state.params = new URLSearchParams('model=wireseal%2Fauto-code');
@@ -414,6 +416,41 @@ it.each(['b', null])('clears direct tester fields and cancels in-flight calls on
   expect(aborted).toBe(true);
   expect(fields().some(el => Boolean(el.props.value))).toBe(false);
   expect(probe.find('value', draft)).toBeUndefined();
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+});
+
+it('releases the test button when resolving the initial session aborts a pending call', async () => {
+  await probe.unmount();
+  state.sessionPending = true;
+  probe = componentProbe(ConnectGuide);
+  await probe.render();
+  await act(async () => { probe.find('aria-controls', 'connect-tester')!.props.onClick!(); });
+  const reply = Promise.withResolvers<Response>();
+  gateway.mockReturnValueOnce(reply.promise);
+  await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: 'draft' } }); });
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  state.sessionPending = false;
+  await probe.render();
+  await act(async () => { reply.resolve(new Response(completion)); });
+  expect(gateway.mock.calls[0]![0].signal!.aborted).toBe(true);
+  expect(probe.find('value', 'draft')).toBeDefined();
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+});
+
+it('clears evidence when batched field edits move a delimiter between inputs', async () => {
+  const update = (provider: string, prompt: string) => act(async () => {
+    const optional = probe.all().find(el => el.props.type === 'password' && !el.props.required);
+    optional!.props.onChange!({ target: { value: provider } });
+    probe.find('type', 'text')!.props.onChange!({ target: { value: prompt } });
+  });
+  const source = crypto.randomUUID();
+  await update(source, 'one|two');
+  gateway.mockResolvedValue(new Response(completion));
+  await submit();
+  expect(successful()).toBe(true);
+  await update(source + '|one', 'two');
+  expect(successful()).toBe(false);
   expect(probe.find('children', 'hello back')).toBeUndefined();
 });
 

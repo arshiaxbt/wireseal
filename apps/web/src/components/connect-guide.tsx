@@ -2042,8 +2042,6 @@ export function ConnectGuide() {
       setStatelessProviderKey('');
       setTestPrompt(DEFAULT_TEST_PROMPT);
       setHeadersOpen(false);
-      setTestResult(null);
-      setTestingCall(false);
     }
   }
 
@@ -2300,19 +2298,20 @@ export function ConnectGuide() {
     });
   }
 
-  const testKey = `${apiBase}|${effectiveModelId}|${panel ?? ''}|${statelessProviderKey}|${testPrompt}|${userApiKey}`;
-  const [prevTestKey, setPrevTestKey] = React.useState(testKey);
-  if (prevTestKey !== testKey) {
-    setPrevTestKey(testKey);
+  const testContext = React.useMemo(
+    () => ({ apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner }),
+    [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner],
+  );
+  const [previousTest, setPreviousTest] = React.useState(testContext);
+  if (previousTest !== testContext) {
+    setPreviousTest(testContext);
     setTestResult(null);
     setTestingCall(false);
   }
-  React.useLayoutEffect(() => {
-    return () => {
-      testController.current?.abort();
-      testController.current = null;
-    };
-  }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner]);
+  React.useLayoutEffect(() => () => {
+    testController.current?.abort();
+    testController.current = null;
+  }, [testContext]);
 
   function cancelDirectTest() {
     testController.current?.abort();

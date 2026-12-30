@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from 'zod';
 import {
+  fetchBoundedText,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
@@ -146,52 +147,6 @@ function isSafeKeyOrigin(origin: string): boolean {
   );
 }
 
-async function boundedFetch(
-  fetchFn: FetchLike,
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchFn(url, {
-      ...init,
-      redirect: 'manual',
-      credentials: 'omit',
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readBoundedText(response: Response): Promise<string | null> {
-  if (!response.body) {
-    const txt = await response.text().catch(() => '');
-    return Buffer.byteLength(txt, 'utf8') > MAX_BODY_BYTES ? null : txt;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value?.byteLength) continue;
-      total += value.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
 }
@@ -257,6 +212,8 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
   const mode: ClientDoctorResult['mode'] = live ? 'live' : 'offline';
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DOCTOR_TIMEOUT_MS;
+  const request = (url: string, init: RequestInit = {}, maxBytes = MAX_BODY_BYTES) =>
+    fetchBoundedText(fetchFn, url, { ...init, credentials: 'omit' }, { timeoutMs, maxBytes });
   const checks: ClientDoctorCheckItem[] = [];
 
   const target = sanitizeGatewayUrl(options.url ?? options.apiBaseUrl);
@@ -305,14 +262,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     });
   } else {
     try {
-      const healthRes = await boundedFetch(
-        fetchFn,
+      const { response: healthRes, rawResponseBody: txt } = await request(
         `${target.base}/health`,
         { method: 'GET', headers: { Accept: 'application/json' } },
-        timeoutMs,
       );
       if (isRedirect(healthRes.status)) {
-        await healthRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'gateway-discovery',
           name: 'Gateway Discovery',
@@ -320,7 +274,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `HTTP ${healthRes.status} redirect refused`,
         });
       } else {
-        const txt = await readBoundedText(healthRes);
         const parsed = txt ? (JSON.parse(txt) as { ok?: unknown }) : null;
         if (healthRes.ok && parsed?.ok === true) {
           checks.push({
@@ -348,19 +301,17 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     }
 
     try {
-      const jwks = await fetchJwks(target.base, (url, init) =>
-        boundedFetch(fetchFn, String(url), init ?? {}, timeoutMs),
-      );
+      const jwks = await fetchJwks(target.base, async (url, init) => {
+        const { response, rawResponseBody } = await request(String(url), init);
+        return new Response(rawResponseBody || null, response);
+      });
       resolvedKeys = await resolvePublicKeys(jwks);
       if (resolvedKeys.length > 0) {
-        const cpRes = await boundedFetch(
-          fetchFn,
+        const { response: cpRes, rawResponseBody: cpText } = await request(
           `${target.base}/v1/transparency/checkpoint`,
           { method: 'GET', headers: { Accept: 'text/plain, application/json' } },
-          timeoutMs,
         );
         if (isRedirect(cpRes.status)) {
-          await cpRes.body?.cancel().catch(() => {});
           checks.push({
             id: 'receipt-verification',
             name: 'Ed25519 Receipt Verification',
@@ -368,7 +319,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             detail: `Checkpoint HTTP ${cpRes.status} redirect refused`,
           });
         } else if (cpRes.ok) {
-          const cpText = await readBoundedText(cpRes);
           const note = cpText?.trimStart().startsWith('{')
             ? (JSON.parse(cpText) as { note?: unknown }).note
             : cpText;
@@ -399,7 +349,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             });
           }
         } else {
-          await cpRes.body?.cancel().catch(() => {});
           checks.push({
             id: 'receipt-verification',
             name: 'Ed25519 Receipt Verification',
@@ -430,14 +379,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       if (live && isSafeKeyOrigin(target.origin) && options.apiKey?.trim()) {
         headers.Authorization = `Bearer ${options.apiKey.trim()}`;
       }
-      const modelsRes = await boundedFetch(
-        fetchFn,
+      const { response: modelsRes, rawResponseBody: text } = await request(
         `${target.base}/v1/models`,
         { method: 'GET', headers },
-        timeoutMs,
       );
       if (isRedirect(modelsRes.status)) {
-        await modelsRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'model-discovery',
           name: 'Model Discovery',
@@ -445,7 +391,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `HTTP ${modelsRes.status} redirect refused`,
         });
       } else if (modelsRes.ok) {
-        const text = await readBoundedText(modelsRes);
         const parsed = text ? (JSON.parse(text) as { data?: unknown }) : null;
         const rows = Array.isArray(parsed?.data) ? parsed.data : [];
         modelCount = rows.length;
@@ -456,7 +401,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `${modelCount} model(s) discovered via /v1/models`,
         });
       } else {
-        await modelsRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'model-discovery',
           name: 'Model Discovery',
@@ -564,18 +508,16 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
               };
 
       try {
-        const res = await boundedFetch(
-          fetchFn,
+        const { response: res } = await request(
           `${target.base}${endpointPath}`,
           {
             method: 'POST',
             headers: authHeaders,
             body: JSON.stringify(reqBody),
           },
-          timeoutMs,
+          0,
         );
         if (isRedirect(res.status)) {
-          await res.body?.cancel().catch(() => {});
           checks.push({
             id: 'live-protocol',
             name: `Live ${primaryProto} Probe`,
@@ -601,16 +543,12 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           });
 
           const rcptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
-          await res.body?.cancel().catch(() => {});
           if (rcptId && resolvedKeys.length > 0) {
-            const rcptRes = await boundedFetch(
-              fetchFn,
+            const { response: rcptRes, rawResponseBody: rcptText } = await request(
               `${target.base}/v1/receipts/${encodeURIComponent(rcptId)}`,
               { method: 'GET', headers: { Accept: 'application/json' } },
-              timeoutMs,
             );
             if (rcptRes.ok) {
-              const rcptText = await readBoundedText(rcptRes);
               const rawJson: unknown = rcptText ? JSON.parse(rcptText) : null;
               const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
               const candidate = wrapped.success
@@ -638,7 +576,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
                 });
               }
             } else {
-              await rcptRes.body?.cancel().catch(() => {});
               checks.push({
                 id: 'live-receipt',
                 name: 'Live Ed25519 Receipt',
@@ -648,7 +585,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             }
           }
         } else if (res.status === 422) {
-          await res.body?.cancel().catch(() => {});
           zdrPreserved = true;
           checks.push({
             id: 'zdr-privacy',
@@ -657,7 +593,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             detail: 'Fail-closed HTTP 422 confirmed (no non-ZDR downgrade)',
           });
         } else {
-          await res.body?.cancel().catch(() => {});
           checks.push({
             id: 'live-protocol',
             name: `Live ${primaryProto} Probe`,
@@ -676,18 +611,16 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
 
       // Live SSE streaming probe
       try {
-        const streamRes = await boundedFetch(
-          fetchFn,
+        const { response: streamRes } = await request(
           `${target.base}${endpointPath}`,
           {
             method: 'POST',
             headers: { ...authHeaders, Accept: 'text/event-stream' },
             body: JSON.stringify({ ...reqBody, stream: true }),
           },
-          timeoutMs,
+          0,
         );
         const ct = (streamRes.headers.get('content-type') ?? '').toLowerCase();
-        await streamRes.body?.cancel().catch(() => {});
         if (streamRes.ok && ct.includes('text/event-stream')) {
           checks.push({
             id: 'streaming',

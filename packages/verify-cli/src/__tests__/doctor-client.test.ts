@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildJwks,
   computeMerkleRoot,
@@ -60,6 +60,25 @@ async function makeFixture(modelServed = 'google/gemma-4-31b-it:free', zdrEnforc
 }
 
 describe('wireseal doctor --client / --live (Idea #5)', () => {
+  it('keeps deadlines through the body and never waits on transport cleanup', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const fetchFn = vi.fn<FetchLike>(async input => {
+        if (String(input).endsWith('/v1/models')) return new Promise<Response>(() => {});
+        return new Response(new ReadableStream({ cancel }));
+      });
+      const result = runClientDoctor({ live: true, timeoutMs: 100, fetchFn });
+      await vi.advanceTimersByTimeAsync(350);
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect((await result).ok).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('supports all 5 target clients offline-first with zero keys, tokens, or local paths in output', async () => {
     for (const client of SUPPORTED_DOCTOR_CLIENTS) {
       const out: string[] = [];

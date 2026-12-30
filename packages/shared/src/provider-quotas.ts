@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { LlmUpstreamProviderId, MediaOnlyProviderId } from './models.js';
+import type {
+  LlmUpstreamProviderId,
+  MediaOnlyProviderId,
+  SearchToolProviderId,
+} from './models.js';
 
 /**
  * Live upstream rate-limit header snapshot observed from a provider response
@@ -73,7 +77,7 @@ export const PROVIDER_RATE_WINDOW_DEFAULTS: Readonly<
 };
 
 export type MediaProviderFreeDefault =
-  | { readonly limit: number; readonly unit: 'chars' | 'credits' | 'minutes'; readonly period: 'monthly' }
+  | { readonly limit: number; readonly unit: 'chars' | 'credits' | 'minutes' | 'req'; readonly period: 'monthly' }
   | { readonly limit: null; readonly unit: 'req'; readonly period: 'fair-use' };
 
 export const MEDIA_PROVIDER_FREE_DEFAULTS = {
@@ -82,4 +86,16 @@ export const MEDIA_PROVIDER_FREE_DEFAULTS = {
   inworld: { limit: 70, unit: 'minutes', period: 'monthly' },
   // https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits
   'fish-audio': { limit: null, unit: 'req', period: 'fair-use' },
+  'ocr-space': { limit: 25_000, unit: 'req', period: 'monthly' },
 } as const satisfies Record<MediaOnlyProviderId, MediaProviderFreeDefault>;
+
+export type SearchProviderFreeDefault = {
+  readonly limit: number;
+  readonly unit: 'req' | 'credits';
+  readonly period: 'daily' | 'monthly';
+};
+
+export const SEARCH_PROVIDER_FREE_DEFAULTS = {
+  openalex: { limit: 1_000, unit: 'req', period: 'daily' },
+  tavily: { limit: 1_000, unit: 'credits', period: 'monthly' },
+} as const satisfies Record<SearchToolProviderId, SearchProviderFreeDefault>;

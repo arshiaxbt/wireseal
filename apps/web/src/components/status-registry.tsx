@@ -110,6 +110,12 @@ function formatCompactLimitSummary(
       return 'Inworld · 70m TTS / 400m STT';
     case 'fish-audio':
       return 'Fish Audio · Fair use';
+    case 'ocr-space':
+      return 'OCR.space · 25K req/mo';
+    case 'openalex':
+      return 'OpenAlex · $1/day';
+    case 'tavily':
+      return 'Tavily · 1K cr/mo';
     case 'coarena':
       return 'CoArena · 30 RPM';
     case 'kado':

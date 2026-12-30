@@ -12,7 +12,7 @@ Use this skill when configuring an IDE, coding agent, SDK, or script to route th
 
 ## Choose a route
 
-98 models (50 LLMs and 48 media and decision models) across 45 providers, with 36 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
+105 models (54 LLMs and 51 media and decision models) across 48 providers, with 36 guides. [Browse the guides](https://wireseal.dev/guides) or read [auth.md](https://wireseal.dev/auth.md).
 Sign in with GitHub, Google, or X OAuth. Email magic links are also available. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai). Create a key at https://wireseal.dev/keys and store it in `WIRESEAL_API_KEY`. Keep secrets out of prompts and source control.
 
 Check routes[].live_available for each provider on GET /v1/models. Model availability alone does not establish access to a route. Preview your eligible chat routes and exclusions with authenticated GET /v1/route/explain?model=wireseal/never-stop:fast or POST /v1/route/explain. With :fast, a slow first response can trigger a second eligible request. Both attempts may consume upstream quota. Add `include_media=true` for media and decisions. Authenticated requests default to usable models. Pass `include_unconnected=true` to see other live routes and `include_offline=true&connected_only=false` to inspect offline routes. Check `x_accessible` and `routes[].live_available` before dispatch.
@@ -107,7 +107,7 @@ async def example():
 ## MCP Server Tools
 Use Streamable HTTP at `https://api.wireseal.dev/mcp` or the local stdio bridge `npx @wireseal/cli mcp`. For read-only documentation use `https://api.wireseal.dev/docs/mcp`.
 - Anonymous tools include `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`.
-- Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`.
+- Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`, `wireseal_web_search`.
 
 ## Composable Modifiers (Append in Any Order)
 - `:never-stop` — automatic cross-provider HTTP 402/429 peer failover

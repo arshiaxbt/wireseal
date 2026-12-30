@@ -125,7 +125,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Does Wireseal also serve free Qwen embeddings?',
         answer:
-          'Use qwen/qwen3-embedding-8b:free on POST /v1/embeddings via Vaaya (logs-no-train). For strict Zero Data Retention embeddings, use Cloudflare Workers AI :zdr embedding routes and pin the same model for indexing and querying.',
+          'Yes. Use qwen/qwen3-embedding-0.6b:zdr on POST /v1/embeddings via Cloudflare Workers AI (Apache-2.0, stateless ZDR, 8,192 max input tokens, max 32 items per batch) or qwen/qwen3-embedding-8b:free via Vaaya (non-ZDR). Pin the same model for indexing and querying.',
       },
     ],
   },
@@ -182,7 +182,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Can I call GLM-5.3 (753B MoE) with 1-Click OAuth and Zero Data Retention?',
         answer:
-          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth and z-ai/glm-5.3-flash on non-ZDR free routes. Requests carrying :zdr fail closed (HTTP 422) unless a verified ZDR route is available — use Cloudflare Workers AI models (such as qwen/qwen3.8-27b:zdr or google/gemma-4-26b-a4b-it:free:zdr) when strict Zero Data Retention is required.',
+          'Wireseal supports z-ai/glm-5.3:free through OpenRouter OAuth and z-ai/glm-4.7-flash:zdr via Cloudflare Workers AI (stateless ZDR, MIT). Requests carrying :zdr fail closed (HTTP 422) whenever no verified ZDR route is available.',
       },
       {
         question: 'Where does GLM-5.3 Flash run with 1M context for free?',

@@ -73,6 +73,9 @@ const ENV_VAR_PROVIDER_HINTS: ReadonlyArray<readonly [RegExp, UpstreamProviderId
   [/CARTESIA/i, 'cartesia'],
   [/INWORLD/i, 'inworld'],
   [/FISH_AUDIO|FISHAUDIO/i, 'fish-audio'],
+  [/OCR_?SPACE/i, 'ocr-space'],
+  [/OPENALEX|OPEN_ALEX/i, 'openalex'],
+  [/TAVILY/i, 'tavily'],
   [/INPHERIO/i, 'inpherio'],
   [/SILICONFLOW|SILICON_FLOW/i, 'siliconflow'],
 ];

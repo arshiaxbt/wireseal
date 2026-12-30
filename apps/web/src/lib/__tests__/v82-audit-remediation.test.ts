@@ -535,8 +535,8 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
   });
 
   describe('R3: Unified Live Availability, /free/gpt-6-api Offline Guard, Provider Snippets, Quotas & CoArena', () => {
-    it('evaluates both LLMs and all 48 MEDIA_MODELS in live-availability.ts with OutOfStock when offline', () => {
-      expect(MEDIA_MODELS).toHaveLength(48);
+    it('evaluates both LLMs and all 51 MEDIA_MODELS in live-availability.ts with OutOfStock when offline', () => {
+      expect(MEDIA_MODELS).toHaveLength(51);
 
       const sampleLlm = ALL_MODELS[0]!;
       const llmOfflineSet = new Set<UpstreamProviderId>(sampleLlm.routes.map((r) => r.provider));
@@ -559,9 +559,9 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
 
       const countsAllLive = countLiveCatalogModels([], []);
       expect(countsAllLive.totalLlms).toBe(ALL_MODELS.length);
-      expect(countsAllLive.totalMedia).toBe(48);
-      expect(countsAllLive.totalCatalog).toBe(ALL_MODELS.length + 48);
-      expect(countsAllLive.liveMedia).toBe(48);
+      expect(countsAllLive.totalMedia).toBe(MEDIA_MODELS.length);
+      expect(countsAllLive.totalCatalog).toBe(ALL_MODELS.length + MEDIA_MODELS.length);
+      expect(countsAllLive.liveMedia).toBe(MEDIA_MODELS.length);
 
       // Marking all providers offline drives both liveLlms and liveMedia to 0
       const countsAllDown = countLiveCatalogModels([], UPSTREAM_PROVIDER_IDS);
@@ -702,7 +702,12 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
           expect(snippet.primaryModelId, id).toBe('wireseal/never-stop');
           expect(snippet.curlSnippet.includes('X-Wireseal-Provider-Only'), id).toBe(false);
         } else {
-          const primary = [...live.liveLlms, ...live.liveMedia].find(model => model.id === expected)!;
+          const primary = [...live.liveLlms, ...live.liveMedia].find(model => model.id === expected);
+          if (!primary) {
+            // Search tool providers (openalex, tavily) ground :online / MCP wireseal_web_search rather than owning model routes.
+            expect(snippet.primaryModelId, id).toBe('wireseal/never-stop:online');
+            continue;
+          }
           const allowed = primary.routes.filter(r => policy !== 'zdr' || r.privacyPolicy === 'zdr');
           const order = JSON.parse(snippet.sdkSnippet.match(/order: (\[[^\]]+\])/)![1]!) as string[];
           expect(order[0], id).toBe(id);
@@ -1245,7 +1250,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         '/v1/videos/generations',
       ]);
 
-      expect(MEDIA_MODELS).toHaveLength(48);
+      expect(MEDIA_MODELS).toHaveLength(51);
       for (const media of MEDIA_MODELS) {
         expect(expectedMediaEndpoints.has(media.endpoint), media.id).toBe(true);
         const curlSnippet = buildMediaSnippet(

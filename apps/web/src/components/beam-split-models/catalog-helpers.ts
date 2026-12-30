@@ -193,6 +193,7 @@ export const MEDIA_BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
   'vaaya',
   'canopylabs',
   'opentyphoon',
+  'ocr-space',
   'antdigital',
   'respan',
 ];

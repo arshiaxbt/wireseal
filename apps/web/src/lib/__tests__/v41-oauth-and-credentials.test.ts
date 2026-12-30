@@ -670,6 +670,68 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     expect(testBlockedJson.error).toContain('Multiple Cloudflare accounts');
   });
 
+  it('validates ocr-space (header apikey only), openalex (Bearer + X-RateLimit-Remaining-USD), and tavily (Bearer + basic depth) in /api/credentials/test', async () => {
+    const calls: Array<{ url: string; headers: Headers; method: string; body?: unknown }> = [];
+    vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      calls.push({
+        url,
+        headers: new Headers(init?.headers),
+        method: init?.method ?? 'GET',
+        body: init?.body,
+      });
+      if (url === 'https://api.ocr.space/parse/image') {
+        return Response.json({ OCRExitCode: 1, IsErroredOnProcessing: false, ParsedResults: [{ ParsedText: '' }] });
+      }
+      if (url.startsWith('https://api.openalex.org/works')) {
+        return Response.json({ results: [] }, { headers: { 'X-RateLimit-Remaining-USD': '0.97' } });
+      }
+      if (url === 'https://api.tavily.com/search') {
+        return Response.json({ results: [] });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+
+    const ocrRes = await postCredentialsTest(
+      new Request('http://localhost:3000/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'ocr-space', apiKey: 'ocr-test-0001' }),
+      }),
+    );
+    expect(await ocrRes.json()).toMatchObject({ valid: true });
+    const ocrCall = calls.find((c) => c.url === 'https://api.ocr.space/parse/image')!;
+    expect(ocrCall.url).not.toContain('apikey');
+    expect(ocrCall.headers.get('apikey')).toBe('ocr-test-0001');
+    expect((ocrCall.body as FormData).get('isCreateSearchablePdf')).toBe('false');
+
+    const oaRes = await postCredentialsTest(
+      new Request('http://localhost:3000/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'openalex', apiKey: 'oa-test-0001' }),
+      }),
+    );
+    const oaJson = (await oaRes.json()) as { valid: boolean; detail?: string };
+    expect(oaJson.valid).toBe(true);
+    expect(oaJson.detail).toContain('$0.97');
+    const oaCall = calls.find((c) => c.url.startsWith('https://api.openalex.org/works'))!;
+    expect(oaCall.url).not.toContain('api_key');
+    expect(oaCall.headers.get('authorization')).toBe('Bearer oa-test-0001');
+
+    const tvRes = await postCredentialsTest(
+      new Request('http://localhost:3000/api/credentials/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'tavily', apiKey: 'tvly-test-0001' }),
+      }),
+    );
+    expect(await tvRes.json()).toMatchObject({ valid: true });
+    const tvCall = calls.find((c) => c.url === 'https://api.tavily.com/search')!;
+    expect(tvCall.headers.get('authorization')).toBe('Bearer tvly-test-0001');
+    expect(JSON.parse(String(tvCall.body))).toMatchObject({ search_depth: 'basic', max_results: 1 });
+  });
+
   it('formats new V4.1 makers, privacy badges, and zero-reg OAuth start routes cleanly', () => {
     expect(formatModelMaker({ id: 'openai/gpt-6.2-sol' })).toBe('OpenAI');
     expect(formatModelMaker({ id: 'xiaomi/mimo-v2.6-flash:free' })).toBe('Xiaomi');

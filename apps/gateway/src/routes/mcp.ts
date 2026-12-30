@@ -34,6 +34,7 @@ import {
   hasInferenceScope,
   incrementApiKeyUsageAsync,
   isModelAllowedForPrincipal,
+  parseHeaderZdrOnly,
   resolveAllUserProviderCredentials,
   type AuthenticatedPrincipal,
 } from '../lib/auth.js';
@@ -118,6 +119,8 @@ import {
 } from '../lib/upstreams/index.js';
 import {
   applyLiveWebSearchGrounding,
+  executeOpenAlexSearch,
+  executeTavilySearch,
   isOnlineAllowedWithZdr,
   isOnlineEnabled,
   type WebSearchGroundingOutcome,
@@ -233,6 +236,14 @@ const OcrArgsSchema = z.object({
   model: z.string().min(1).max(512).optional().default('wireseal/ocr'),
   zdr_only: z.boolean().optional().default(false),
   redact: z.boolean().optional().default(false),
+});
+
+const WebSearchArgsSchema = z.strictObject({
+  query: z.string().trim().min(1).max(400),
+  provider: z.enum(['auto', 'tavily', 'openalex']).optional().default('auto'),
+  max_results: z.number().int().min(1).max(10).optional().default(5),
+  search_depth: z.enum(['basic', 'advanced']).optional().default('basic'),
+  zdr_only: z.boolean().optional().default(false),
 });
 
 const EmbedArgsSchema = z
@@ -1123,6 +1134,73 @@ export const MCP_TOOL_DEFINITIONS = [
     _meta: buildMcpAppToolMeta(MCP_APP_URIS.LIVE_OBSERVATORY),
     inputSchema: LIVE_OBSERVATORY_INPUT_SCHEMA,
     outputSchema: LIVE_OBSERVATORY_OUTPUT_SCHEMA,
+  },
+  {
+    name: 'wireseal_web_search',
+    description:
+      'Use when running live web or scholarly search through your connected free BYOK Tavily (1,000 credits/mo) or OpenAlex ($1/day) API key. Strictly non-ZDR: fails closed with HTTP 422 when zdr_only is true or the key enforces :zdr.',
+    annotations: {
+      title: 'BYOK Web & Scholarly Search',
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Search query (1-400 characters).' },
+        provider: {
+          type: 'string',
+          enum: ['auto', 'tavily', 'openalex'],
+          description: 'Search provider ("auto" prefers Tavily then OpenAlex based on your connected BYOK keys).',
+        },
+        max_results: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 10,
+          description: 'Maximum results to return (default 5).',
+        },
+        search_depth: {
+          type: 'string',
+          enum: ['basic', 'advanced'],
+          description: 'Tavily search depth (defaults to "basic" = 1 credit/query).',
+        },
+        zdr_only: {
+          type: 'boolean',
+          description: 'If true, fails closed with HTTP 422 because external search providers are non-ZDR.',
+        },
+      },
+      required: ['query'],
+      additionalProperties: false,
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        provider: { type: 'string', enum: ['tavily', 'openalex'] },
+        query: { type: 'string' },
+        results: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              url: { type: 'string' },
+              snippet: { type: 'string' },
+              source: { type: 'string' },
+            },
+            required: ['title', 'url', 'snippet', 'source'],
+          },
+        },
+        rate_limit_remaining_usd: { type: ['string', 'null'] },
+        zdr_enforced: { type: 'boolean' },
+        ...MCP_TOOL_ERROR_OUTPUT_PROPERTIES,
+      },
+      anyOf: [
+        { required: ['provider', 'query', 'results', 'zdr_enforced'] },
+        { required: ['error'] },
+      ],
+    },
   },
   WIRESEAL_CAN_RUN_TOOL_DEFINITION,
 ] as const;
@@ -2227,10 +2305,32 @@ async function handleDelegateSubtaskTool(
   try {
     await getSigningKeyMaterial(c.env);
     if (onlineActive) {
+      let byokSearchKeys: { tavily?: string; openalex?: string } | undefined;
+      if (!plan.zdrOnly && !effectivePrincipal.isPlayground) {
+        const creds = await resolveAllUserProviderCredentials({
+          principal: effectivePrincipal,
+          env: c.env,
+          nowMs: runtime.now(),
+          fetchImpl: runtime.fetchImpl,
+          candidateProviders: new Set(['tavily', 'openalex']),
+          runtimeResolver: runtime.resolveProviderCredential,
+          runtimeListResolver: runtime.resolveUserCredentials,
+        }).catch(() => new Map());
+        const tavily = creds.get('tavily')?.[0]?.apiKey;
+        const openalex = creds.get('openalex')?.[0]?.apiKey;
+        if (tavily || openalex) {
+          byokSearchKeys = {
+            ...(tavily ? { tavily } : {}),
+            ...(openalex ? { openalex } : {}),
+          };
+        }
+      }
       const grounded = await applyLiveWebSearchGrounding({
         request: normalizedRequest,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
+        zdrOnly: plan.zdrOnly,
+        byokSearchKeys,
       });
       normalizedRequest = grounded.request;
       webSearchOutcome = grounded.outcome;
@@ -2604,6 +2704,135 @@ async function handleListRecentReceiptsTool(
       },
       receipts,
     }),
+  );
+}
+
+async function handleWebSearchTool(
+  c: Context<AppEnv>,
+  id: JsonRpcId,
+  rawArgs: Record<string, unknown>,
+  preAuthenticatedPrincipal?: AuthenticatedPrincipal | null,
+): Promise<Response> {
+  const authCheck = await requireAuthenticatedApiKey(c, id, preAuthenticatedPrincipal);
+  if (!authCheck.ok) {
+    return authCheck.response;
+  }
+  if (!hasInferenceScope(authCheck.principal)) {
+    return mcpToolErrorResult(
+      id,
+      'This OAuth token is restricted to read-only scope (mcp:read) and cannot invoke BYOK search tools.',
+      { code: 'insufficient_scope', status: 403 },
+    );
+  }
+  const parsed = WebSearchArgsSchema.safeParse(rawArgs);
+  if (!parsed.success) {
+    return jsonRpcError(
+      id,
+      -32602,
+      parsed.error.issues.map((i) => i.message).join('; '),
+      200,
+    );
+  }
+  const headerZdrOnly = parseHeaderZdrOnly(c.req.raw.headers);
+  if (parsed.data.zdr_only || authCheck.principal.zdrOnly || headerZdrOnly) {
+    return mcpToolErrorResult(
+      id,
+      'External web and scholarly search providers (Tavily, OpenAlex) are non-ZDR and fail closed under :zdr.',
+      { code: 'zdr_unavailable', status: 422 },
+    );
+  }
+
+  const runtime = c.get('runtime');
+  const creds = await resolveAllUserProviderCredentials({
+    principal: authCheck.principal,
+    env: c.env,
+    nowMs: runtime.now(),
+    fetchImpl: runtime.fetchImpl,
+    candidateProviders: new Set(['tavily', 'openalex']),
+    runtimeResolver: runtime.resolveProviderCredential,
+    runtimeListResolver: runtime.resolveUserCredentials,
+  }).catch(() => new Map());
+  const headerKey = c.req.raw.headers.get(WIRESEAL_HEADERS.PROVIDER_KEY)?.trim() ?? '';
+  const tavilyKey =
+    creds.get('tavily')?.[0]?.apiKey ??
+    (parsed.data.provider === 'tavily' || headerKey.startsWith('tvly-') ? headerKey || undefined : undefined);
+  const openAlexKey =
+    creds.get('openalex')?.[0]?.apiKey ??
+    (parsed.data.provider === 'openalex' ? headerKey || undefined : undefined);
+
+  const chosenProvider: 'tavily' | 'openalex' | null =
+    parsed.data.provider === 'tavily'
+      ? tavilyKey
+        ? 'tavily'
+        : null
+      : parsed.data.provider === 'openalex'
+        ? openAlexKey
+          ? 'openalex'
+          : null
+        : tavilyKey
+          ? 'tavily'
+          : openAlexKey
+            ? 'openalex'
+            : null;
+
+  if (!chosenProvider) {
+    const requestedLabel =
+      parsed.data.provider === 'auto' ? 'Tavily or OpenAlex' : parsed.data.provider;
+    return mcpToolErrorResult(
+      id,
+      `Connect a free ${requestedLabel} BYOK API key in /keys (or pass X-Provider-Key) to use wireseal_web_search.`,
+      { code: 'missing_provider_credential', status: 401 },
+    );
+  }
+
+  const outcome =
+    chosenProvider === 'tavily'
+      ? await executeTavilySearch({
+          query: parsed.data.query,
+          apiKey: tavilyKey!,
+          maxResults: parsed.data.max_results,
+          searchDepth: parsed.data.search_depth,
+          fetchImpl: runtime.fetchImpl,
+          signal: c.req.raw.signal,
+        })
+      : await executeOpenAlexSearch({
+          query: parsed.data.query,
+          apiKey: openAlexKey!,
+          maxResults: parsed.data.max_results,
+          fetchImpl: runtime.fetchImpl,
+          signal: c.req.raw.signal,
+        });
+
+  if (!outcome.ok) {
+    return mcpToolErrorResult(
+      id,
+      outcome.error ?? `${chosenProvider} search failed (HTTP ${outcome.status}).`,
+      {
+        code: `${chosenProvider}_search_error`,
+        status: outcome.status >= 400 ? outcome.status : 502,
+        upstream_status: outcome.status,
+        ...(typeof outcome.retryAfterSeconds === 'number'
+          ? { retry_after: outcome.retryAfterSeconds }
+          : {}),
+      },
+    );
+  }
+
+  const payload = {
+    provider: outcome.provider,
+    query: parsed.data.query,
+    results: outcome.results,
+    rate_limit_remaining_usd: outcome.rateLimitRemainingUsd ?? null,
+    retry_after: outcome.retryAfterSeconds ?? null,
+    zdr_enforced: false,
+  };
+  return jsonRpcResult(
+    id,
+    {
+      content: [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }],
+      structuredContent: payload,
+    },
+    200,
   );
 }
 
@@ -3327,6 +3556,8 @@ async function dispatchSingleJsonRpcInner(
         }
         case 'wireseal_transcribe_audio':
           return handleTranscribeAudioTool(c, id, toolArgs, preAuthenticatedPrincipal);
+        case 'wireseal_web_search':
+          return handleWebSearchTool(c, id, toolArgs, preAuthenticatedPrincipal);
         case 'wireseal_get_live_observatory':
           return handleGetLiveObservatoryTool(c, id, toolArgs);
         case 'wireseal_can_run':

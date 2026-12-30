@@ -66,7 +66,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     const imgOnlyBody = (await imgOnlyRes.json()) as {
       data: Array<{ id: string; modality?: string; is_alias?: boolean }>;
     };
-    expect(imgOnlyBody.data.filter((m) => !m.is_alias)).toHaveLength(4);
+    expect(imgOnlyBody.data.filter((m) => !m.is_alias)).toHaveLength(5);
     expect(imgOnlyBody.data.some((m) => m.id === 'wireseal/image')).toBe(true);
 
     const decisionRes = await app.request(

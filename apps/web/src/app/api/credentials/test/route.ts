@@ -868,6 +868,133 @@ async function probeProviderCredential(
       return { valid: false, error: `Fish Audio check failed (HTTP ${walletRes.status}).` };
     }
 
+    case 'ocr-space': {
+      // Minimal 1x1 transparent PNG to verify apikey header without passing apikey in URL query params.
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      const form = new FormData();
+      form.append('OCREngine', '2');
+      form.append('isCreateSearchablePdf', 'false');
+      form.append('base64Image', tinyPng);
+      const res = await fetchNoRedirect(
+        'https://api.ocr.space/parse/image',
+        {
+          method: 'POST',
+          headers: {
+            apikey: apiKey,
+            Accept: 'application/json',
+          },
+          body: form,
+          signal,
+        },
+        32 * 1024,
+      );
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid OCR.space API key (HTTP 401/403).' };
+      }
+      if (res.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'OCR.space key authenticated (rate limited — HTTP 429).',
+        };
+      }
+      if (res.status === 200) {
+        try {
+          const parsed = JSON.parse(res.rawResponseBody) as {
+            IsErroredOnProcessing?: boolean;
+            ErrorMessage?: string | string[];
+          };
+          const errText = Array.isArray(parsed.ErrorMessage)
+            ? parsed.ErrorMessage.join(' ')
+            : String(parsed.ErrorMessage ?? '');
+          if (parsed.IsErroredOnProcessing && /api\s*key|unauthorized|invalid\s*key/i.test(errText)) {
+            return { valid: false, error: 'Invalid OCR.space API key.' };
+          }
+        } catch {
+          // Non-JSON or valid payload on 200
+        }
+        return {
+          valid: true,
+          detail: 'OCR.space free key verified (apikey header, 25K/mo · 500/day/IP).',
+        };
+      }
+      return { valid: false, error: `OCR.space check failed (HTTP ${res.status}).` };
+    }
+
+    case 'openalex': {
+      const { response } = await fetchBoundedText(
+        fetch,
+        'https://api.openalex.org/works?search=wireseal&per-page=1',
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            Accept: 'application/json',
+            'User-Agent': 'Wireseal-Portal/5.5 (+https://wireseal.dev)',
+          },
+          signal,
+        },
+        { maxBytes: 0, timeoutMs: VALIDATION_TIMEOUT_MS },
+      );
+      if (response.status >= 300 && response.status < 400) {
+        return { valid: false, error: 'Upstream redirect blocked for credential safety.' };
+      }
+      if (response.status === 200) {
+        const remainingUsd = response.headers.get('x-ratelimit-remaining-usd');
+        const suffix = remainingUsd ? ` · $${remainingUsd} remaining today` : '';
+        return {
+          valid: true,
+          detail: `OpenAlex API key authenticated ($1/day free budget${suffix}).`,
+        };
+      }
+      if (response.status === 429) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: 'OpenAlex API key authenticated (daily budget reached — HTTP 429).',
+        };
+      }
+      if (response.status === 401 || response.status === 403) {
+        return { valid: false, error: 'Invalid OpenAlex API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `OpenAlex check failed (HTTP ${response.status}).` };
+    }
+
+    case 'tavily': {
+      const res = await fetchNoRedirect('https://api.tavily.com/search', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          query: 'wireseal',
+          search_depth: 'basic',
+          max_results: 1,
+        }),
+        signal,
+      });
+      if (res.status === 200) {
+        return {
+          valid: true,
+          detail: 'Tavily Researcher free key authenticated (1,000 credits/mo, basic depth).',
+        };
+      }
+      if (res.status === 429 || res.status === 432) {
+        return {
+          valid: true,
+          warning: 'rate_limited',
+          detail: `Tavily key authenticated (quota/rate limit active — HTTP ${res.status}).`,
+        };
+      }
+      if (res.status === 401 || res.status === 403) {
+        return { valid: false, error: 'Invalid Tavily API key (HTTP 401/403).' };
+      }
+      return { valid: false, error: `Tavily check failed (HTTP ${res.status}).` };
+    }
+
     case 'inpherio':
       return probeBearerModelsEndpoint({
         url: 'https://inpherio.co.uk/v1/models',

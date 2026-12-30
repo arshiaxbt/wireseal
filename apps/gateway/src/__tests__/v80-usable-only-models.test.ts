@@ -643,7 +643,7 @@ describe('V8.0 Default Usable-Only Model Filtering (/v1/models, /api/models & MC
     );
     const groqImgBody = (await groqImgRes.json()) as ModelsListResponse;
     expect(groqImgBody.catalog_filter).toBe('usable_only');
-    expect(groqImgBody.total_live_models).toBe(4);
+    expect(groqImgBody.total_live_models).toBe(5);
     expect(groqImgBody.data).toEqual([]);
 
     const groqAllMediaRes = await app.request(

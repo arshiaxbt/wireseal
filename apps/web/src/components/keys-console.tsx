@@ -46,6 +46,7 @@ import {
   parseModelSlugModifiers,
   PROVIDER_LIST,
   PROVIDER_METADATA,
+  SEARCH_TOOL_PROVIDER_IDS,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
@@ -410,9 +411,12 @@ const NON_ZDR_HIGH_QUOTA_BYOK_PROVIDERS: readonly ProviderMetadata[] =
 const OPTIN_REGIONAL_BYOK_PROVIDERS: readonly ProviderMetadata[] = OPTIN_REGIONAL_BYOK_IDS.map(
   (id) => PROVIDER_METADATA[id],
 ).filter((p) => !p.suspendedReason);
-const MEDIA_BYOK_PROVIDERS: readonly ProviderMetadata[] = MEDIA_ONLY_PROVIDER_IDS.map(
-  (id) => PROVIDER_METADATA[id],
-).filter((p) => !p.suspendedReason);
+const MEDIA_BYOK_PROVIDERS: readonly ProviderMetadata[] = [
+  ...MEDIA_ONLY_PROVIDER_IDS,
+  ...SEARCH_TOOL_PROVIDER_IDS,
+]
+  .map((id) => PROVIDER_METADATA[id])
+  .filter((p) => !p.suspendedReason);
 
 const ALL_BYOK_PROVIDERS: readonly ProviderMetadata[] = [
   ...CORE_CLOUD_BYOK_PROVIDERS,
@@ -465,6 +469,9 @@ const SHORT_FREE_LIMITS: Readonly<Record<UpstreamProviderId, string>> = {
   cartesia: '20,000 credits/mo Sonic 3.6 & Ink-2',
   inworld: '70 min/mo TTS + 400 min/mo STT · Monthly',
   'fish-audio': PROVIDER_METADATA['fish-audio'].badgeLabel,
+  'ocr-space': '25,000 req/mo · 500/day/IP · Engines 1/2 plain OCR (1 MB max)',
+  openalex: '$1/day (~1,000 scholarly searches/day) · :online + MCP (non-ZDR)',
+  tavily: '1,000 Researcher credits/mo (basic search, PAYG off) · :online + MCP (non-ZDR)',
   inpherio: '25 RPD · 20K TPD Free* open grid · Email + 2FA · 00:00 UTC',
   'llm-kiwi': 'Recurring free access · Fair-use throttling',
   'z-ai': 'Permanent $0 input and output · Regional opt-in',
@@ -612,7 +619,12 @@ function getGroupForByokProvider(providerId: UpstreamProviderId): ByokGroupKey |
   if (CORE_CLOUD_BYOK_IDS.includes(providerId)) return 'core';
   if (NON_ZDR_HIGH_QUOTA_BYOK_IDS.includes(providerId)) return 'nonzdr';
   if (OPTIN_REGIONAL_BYOK_IDS.includes(providerId)) return 'optin';
-  if ((MEDIA_ONLY_PROVIDER_IDS as readonly string[]).includes(providerId)) return 'media';
+  if (
+    (MEDIA_ONLY_PROVIDER_IDS as readonly string[]).includes(providerId) ||
+    (SEARCH_TOOL_PROVIDER_IDS as readonly string[]).includes(providerId)
+  ) {
+    return 'media';
+  }
   return null;
 }
 

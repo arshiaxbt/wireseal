@@ -131,6 +131,12 @@ export function formatModelMaker(model: Pick<WiresealModel, 'id'>): string {
       return 'OpenTyphoon';
     case 'fish-audio':
       return 'Fish Audio';
+    case 'ocr-space':
+      return 'OCR.space';
+    case 'openalex':
+      return 'OpenAlex';
+    case 'tavily':
+      return 'Tavily';
     case 'vaaya':
       return 'Vaaya AI';
     case 'kokoro':

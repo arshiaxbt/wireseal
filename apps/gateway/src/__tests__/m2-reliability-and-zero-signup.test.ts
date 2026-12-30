@@ -180,7 +180,7 @@ describe('Milestone 2 — Zero-Signup Default-On Pools, New Providers, Health Pr
       rpd: 200,
       defaultCooldownSeconds: 60,
     });
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(48);
 
     const kv = new MockKVNamespace();
     const rawKey = 'wsl_live_m2_new_providers_1';

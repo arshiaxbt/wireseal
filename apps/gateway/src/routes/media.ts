@@ -4,6 +4,7 @@ import { validDecision, validDecisionQuestions } from '../lib/decision-contract.
 import { OPENROUTER_STRICT } from '../lib/upstreams/openrouter-policy.js';
 import { Buffer } from 'node:buffer';
 import {
+  bytesToBase64,
   detectProviderFromKeyPrefix,
   generateReceiptId,
   getMediaModelById,
@@ -36,7 +37,11 @@ import {
   type AuthenticatedPrincipal,
   type ResolvedProviderCredential,
 } from '../lib/auth.js';
-import { readBoundedRequestBytes, readBoundedRequestText } from '../lib/body-limit.js';
+import {
+  readBoundedBytesFromStream,
+  readBoundedRequestBytes,
+  readBoundedRequestText,
+} from '../lib/body-limit.js';
 import {
   isProviderOfflineInCatalogOrOutages,
   readActiveProviderOutages,
@@ -1905,12 +1910,55 @@ mediaRoute.post('/v1/images/generations', async (c) => {
           });
         }
         const endpoint = `https://api.cloudflare.com/client/v4/accounts/${cf.accountId}/ai/run/${upstreamModelId}`;
-        const { width, height } = parseSizeDimensions(
-          typeof parsed.size === 'string' ? parsed.size : undefined,
-        );
-        const cfBody: Record<string, unknown> = { prompt, width, height };
-        if (typeof parsed.steps === 'number') cfBody.steps = parsed.steps;
-        if (typeof parsed.seed === 'number') cfBody.seed = parsed.seed;
+        let cfBody: Record<string, unknown>;
+        if (upstreamModelId === '@cf/black-forest-labs/flux-1-schnell') {
+          if (
+            parsed.size !== undefined ||
+            parsed.width !== undefined ||
+            parsed.height !== undefined ||
+            parsed.seed !== undefined ||
+            (typeof parsed.n === 'number' && parsed.n > 1)
+          ) {
+            throw new MediaUpstreamError({
+              status: 400,
+              provider,
+              code: 'unsupported_model_parameter',
+              message:
+                'black-forest-labs/flux-1-schnell on Cloudflare Workers AI accepts only { prompt, steps } (size, width, height, seed, and n > 1 are unsupported).',
+            });
+          }
+          if (prompt.length < 1 || prompt.length > 2048) {
+            throw new MediaUpstreamError({
+              status: 400,
+              provider,
+              code: 'invalid_prompt_length',
+              message:
+                'black-forest-labs/flux-1-schnell requires a prompt between 1 and 2,048 characters.',
+            });
+          }
+          const rawSteps = parsed.steps === undefined ? 4 : parsed.steps;
+          if (
+            typeof rawSteps !== 'number' ||
+            !Number.isInteger(rawSteps) ||
+            rawSteps < 1 ||
+            rawSteps > 8
+          ) {
+            throw new MediaUpstreamError({
+              status: 400,
+              provider,
+              code: 'invalid_steps',
+              message: 'black-forest-labs/flux-1-schnell requires an integer steps value between 1 and 8.',
+            });
+          }
+          cfBody = { prompt, steps: rawSteps };
+        } else {
+          const { width, height } = parseSizeDimensions(
+            typeof parsed.size === 'string' ? parsed.size : undefined,
+          );
+          cfBody = { prompt, width, height };
+          if (typeof parsed.steps === 'number') cfBody.steps = parsed.steps;
+          if (typeof parsed.seed === 'number') cfBody.seed = parsed.seed;
+        }
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
@@ -3000,6 +3048,15 @@ mediaRoute.post('/v1/embeddings', async (c) => {
           provider,
           'Cloudflare Workers AI',
         );
+        if (upstreamModelId === '@cf/qwen/qwen3-embedding-0.6b' && textInputs.length > 32) {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'embedding_batch_limit_exceeded',
+            message:
+              'qwen/qwen3-embedding-0.6b accepts at most 32 input items per batch on Cloudflare Workers AI.',
+          });
+        }
         const res = await fetchMedia(endpoint, {
           method: 'POST',
           headers: {
@@ -3522,6 +3579,156 @@ mediaRoute.post('/v1/ocr', async (c) => {
           body: new TextEncoder().encode(normalized),
           contentType: 'application/json; charset=utf-8',
           upstreamOrigin: new URL(endpoint).origin,
+          upstreamRequestId: res.headers.get('x-request-id'),
+        };
+      }
+
+      if (provider === 'ocr-space') {
+        const OCR_SPACE_MAX_BYTES = 1_048_576;
+        const rawEngine =
+          parsed.engine !== undefined
+            ? String(parsed.engine).trim()
+            : upstreamModelId.trim() || '2';
+        if (rawEngine !== '1' && rawEngine !== '2') {
+          throw new MediaUpstreamError({
+            status: 400,
+            provider,
+            code: 'unsupported_ocr_engine',
+            message: 'OCR.space free tier supports only OCREngine "1" or "2".',
+          });
+        }
+
+        const form = new FormData();
+        form.append('OCREngine', rawEngine);
+        form.append('isCreateSearchablePdf', 'false');
+
+        if (imageUrl.startsWith('data:')) {
+          const commaIdx = imageUrl.indexOf(',');
+          const b64Part = commaIdx >= 0 ? imageUrl.slice(commaIdx + 1).replace(/\s+/g, '') : '';
+          const approxBytes = Math.floor((b64Part.length * 3) / 4);
+          if (approxBytes > OCR_SPACE_MAX_BYTES) {
+            throw new MediaUpstreamError({
+              status: 400,
+              provider,
+              code: 'payload_too_large',
+              message: 'OCR.space free tier enforces a 1 MB image size limit.',
+            });
+          }
+          form.append('base64Image', imageUrl);
+        } else {
+          // Always enforce strict SSRF policy (assertSafeMediaInputUrl already ran on entry);
+          // on self-hosted runtimes with DNS-pinned userOutboundFetchImpl, fetch bytes locally
+          // so private DNS rebinding cannot bypass the check and 1 MB limits are enforced upfront.
+          assertSafeMediaInputUrl(imageUrl);
+          const runtime = c.get('runtime');
+          if (runtime.userOutboundFetchImpl) {
+            const imgRes = await fetchUpstreamHeaders(
+              runtime.userOutboundFetchImpl,
+              imageUrl,
+              {
+                method: 'GET',
+                redirect: 'manual',
+                signal: c.req.raw.signal,
+              },
+            );
+            if (imgRes.status >= 300 && imgRes.status < 400) {
+              void imgRes.body?.cancel().catch(() => {});
+              throw new MediaUpstreamError({
+                status: 400,
+                provider,
+                code: 'unsafe_media_url',
+                message: 'Redirects are blocked for OCR image URLs.',
+              });
+            }
+            if (!imgRes.ok) {
+              void imgRes.body?.cancel().catch(() => {});
+              throw new MediaUpstreamError({
+                status: 400,
+                provider,
+                code: 'media_fetch_failed',
+                message: `Failed to fetch OCR image URL (HTTP ${imgRes.status}).`,
+              });
+            }
+            if (!imgRes.body) {
+              throw new MediaUpstreamError({
+                status: 400,
+                provider,
+                code: 'media_fetch_failed',
+                message: 'OCR image URL returned an empty response body.',
+              });
+            }
+            const bounded = await readBoundedBytesFromStream(
+              imgRes.body,
+              OCR_SPACE_MAX_BYTES,
+              c.req.raw.signal,
+            );
+            if (!bounded.ok) {
+              throw new MediaUpstreamError({
+                status: 400,
+                provider,
+                code: 'payload_too_large',
+                message: 'OCR.space free tier enforces a 1 MB image size limit.',
+              });
+            }
+            const rawCt = (imgRes.headers.get('content-type') || 'image/png')
+              .split(';')[0]
+              ?.trim()
+              .toLowerCase();
+            const safeCt =
+              rawCt && /^(?:image\/[a-z0-9.+-]+|application\/pdf)$/i.test(rawCt)
+                ? rawCt
+                : 'image/png';
+            form.append('base64Image', `data:${safeCt};base64,${bytesToBase64(bounded.bytes)}`);
+          } else {
+            form.append('url', imageUrl);
+          }
+        }
+
+        const endpoint = 'https://api.ocr.space/parse/image';
+        const res = await fetchMedia(endpoint, {
+          method: 'POST',
+          headers: {
+            apikey: candidate.apiKey,
+            Accept: 'application/json',
+          },
+          body: form,
+        });
+        const json = (await readJson(res)) as {
+          OCRExitCode?: number;
+          IsErroredOnProcessing?: boolean;
+          ErrorMessage?: string | string[];
+          ParsedResults?: Array<{
+            ParsedText?: string;
+            ErrorMessage?: string;
+          }>;
+        };
+        const text = Array.isArray(json.ParsedResults)
+          ? json.ParsedResults.map((r) => (typeof r?.ParsedText === 'string' ? r.ParsedText : ''))
+              .filter(Boolean)
+              .join('\n')
+              .trim()
+          : '';
+        if (json.IsErroredOnProcessing && !text) {
+          const errMsg = Array.isArray(json.ErrorMessage)
+            ? json.ErrorMessage.filter(Boolean).join('; ')
+            : typeof json.ErrorMessage === 'string' && json.ErrorMessage.trim()
+              ? json.ErrorMessage.trim()
+              : 'OCR.space processing failed.';
+          throw new MediaUpstreamError({
+            status: 502,
+            provider,
+            code: 'ocr_space_error',
+            message: errMsg,
+          });
+        }
+        const normalized = JSON.stringify({
+          model: candidate.model.id,
+          text,
+        });
+        return {
+          body: new TextEncoder().encode(normalized),
+          contentType: 'application/json; charset=utf-8',
+          upstreamOrigin: 'https://api.ocr.space',
           upstreamRequestId: res.headers.get('x-request-id'),
         };
       }

@@ -86,6 +86,7 @@ export const AUTHENTICATED_MCP_TOOLS = [
   'wireseal_create_embeddings',
   'wireseal_generate_image',
   'wireseal_transcribe_audio',
+  'wireseal_web_search',
 ] as const;
 
 export const MODEL_ROUTE_SCHEMA = {

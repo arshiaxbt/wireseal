@@ -300,6 +300,18 @@ const PROVIDER_SCAN_CONFIG = {
     strategy: 'media-keyed-or-probe',
     envVars: ['FISH_AUDIO_API_KEY', 'BYOK_FISH_AUDIO_API_KEY'],
   },
+  'ocr-space': {
+    strategy: 'media-keyed-or-probe',
+    envVars: ['OCR_SPACE_API_KEY', 'BYOK_OCR_SPACE_API_KEY'],
+  },
+  openalex: {
+    strategy: 'media-keyed-or-probe',
+    envVars: ['OPENALEX_API_KEY', 'BYOK_OPENALEX_API_KEY'],
+  },
+  tavily: {
+    strategy: 'media-keyed-or-probe',
+    envVars: ['TAVILY_API_KEY', 'BYOK_TAVILY_API_KEY'],
+  },
 };
 
 function readFirstEnv(envVars = []) {

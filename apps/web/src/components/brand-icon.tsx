@@ -32,6 +32,9 @@ export type BrandKey =
   | 'cartesia'
   | 'inworld'
   | 'fish-audio'
+  | 'ocr-space'
+  | 'openalex'
+  | 'tavily'
   | 'cloudflare'
   | 'perplexity'
   | 'langchain'
@@ -230,6 +233,21 @@ export const BRAND_META: Readonly<Record<BrandKey, BrandMeta>> = {
     key: 'fish-audio',
     name: 'Fish Audio',
     tagline: 'S3 Pro Free Expressive TTS',
+  },
+  'ocr-space': {
+    key: 'ocr-space',
+    name: 'OCR.space',
+    tagline: '25K/mo Commercial Plain OCR',
+  },
+  openalex: {
+    key: 'openalex',
+    name: 'OpenAlex',
+    tagline: '$1/day Scholarly Search API',
+  },
+  tavily: {
+    key: 'tavily',
+    name: 'Tavily',
+    tagline: '1K/mo Researcher Web Search',
   },
   cloudflare: {
     key: 'cloudflare',
@@ -559,6 +577,18 @@ const BRAND_PATHS: Readonly<Record<BrandKey, BrandPathDef>> = {
     fillRule: 'evenodd',
     d: 'M21.5 12c-3.1-4.1-7.1-6-11.1-5.4-1.7.3-3.1 1-4.3 2L2.5 6.3v11.4l3.6-2.3c1.2 1 2.6 1.7 4.3 2 4 .6 8-1.3 11.1-5.4Zm-6.2-1.4a1.4 1.4 0 1 1 0 2.8 1.4 1.4 0 0 1 0-2.8Z',
   },
+  'ocr-space': {
+    fillRule: 'evenodd',
+    d: 'M4 4h6v2.5H6.5V10H4V4Zm10 0h6v6h-2.5V6.5H14V4ZM4 14h2.5v3.5H10V20H4v-6Zm13.5 0H20v6h-6v-2.5h3.5V14ZM8.5 9.5h7v2h-7v-2Zm0 3.5h5v2h-5v-2Z',
+  },
+  openalex: {
+    fillRule: 'evenodd',
+    d: 'M12 3L3 7.5v9L12 21l9-4.5v-9L12 3Zm0 2.8L18.2 8.9 12 12 5.8 8.9 12 5.8Zm-6.5 5.4l5.3 2.6v4.6l-5.3-2.6v-4.6Zm13 0v4.6l-5.3 2.6v-4.6l5.3-2.6Z',
+  },
+  tavily: {
+    fillRule: 'evenodd',
+    d: 'M10.5 3.5a7 7 0 1 0 4.35 12.48l4.33 4.34 1.77-1.77-4.34-4.33A7 7 0 0 0 10.5 3.5Zm0 2.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9Z',
+  },
   cloudflare: {
     d: 'M16.6 17.5H6.2a3.7 3.7 0 0 1-.4-7.38A5.2 5.2 0 0 1 15.8 8.7a4.3 4.3 0 0 1 5.7 4.05c0 2.62-2.18 4.75-4.9 4.75Zm2.2-7.15a2.1 2.1 0 0 0-2.05 1.65l-.35 1.4h4.2a1.75 1.75 0 0 0-1.8-3.05Z',
   },
@@ -831,6 +861,12 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
       return 'opentyphoon';
     case 'fish-audio':
       return 'fish-audio';
+    case 'ocr-space':
+      return 'ocr-space';
+    case 'openalex':
+      return 'openalex';
+    case 'tavily':
+      return 'tavily';
     case 'coarena':
       return 'coarena';
     case 'kado':

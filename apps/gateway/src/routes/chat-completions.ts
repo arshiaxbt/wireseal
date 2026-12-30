@@ -15,7 +15,12 @@ import {
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { resolveReceiptStore, safeWaitUntil, type AppEnv } from '../env.js';
-import { authenticateRequest, hasInferenceScope, incrementApiKeyUsageAsync } from '../lib/auth.js';
+import {
+  authenticateRequest,
+  hasInferenceScope,
+  incrementApiKeyUsageAsync,
+  resolveAllUserProviderCredentials,
+} from '../lib/auth.js';
 import { resolvePresetPreflight } from '../lib/combos.js';
 import { readBoundedRequestText } from '../lib/body-limit.js';
 import {
@@ -1035,10 +1040,32 @@ export const chatCompletionsRoute = new Hono<AppEnv>().post('/v1/chat/completion
   try {
     await getSigningKeyMaterial(c.env);
     if (onlineActive) {
+      let byokSearchKeys: { tavily?: string; openalex?: string } | undefined;
+      if (!plan.zdrOnly && !auth.principal.isPlayground) {
+        const creds = await resolveAllUserProviderCredentials({
+          principal: auth.principal,
+          env: c.env,
+          nowMs: runtime.now(),
+          fetchImpl: runtime.fetchImpl,
+          candidateProviders: new Set(['tavily', 'openalex']),
+          runtimeResolver: runtime.resolveProviderCredential,
+          runtimeListResolver: runtime.resolveUserCredentials,
+        }).catch(() => new Map());
+        const tavily = creds.get('tavily')?.[0]?.apiKey;
+        const openalex = creds.get('openalex')?.[0]?.apiKey;
+        if (tavily || openalex) {
+          byokSearchKeys = {
+            ...(tavily ? { tavily } : {}),
+            ...(openalex ? { openalex } : {}),
+          };
+        }
+      }
       const grounded = await applyLiveWebSearchGrounding({
         request: normalizedRequest,
         fetchImpl: runtime.fetchImpl,
         nowMs: runtime.now(),
+        zdrOnly: plan.zdrOnly,
+        byokSearchKeys,
       });
       normalizedRequest = grounded.request;
       webSearchOutcome = grounded.outcome;

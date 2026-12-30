@@ -5,6 +5,7 @@ import {
   ALL_MODELS,
   MEDIA_ONLY_PROVIDER_IDS,
   PROVIDER_METADATA,
+  SEARCH_TOOL_PROVIDER_IDS,
   UPSTREAM_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type ComplianceGate,
@@ -148,7 +149,11 @@ export interface ProviderCodeSnippets {
 }
 
 const VALID_PROVIDER_SET: ReadonlySet<string> = new Set<string>(UPSTREAM_PROVIDER_IDS);
-const MEDIA_ONLY_SET: ReadonlySet<string> = new Set<string>(MEDIA_ONLY_PROVIDER_IDS);
+const MEDIA_ONLY_SET: ReadonlySet<string> = new Set<string>([
+  ...MEDIA_ONLY_PROVIDER_IDS,
+  ...SEARCH_TOOL_PROVIDER_IDS,
+]);
+const SEARCH_TOOL_SET: ReadonlySet<string> = new Set<string>(SEARCH_TOOL_PROVIDER_IDS);
 const ZERO_SIGNUP_SET: ReadonlySet<UpstreamProviderId> = ZERO_SIGNUP_CLOUD_PROVIDER_SET;
 const REGIONAL_SET: ReadonlySet<string> = new Set<string>([
   'amd-token-factory',
@@ -208,6 +213,9 @@ const PROVIDER_BRAND_KEYS: Readonly<Record<UpstreamProviderId, BrandKey>> = {
   cartesia: 'cartesia',
   inworld: 'inworld',
   'fish-audio': 'fish-audio',
+  'ocr-space': 'ocr-space',
+  openalex: 'openalex',
+  tavily: 'tavily',
   inpherio: 'inpherio',
   siliconflow: 'siliconflow',
   'llm-kiwi': 'llm-kiwi',
@@ -505,6 +513,15 @@ export function buildProviderMetaDescription(
   provider: ProviderMetadata,
   totalModels: number,
 ): string {
+  if (SEARCH_TOOL_SET.has(provider.id)) {
+    const searchCandidates = [
+      `Use ${provider.name} free (${provider.badgeLabel}, $0.00 recurring, no card) for :online web grounding & MCP search on Wireseal with 0% BYOK markup.`,
+      `Use ${provider.shortName} free (${provider.badgeLabel}, $0.00, no card) for :online grounding & MCP search on Wireseal with 0% BYOK markup.`,
+      `Use ${provider.shortName} free ($0.00, no card) for :online grounding & MCP search on Wireseal (0% BYOK markup).`,
+    ];
+    const fit = searchCandidates.find((c) => c.length <= 155);
+    return fit ?? trimToMaxChars(searchCandidates[searchCandidates.length - 1]!, 155);
+  }
   const modelWord = totalModels === 1 ? 'model' : 'models';
   const candidates = [
     `Use ${provider.name} free (${provider.badgeLabel}, $0.00 recurring, no credit card) across ${totalModels} ${modelWord} via Wireseal with 0% BYOK markup, failover & Ed25519 receipts.`,
@@ -530,6 +547,35 @@ export function buildProviderCodeSnippets(
 
   const policy = isZdr ? 'zdr' : 'redact';
   const modifierBlock = `defaultModifiers: { ${policy}: true },`;
+  if (SEARCH_TOOL_SET.has(provider.id) && !liveStatus?.isProviderOffline) {
+    return {
+      endpoint: '/v1/chat/completions',
+      primaryModelId: 'wireseal/never-stop:online',
+      primaryModelName: `${provider.shortName} Search (:online & MCP)`,
+      isMediaOnly: true,
+      allOffline: false,
+      curlSnippet: `curl ${normalizedBase}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"model":"wireseal/never-stop:online:${policy}","messages":[{"role":"user","content":"Find recent open-access benchmarks on LLM routing."}]}'`,
+      sdkSnippet: `import { createWiresealClient } from "@wireseal/sdk";
+
+// Uses your ${provider.shortName} BYOK key automatically on :online (or call MCP tool wireseal_web_search).
+// External search providers are non-ZDR and fail closed (HTTP 422) under :zdr.
+const client = createWiresealClient({
+  apiKey: process.env.WIRESEAL_API_KEY!,
+  ${modifierBlock}
+});
+const { data, meta } = await client.chat.completions.create({
+  model: "wireseal/never-stop:online",
+  messages: [{ role: "user", content: "Summarize recent open-source AI routing papers." }],
+});
+console.log(meta.receiptId, data.choices[0]?.message.content);`,
+      sdkLabel: '@wireseal/sdk (:online + MCP)',
+      failoverPeers: [],
+    };
+  }
+
   const primary = (liveStatus?.liveLlms ?? models.llms)[0] ?? (liveStatus?.liveMedia ?? models.media)[0];
   const allOffline = Boolean(liveStatus?.isProviderOffline || liveStatus?.hasAnyLiveRoute === false);
   if (allOffline || !primary) {

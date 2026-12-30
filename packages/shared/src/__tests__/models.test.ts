@@ -86,6 +86,7 @@ import {
   QuotaSourceSchema,
   resolveMediaModelOrAlias,
   resolveModelOrAlias,
+  SEARCH_TOOL_PROVIDER_IDS,
   SEMANTIC_ALIASES,
   SLUG_MODIFIER_SUFFIX_REGEX,
   SPECIALIST_EXTRA_MODELS,
@@ -161,11 +162,11 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
   it('ranks featured and specialist models across both access tiers', () => {
     expect(ELITE_MODELS).toHaveLength(12);
-    expect(OPTIONAL_BYOK_MODELS).toHaveLength(38);
-    expect(ALL_MODELS).toHaveLength(50);
+    expect(OPTIONAL_BYOK_MODELS).toHaveLength(42);
+    expect(ALL_MODELS).toHaveLength(54);
     expect(CURATED_MODELS).toBe(ALL_MODELS);
     expect(FEATURED_TOP_MODELS).toHaveLength(30);
-    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(20);
+    expect(SPECIALIST_EXTRA_MODELS).toHaveLength(24);
 
     // Every canonical ID must be unique, with consecutive popularity ranks
     expect(new Set(ALL_MODELS.map((m) => m.id)).size).toBe(ALL_MODELS.length);
@@ -174,6 +175,10 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     );
     expect(ALL_MODELS.filter((m) => !m.releasedAt?.startsWith('2026-')).map((m) => m.id)).toEqual([
       'z-ai/glm-4.6v-flash',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'mistralai/mistral-small-3.1-24b-instruct',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
     ]);
     expect(getModelById('z-ai/glm-4.6v-flash')?.releasedAt).toBe('2025-12-08');
     expect(ALL_MODELS[0]?.id).toBe('google/gemini-helium');
@@ -238,6 +243,10 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'paddlepaddle/paddleocr-vl-1.5',
       'z-ai/glm-4.7-flash',
       'z-ai/glm-4.6v-flash',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'mistralai/mistral-small-3.1-24b-instruct',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
     ];
 
     expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured33);
@@ -267,8 +276,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'meta/muse-glimmer-30b',
       'meta/muse-spark-open',
       'xiaomi/mimo-v2.6-pro',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
       'scaledown/toolcall-fast:free',
     ]) {
       expect(getModelById(removedId)).toBeUndefined();
@@ -339,8 +346,14 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
   it('exports PROVIDER_METADATA and getProviderMetadata for approved providers and identifies OAuth support', () => {
     expect(MAX_CREDENTIALS_PER_USER).toBe(100);
     expect(LLM_PROVIDER_IDS).toHaveLength(41);
-    expect(MEDIA_ONLY_PROVIDER_IDS).toEqual(['elevenlabs', 'cartesia', 'inworld', 'fish-audio']);
-    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(45);
+    expect(MEDIA_ONLY_PROVIDER_IDS).toEqual([
+      'elevenlabs',
+      'cartesia',
+      'inworld',
+      'fish-audio',
+      'ocr-space',
+    ]);
+    expect(UPSTREAM_PROVIDER_IDS).toHaveLength(48);
     expect(UPSTREAM_PROVIDER_IDS).toEqual([
       'openrouter',
       'google-ai-studio',
@@ -387,9 +400,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'cartesia',
       'inworld',
       'fish-audio',
+      'ocr-space',
+      'openalex',
+      'tavily',
     ]);
-    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(45);
-    expect(PROVIDER_LIST).toHaveLength(45);
+    expect(Object.keys(PROVIDER_METADATA)).toHaveLength(48);
+    expect(PROVIDER_LIST).toHaveLength(48);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_IDS).toEqual(['aihorde', 'blockrun', 'kilo-gateway']);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_SET.has('aihorde')).toBe(true);
     expect(ZERO_SIGNUP_CLOUD_PROVIDER_SET.has('blockrun')).toBe(true);
@@ -590,7 +606,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       expect(MEDIA_MODELS.some((model) => model.routes.some((r) => r.provider === id))).toBe(false);
     }
     expect(getModelById('z-ai/glm-4.7-flash')).toMatchObject({
-      contextLength: 200_000, supportsVision: false, inputModalities: ['text'],
+      contextLength: 131_072, supportsVision: false, inputModalities: ['text'], privacyPolicy: 'zdr',
     });
     expect(getModelById('z-ai/glm-4.6v-flash')).toMatchObject({
       contextLength: 128_000, supportsVision: true, inputModalities: ['text', 'image'],
@@ -691,14 +707,15 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       }
     }
 
+    const searchToolSet = new Set<string>(SEARCH_TOOL_PROVIDER_IDS);
     const activeLlmProviderCount = LLM_PROVIDER_IDS.filter(
       (id) => !PROVIDER_METADATA[id].suspendedReason,
     ).length;
-    const activeAllProviderCount = UPSTREAM_PROVIDER_IDS.filter(
-      (id) => !PROVIDER_METADATA[id].suspendedReason,
+    const activeModelProviderCount = UPSTREAM_PROVIDER_IDS.filter(
+      (id) => !PROVIDER_METADATA[id].suspendedReason && !searchToolSet.has(id),
     ).length;
     expect(usedLlmProviders.size).toBe(activeLlmProviderCount);
-    expect(usedAllProviders.size).toBe(activeAllProviderCount);
+    expect(usedAllProviders.size).toBe(activeModelProviderCount);
   });
 
   it('verifies Track A logprobs, fixed Cloudflare slug, rescued hy4-flash, 8 new 2026 LLMs, and upgraded multi-provider recurring $0 routes', () => {
@@ -879,7 +896,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'deepseek/deepseek-v4.1-flash-1214',
       'cohere/command-a-plus-05-2026',
       'google/gemma-4-31b-it:free',
+      'openai/gpt-oss-120b',
       'qwen/qwen3.8-27b',
+      'z-ai/glm-4.7-flash',
       'google/gemma-4-26b-a4b-it:free',
     ]);
     expect(resolveModelOrAlias('wireseal/auto')?.resolvedModelId).toBe(
@@ -924,9 +943,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
   it('filters listPublicModels by zdrOnly, includeOptionalByok, accessMode, category, flagshipOnly, featuredOnly, and provider', () => {
     expect(listPublicModels()).toHaveLength(12);
-    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(50);
+    expect(listPublicModels({ includeOptionalByok: true })).toHaveLength(54);
     expect(listPublicModels({ accessMode: 'openrouter-free' })).toHaveLength(12);
-    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(38);
+    expect(listPublicModels({ accessMode: 'free-byok' })).toHaveLength(42);
     expect(listPublicModels({ featuredOnly: true })).toHaveLength(30);
 
     const flagships = listPublicModels({ flagshipOnly: true });
@@ -953,7 +972,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
     expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual(['qwen/qwen3.8-27b']);
     expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(11);
-    expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(2);
+    expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(7);
     expect(listPublicModels({ provider: 'requesty' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'cohere' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'vaaya' })).toHaveLength(2);
@@ -989,7 +1008,15 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
-    ).toEqual(['qwen/qwen3.8-27b', 'google/gemma-4-26b-a4b-it:free']);
+    ).toEqual([
+      'qwen/qwen3.8-27b',
+      'google/gemma-4-26b-a4b-it:free',
+      'z-ai/glm-4.7-flash',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'mistralai/mistral-small-3.1-24b-instruct',
+      'meta-llama/llama-4-scout-17b-16e-instruct',
+    ]);
   });
 
   it('exposes all canonical X-Wireseal-* headers, honest resetSchedule & list-price savings, and works with InMemoryReceiptStore', async () => {
@@ -1437,21 +1464,21 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(detectProviderFromKeyPrefix('generic-opaque-key-1234567890')).toBeNull();
   });
 
-  it('curates 48 recurring $0 multimodal & decision models & 8 aliases with zero duplicate IDs and zero removed providers', () => {
-    expect(MEDIA_MODELS).toHaveLength(48);
-    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(98);
-    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(48);
+  it('curates 51 recurring $0 multimodal & decision models & 8 aliases with zero duplicate IDs and zero removed providers', () => {
+    expect(MEDIA_MODELS).toHaveLength(51);
+    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(105);
+    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(51);
     expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 48 }, (_, idx) => idx + 1),
+      Array.from({ length: 51 }, (_, idx) => idx + 1),
     );
     expect(MEDIA_MODELS.every((m) => /^\d{4}-\d{2}-\d{2}$/.test(m.releasedAt))).toBe(true);
-    expect(listMediaModels({ tabGroup: 'image' })).toHaveLength(4);
+    expect(listMediaModels({ tabGroup: 'image' })).toHaveLength(5);
     expect(listMediaModels({ tabGroup: 'audio' })).toHaveLength(14);
     expect(listMediaModels({ modality: 'audio-tts' })).toHaveLength(9);
     expect(listMediaModels({ modality: 'audio-stt' })).toHaveLength(5);
     expect(listMediaModels({ tabGroup: '3d-video' })).toHaveLength(2);
-    expect(listMediaModels({ tabGroup: 'rag-ocr' })).toHaveLength(14);
-    expect(listMediaModels({ modality: 'ocr' })).toHaveLength(3);
+    expect(listMediaModels({ tabGroup: 'rag-ocr' })).toHaveLength(16);
+    expect(listMediaModels({ modality: 'ocr' })).toHaveLength(4);
     expect(listMediaModels({ tabGroup: 'decision' })).toHaveLength(14);
     expect(DECISION_MODELS).toHaveLength(14);
     expect(
@@ -1709,7 +1736,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
 
     // ZDR-only Never-Stop chain includes ONLY verified ZDR-capable models
     const zdrChain = getNeverStopChainForModel('z-ai/glm-5.3:free', { zdrOnly: true });
-    expect(zdrChain).toEqual(['qwen/qwen3.8-27b', 'google/gemma-4-26b-a4b-it:free']);
+    expect(zdrChain).toEqual([
+      'openai/gpt-oss-120b',
+      'z-ai/glm-4.7-flash',
+      'mistralai/mistral-small-3.1-24b-instruct',
+      'qwen/qwen3.8-27b',
+    ]);
     expect(zdrChain).not.toContain('z-ai/glm-5.3:free');
     expect(zdrChain).not.toContain('google/gemini-helium');
     for (const id of zdrChain) {
@@ -1744,7 +1776,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'deepseek/deepseek-v4.1-flash-1214',
       'cohere/command-a-plus-05-2026',
       'google/gemma-4-31b-it:free',
+      'openai/gpt-oss-120b',
       'qwen/qwen3.8-27b',
+      'z-ai/glm-4.7-flash',
       'google/gemma-4-26b-a4b-it:free',
     ]);
 

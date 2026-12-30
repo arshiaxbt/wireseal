@@ -18,6 +18,7 @@ import { createGatewayApp } from '../index.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
 import { resetUserCombosCacheForTests } from '../lib/combos.js';
 import { classifyPromptComplexity } from '../lib/complexity-classifier.js';
+import { resetLiveTelemetryForTests } from '../lib/live-telemetry.js';
 import {
   QuotaCoordinatorDO,
   resetFallbackQuotaLimiterForTests,
@@ -74,6 +75,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
     resetFallbackQuotaLimiterForTests();
     resetSigningKeyCacheForTests();
     resetUserCombosCacheForTests();
+    resetLiveTelemetryForTests();
   });
 
   // =========================================================================
@@ -1157,7 +1159,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
       expect(getJson.oauthProtectedResource).toBe(
         'http://api.wireseal.dev/.well-known/oauth-protected-resource',
       );
-      expect(getJson.tools).toHaveLength(12);
+      expect(getJson.tools).toHaveLength(13);
       expect(getJson.tools.every((t) => typeof t.annotations?.title === 'string')).toBe(true);
 
       // 2. initialize + notifications/initialized + ping + tools/list
@@ -1212,6 +1214,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         'wireseal_generate_image',
         'wireseal_transcribe_audio',
         'wireseal_get_live_observatory',
+        'wireseal_web_search',
         'wireseal_can_run',
       ]);
 
@@ -1821,6 +1824,13 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           idempotentHint: true,
           openWorldHint: false,
         },
+        wireseal_web_search: {
+          title: 'BYOK Web & Scholarly Search',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
         wireseal_can_run: {
           title: 'Preflight Capability & ZDR Negotiation',
           readOnlyHint: true,
@@ -1850,7 +1860,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
           }>;
         };
       };
-      expect(listJson.result.tools).toHaveLength(12);
+      expect(listJson.result.tools).toHaveLength(13);
       for (const tool of listJson.result.tools) {
         expect(tool.annotations).toEqual(expectedAnnotations[tool.name]);
       }

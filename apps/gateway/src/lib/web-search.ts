@@ -96,7 +96,22 @@ export interface WebSearchResultItem {
   readonly title: string;
   readonly url: string;
   readonly snippet: string;
-  readonly source: 'duckduckgo' | 'wikipedia';
+  readonly source: 'duckduckgo' | 'wikipedia' | 'openalex' | 'tavily';
+}
+
+export interface ByokSearchCredentials {
+  readonly openalex?: string;
+  readonly tavily?: string;
+}
+
+export interface DirectProviderSearchOutcome {
+  readonly provider: 'openalex' | 'tavily';
+  readonly ok: boolean;
+  readonly status: number;
+  readonly results: readonly WebSearchResultItem[];
+  readonly rateLimitRemainingUsd?: string | null;
+  readonly retryAfterSeconds?: number | null;
+  readonly error?: string;
 }
 
 export interface WebSearchGroundingOutcome {
@@ -307,15 +322,332 @@ async function fetchSearchResults(
   }
 }
 
+function parseRetryAfterHeader(raw: string | null): number | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const asNum = Number(trimmed);
+  if (Number.isFinite(asNum) && asNum >= 0) return Math.ceil(asNum);
+  const asDate = Date.parse(trimmed);
+  if (Number.isFinite(asDate)) {
+    return Math.max(0, Math.ceil((asDate - Date.now()) / 1000));
+  }
+  return null;
+}
+
+function reconstructOpenAlexAbstract(inverted: unknown): string {
+  if (!inverted || typeof inverted !== 'object' || Array.isArray(inverted)) return '';
+  const words: Array<{ readonly pos: number; readonly word: string }> = [];
+  for (const [word, positions] of Object.entries(inverted as Record<string, unknown>)) {
+    if (!Array.isArray(positions)) continue;
+    for (const pos of positions) {
+      if (typeof pos === 'number' && Number.isInteger(pos) && pos >= 0 && pos < 120) {
+        words.push({ pos, word });
+      }
+    }
+  }
+  if (words.length === 0) return '';
+  words.sort((a, b) => a.pos - b.pos);
+  return words
+    .map((entry) => entry.word)
+    .join(' ')
+    .slice(0, 320);
+}
+
+async function readBoundedTextResponse(
+  res: Response,
+  signal: AbortSignal,
+): Promise<string | null> {
+  if (!res.body) return null;
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (signal.aborted) return null;
+      if (done) return text + decoder.decode();
+      bytes += value.byteLength;
+      if (bytes > MAX_SEARCH_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /**
- * Performs fast parallel zero-key live web search across DuckDuckGo HTML and
- * Wikipedia OpenSearch with a strict 2.5s timeout. Strictly non-fatal if offline or rate-limited.
+ * Queries OpenAlex Works API using caller-owned BYOK credential via `Authorization: Bearer` header
+ * (never URL query param). Reads `X-RateLimit-Remaining-USD` and `Retry-After`.
+ */
+export async function executeOpenAlexSearch(options: {
+  readonly query: string;
+  readonly apiKey: string;
+  readonly maxResults?: number;
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}): Promise<DirectProviderSearchOutcome> {
+  const query = options.query.trim();
+  const apiKey = options.apiKey.trim();
+  if (!query || !apiKey) {
+    return {
+      provider: 'openalex',
+      ok: false,
+      status: 400,
+      results: [],
+      error: 'Query and OpenAlex API key are required.',
+    };
+  }
+  const perPage = Math.max(1, Math.min(10, Math.floor(options.maxResults ?? MAX_WEB_SOURCES)));
+  const encoded = encodeURIComponent(query.replace(/[\uD800-\uDFFF]/gu, '\uFFFD'));
+  const url = `https://api.openalex.org/works?search=${encoded}&per-page=${perPage}`;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  options.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, options.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS);
+  try {
+    const res = await options.fetchImpl(url, {
+      method: 'GET',
+      redirect: 'manual',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: 'application/json',
+        'User-Agent': 'Wireseal-Gateway/5.5 (+https://wireseal.dev)',
+      },
+      signal: controller.signal,
+    });
+    const rateLimitRemainingUsd = res.headers.get('x-ratelimit-remaining-usd');
+    const retryAfterSeconds = parseRetryAfterHeader(res.headers.get('retry-after'));
+    if (res.status >= 300 && res.status < 400) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        provider: 'openalex',
+        ok: false,
+        status: 502,
+        results: [],
+        rateLimitRemainingUsd,
+        retryAfterSeconds,
+        error: 'OpenAlex redirect blocked.',
+      };
+    }
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        provider: 'openalex',
+        ok: false,
+        status: res.status,
+        results: [],
+        rateLimitRemainingUsd,
+        retryAfterSeconds,
+        error: `OpenAlex returned HTTP ${res.status}.`,
+      };
+    }
+    const text = await readBoundedTextResponse(res, controller.signal);
+    if (!text) {
+      return {
+        provider: 'openalex',
+        ok: false,
+        status: 502,
+        results: [],
+        rateLimitRemainingUsd,
+        retryAfterSeconds,
+        error: 'OpenAlex returned an empty or oversized response.',
+      };
+    }
+    const parsed = JSON.parse(text) as {
+      results?: Array<{
+        id?: string;
+        doi?: string | null;
+        display_name?: string | null;
+        title?: string | null;
+        publication_year?: number | null;
+        cited_by_count?: number | null;
+        abstract_inverted_index?: Record<string, number[]> | null;
+        primary_location?: { landing_page_url?: string | null } | null;
+      }>;
+    };
+    const items: WebSearchResultItem[] = [];
+    for (const work of parsed.results ?? []) {
+      const title = String(work.display_name ?? work.title ?? '').trim();
+      const rawUrl = String(
+        work.primary_location?.landing_page_url ?? work.doi ?? work.id ?? '',
+      ).trim();
+      if (!title || !/^https?:\/\//i.test(rawUrl)) continue;
+      const abstract = reconstructOpenAlexAbstract(work.abstract_inverted_index);
+      const metaParts = [
+        typeof work.publication_year === 'number' ? String(work.publication_year) : null,
+        typeof work.cited_by_count === 'number' ? `${work.cited_by_count} citations` : null,
+      ].filter(Boolean);
+      const snippet = abstract || metaParts.join(' · ');
+      items.push({
+        title: sanitizeWebSearchText(title, true),
+        url: rawUrl.replace(FORGED_NONCE_TOKEN_REGEX, ''),
+        snippet: sanitizeWebSearchText(snippet, true),
+        source: 'openalex',
+      });
+      if (items.length >= perPage) break;
+    }
+    return {
+      provider: 'openalex',
+      ok: true,
+      status: 200,
+      results: items,
+      rateLimitRemainingUsd,
+      retryAfterSeconds,
+    };
+  } catch (err) {
+    return {
+      provider: 'openalex',
+      ok: false,
+      status: 504,
+      results: [],
+      error: err instanceof Error ? err.message : 'OpenAlex request failed.',
+    };
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
+  }
+}
+
+/**
+ * Queries Tavily Search API using caller-owned BYOK Researcher free key via `Authorization: Bearer`.
+ * Defaults strictly to `search_depth: 'basic'` (1 credit/query) to preserve the 1,000 credits/mo cap.
+ */
+export async function executeTavilySearch(options: {
+  readonly query: string;
+  readonly apiKey: string;
+  readonly maxResults?: number;
+  readonly searchDepth?: 'basic' | 'advanced';
+  readonly fetchImpl: typeof globalThis.fetch;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+}): Promise<DirectProviderSearchOutcome> {
+  const query = options.query.trim();
+  const apiKey = options.apiKey.trim();
+  if (!query || !apiKey) {
+    return {
+      provider: 'tavily',
+      ok: false,
+      status: 400,
+      results: [],
+      error: 'Query and Tavily API key are required.',
+    };
+  }
+  const maxResults = Math.max(1, Math.min(10, Math.floor(options.maxResults ?? MAX_WEB_SOURCES)));
+  const searchDepth = options.searchDepth === 'advanced' ? 'advanced' : 'basic';
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  options.signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, options.timeoutMs ?? WEB_SEARCH_TIMEOUT_MS);
+  try {
+    const res = await options.fetchImpl('https://api.tavily.com/search', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        query,
+        search_depth: searchDepth,
+        max_results: maxResults,
+      }),
+      signal: controller.signal,
+    });
+    const retryAfterSeconds = parseRetryAfterHeader(res.headers.get('retry-after'));
+    if (res.status >= 300 && res.status < 400) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        provider: 'tavily',
+        ok: false,
+        status: 502,
+        results: [],
+        retryAfterSeconds,
+        error: 'Tavily redirect blocked.',
+      };
+    }
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return {
+        provider: 'tavily',
+        ok: false,
+        status: res.status,
+        results: [],
+        retryAfterSeconds,
+        error: `Tavily returned HTTP ${res.status}.`,
+      };
+    }
+    const text = await readBoundedTextResponse(res, controller.signal);
+    if (!text) {
+      return {
+        provider: 'tavily',
+        ok: false,
+        status: 502,
+        results: [],
+        retryAfterSeconds,
+        error: 'Tavily returned an empty or oversized response.',
+      };
+    }
+    const parsed = JSON.parse(text) as {
+      results?: Array<{
+        title?: string;
+        url?: string;
+        content?: string;
+      }>;
+    };
+    const items: WebSearchResultItem[] = [];
+    for (const row of parsed.results ?? []) {
+      const title = String(row.title ?? '').trim();
+      const rawUrl = String(row.url ?? '').trim();
+      const snippet = String(row.content ?? '').trim().slice(0, 320);
+      if (!title || !/^https?:\/\//i.test(rawUrl)) continue;
+      items.push({
+        title: sanitizeWebSearchText(title, true),
+        url: rawUrl.replace(FORGED_NONCE_TOKEN_REGEX, ''),
+        snippet: sanitizeWebSearchText(snippet, true),
+        source: 'tavily',
+      });
+      if (items.length >= maxResults) break;
+    }
+    return {
+      provider: 'tavily',
+      ok: true,
+      status: 200,
+      results: items,
+      retryAfterSeconds,
+    };
+  } catch (err) {
+    return {
+      provider: 'tavily',
+      ok: false,
+      status: 504,
+      results: [],
+      error: err instanceof Error ? err.message : 'Tavily request failed.',
+    };
+  } finally {
+    clearTimeout(timer);
+    options.signal?.removeEventListener('abort', abort);
+  }
+}
+
+/**
+ * Performs fast parallel live web search across DuckDuckGo HTML, Wikipedia OpenSearch,
+ * and (strictly when NOT `:zdr`) optional caller-owned BYOK Tavily and OpenAlex keys.
+ * Strictly non-fatal if offline or rate-limited.
  */
 export async function performLiveWebSearch(options: {
   readonly query: string;
   readonly fetchImpl: typeof globalThis.fetch;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  readonly zdrOnly?: boolean;
+  readonly byokSearchKeys?: ByokSearchCredentials;
 }): Promise<readonly WebSearchResultItem[]> {
   const query = options.query.trim();
   if (!query) return [];
@@ -326,7 +658,33 @@ export async function performLiveWebSearch(options: {
   const ddgUrl = `https://html.duckduckgo.com/html/?q=${encoded}`;
   const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&limit=3&format=json&search=${encoded}`;
 
-  const [ddgRes, wikiRes] = await Promise.allSettled([
+  // Strict fail-closed :zdr invariant: NEVER dispatch external BYOK search APIs (Tavily/OpenAlex) on :zdr.
+  const allowByokSearch = options.zdrOnly !== true;
+  const tavilyKey = allowByokSearch ? options.byokSearchKeys?.tavily?.trim() : undefined;
+  const openAlexKey = allowByokSearch ? options.byokSearchKeys?.openalex?.trim() : undefined;
+
+  const [tavilyRes, openAlexRes, ddgRes, wikiRes] = await Promise.allSettled([
+    tavilyKey
+      ? executeTavilySearch({
+          query,
+          apiKey: tavilyKey,
+          maxResults: MAX_WEB_SOURCES,
+          searchDepth: 'basic',
+          fetchImpl: options.fetchImpl,
+          timeoutMs,
+          signal: options.signal,
+        }).then((out) => (out.ok ? out.results : []))
+      : Promise.resolve<readonly WebSearchResultItem[]>([]),
+    openAlexKey
+      ? executeOpenAlexSearch({
+          query,
+          apiKey: openAlexKey,
+          maxResults: 3,
+          fetchImpl: options.fetchImpl,
+          timeoutMs,
+          signal: options.signal,
+        }).then((out) => (out.ok ? out.results : []))
+      : Promise.resolve<readonly WebSearchResultItem[]>([]),
     fetchSearchResults(
       options.fetchImpl,
       ddgUrl,
@@ -345,12 +703,14 @@ export async function performLiveWebSearch(options: {
     ),
   ]);
 
+  const tavilyItems = tavilyRes.status === 'fulfilled' ? tavilyRes.value : [];
+  const openAlexItems = openAlexRes.status === 'fulfilled' ? openAlexRes.value : [];
   const ddgItems = ddgRes.status === 'fulfilled' ? ddgRes.value : [];
   const wikiItems = wikiRes.status === 'fulfilled' ? wikiRes.value : [];
 
   const merged: WebSearchResultItem[] = [];
   const seenUrls = new Set<string>();
-  for (const item of [...ddgItems, ...wikiItems]) {
+  for (const item of [...tavilyItems, ...openAlexItems, ...ddgItems, ...wikiItems]) {
     const safeUrl = item.url.replace(FORGED_NONCE_TOKEN_REGEX, '');
     const normalizedUrl = safeUrl.toLowerCase();
     if (!/^https?:\/\//i.test(safeUrl) || seenUrls.has(normalizedUrl)) continue;
@@ -437,6 +797,8 @@ export async function applyLiveWebSearchGrounding(options: {
   readonly nowMs: number;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
+  readonly zdrOnly?: boolean;
+  readonly byokSearchKeys?: ByokSearchCredentials;
 }): Promise<{
   readonly request: NormalizedChatRequest;
   readonly outcome: WebSearchGroundingOutcome;
@@ -448,6 +810,8 @@ export async function applyLiveWebSearchGrounding(options: {
         fetchImpl: options.fetchImpl,
         timeoutMs: options.timeoutMs,
         signal: options.signal,
+        zdrOnly: options.zdrOnly,
+        byokSearchKeys: options.byokSearchKeys,
       })
     : [];
   const groundingBlock = formatWebSearchGroundingBlock(sources, options.nowMs);

@@ -259,6 +259,85 @@ describe('Receipts, JWKS & C2SP Transparency endpoints', () => {
     expect(res.headers.get('content-type')).toContain(expected);
   });
 
+  it.each(['current', 'stale', 'pending', 'overdue', 'unknown'] as const)(
+    'reports %s publication from a verified checkpoint and read-only queue metadata', async expected => {
+      const now = Date.now();
+      const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+      const env = createBaseTestEnv();
+      const origin = env.WIRESEAL_ORIGIN!;
+      const store = new InMemoryReceiptStore();
+      const key = await getSigningKeyMaterial(env);
+      const note = await publishGenesis(store, origin, key.privateKey);
+      const checkpoint = (await store.getCheckpoint(origin))!;
+      const storedAt = ago(expected === 'stale' ? 32 : 4);
+      const pending = expected === 'pending' ? ago(2) : expected === 'overdue' ? ago(31) : null;
+      store.getCheckpoint = async () => ({ ...checkpoint, updatedAt: storedAt, note });
+      store.getOldestPendingAt = async (size, observed) => {
+        if (expected === 'unknown') throw new Error('test storage unavailable');
+        return size === 0 && observed === now ? pending : undefined;
+      };
+      const app = createGatewayApp({ receiptStore: store, now: () => now });
+      const res = await app.request('/v1/transparency/publication?origin=ignored', {}, env);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({
+        observedAt: ago(0), checkpoint: { treeSize: 0, storedAt }, pendingKnown: expected !== 'unknown',
+        oldestPendingAt: pending, status: expected,
+      });
+      if (expected === 'unknown') expect(res.headers.get('Cache-Control')).toContain('no-store');
+    },
+  );
+
+  it.each(['wrong-log', 'wrong-key', 'missing', 'root', 'tree', 'clock', 'storage'])(
+    'does not promote a %s checkpoint to a fresh publication', async mode => {
+      const now = Date.now();
+      const store = new InMemoryReceiptStore();
+      const env = createBaseTestEnv();
+      const origin = env.WIRESEAL_ORIGIN!;
+      const signer = mode === 'wrong-key' ? { ...env, WIRESEAL_ED25519_KEY_ID: 'other' } : env;
+      const key = await getSigningKeyMaterial(signer);
+      const log = mode === 'wrong-log' ? 'other.test/log' : origin;
+      await publishGenesis(store, log, key.privateKey);
+      const checkpoint = (await store.getCheckpoint(log))!;
+      store.getCheckpoint = async () => {
+        if (mode === 'storage') throw new Error('storage offline');
+        if (mode === 'missing') return null;
+        return { ...checkpoint, origin,
+          updatedAt: new Date(mode === 'clock' ? now + 60_000 : now).toISOString(),
+          ...(mode === 'root' && { rootHashBase64: 'inconsistent' }),
+          ...(mode === 'tree' && { treeSize: 1 }),
+        };
+      };
+      const app = createGatewayApp({ receiptStore: store, now: () => now });
+      const res = await app.request('/v1/transparency/publication', {}, env);
+      expect(await res.json()).toMatchObject({ status: 'unknown', checkpoint: null });
+      expect(res.headers.get('Cache-Control')).toContain('no-store');
+    },
+  );
+
+  it('caches a publication only briefly and never reuses it across configured origins', async () => {
+    const store = new InMemoryReceiptStore();
+    const env = createBaseTestEnv();
+    const key = await getSigningKeyMaterial(env);
+    await publishGenesis(store, env.WIRESEAL_ORIGIN!, key.privateKey);
+    let now = Date.now();
+    const app = createGatewayApp({ receiptStore: store, now: () => now });
+    const cache = new MockEdgeCache();
+    (globalThis as { caches?: unknown }).caches = { default: cache };
+    const get = async (origin = env.WIRESEAL_ORIGIN) => {
+      const ctx = createMockExecutionContext();
+      const response = await app.request('/v1/transparency/publication', {}, { ...env, TLOG_ORIGIN: origin }, ctx.executionCtx);
+      await ctx.flushWaitUntil();
+      return response.json() as Promise<{ status: string }>;
+    };
+    expect((await get()).status).toBe('current');
+    expect(cache.putCalls).toBe(1);
+    store.getOldestPendingAt = async () => undefined;
+    expect((await get()).status).toBe('current');
+    expect((await get('other.test/log')).status).toBe('unknown');
+    now += 31_000;
+    expect((await get()).status).toBe('unknown');
+  });
+
   it('serves signed C2SP checkpoint and binary tlog-tiles and rejects path traversal', async () => {
     const d1 = new SqliteD1Database();
     const store = new D1ReceiptStore(d1);

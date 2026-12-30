@@ -950,8 +950,6 @@ export const es: Messages = {
       lastCheckedPrefix: 'Comprobado',
       retryFeedBtn: 'Reintentar',
       catalogScopeTemplate: '{total} en total ({llms} LLMs + {media} Multimodal y Decisión)',
-      matchingCountSingleTemplate: '{count} Modelo coincidente',
-      matchingCountPluralTemplate: '{count} Modelos coincidentes',
     },
     misc: {
       cacheHit: 'ACIERTO CACHÉ',

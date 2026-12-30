@@ -104,7 +104,6 @@ import {
   groupModelsByBrand,
   isTrendingModelId,
   LLM_CATEGORIES,
-  MODELS_UI_COPY,
   modelMatchesSingleRouteFilters,
   SECONDARY_MEDIA_MODEL_IDS,
   SECONDARY_MODEL_IDS,
@@ -1201,8 +1200,8 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
     });
 
     it('verifies BeamSplitModels singular grammar, ZDR empty state, URL sync, hidden offline banner, and :zdr snippets without never-stop', () => {
-      expect(MODELS_UI_COPY.en.modelSingular).toBe('Model');
-      expect(MODELS_UI_COPY.en.modelPlural).toBe('Models');
+      expect(enMessages.extras.modelsUi.modelSingular).toBe('Model');
+      expect(enMessages.extras.modelsUi.modelPlural).toBe('Models');
 
       const zdrSnippet = buildUniversalSnippet(
         'deepseek/deepseek-v4.1-flash-1214',

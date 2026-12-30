@@ -947,8 +947,6 @@ export const ru: Messages = {
       lastCheckedPrefix: 'Проверено',
       retryFeedBtn: 'Повторить',
       catalogScopeTemplate: 'Всего {total} ({llms} LLM + {media} мультимодальных и решений)',
-      matchingCountSingleTemplate: 'Найдена {count} модель',
-      matchingCountPluralTemplate: 'Найдено моделей: {count}',
     },
     misc: {
       cacheHit: 'CACHE HIT',

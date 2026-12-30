@@ -927,8 +927,6 @@ export const zh: Messages = {
       lastCheckedPrefix: '检查时间',
       retryFeedBtn: '重试',
       catalogScopeTemplate: '共 {total} 个模型（{llms} 个语言模型 + {media} 个多模态与决策）',
-      matchingCountSingleTemplate: '{count} 个匹配模型',
-      matchingCountPluralTemplate: '{count} 个匹配模型',
     },
     misc: {
       cacheHit: '缓存命中',

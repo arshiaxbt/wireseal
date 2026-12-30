@@ -947,8 +947,6 @@ export const ko: Messages = {
       lastCheckedPrefix: '확인 시각',
       retryFeedBtn: '다시 시도',
       catalogScopeTemplate: '총 {total}개 (LLM {llms}개 + 멀티모달 및 의사결정 {media}개)',
-      matchingCountSingleTemplate: '일치하는 모델 {count}개',
-      matchingCountPluralTemplate: '일치하는 모델 {count}개',
     },
     misc: {
       cacheHit: 'CACHE HIT',

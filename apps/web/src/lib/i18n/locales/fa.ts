@@ -949,8 +949,6 @@ export const fa: Messages = {
       lastCheckedPrefix: 'بررسی:',
       retryFeedBtn: 'تلاش مجدد',
       catalogScopeTemplate: '{total} مدل کل ({llms} مدل زبانی + {media} چندرسانه‌ای و تصمیم‌گیری)',
-      matchingCountSingleTemplate: '{count} مدل منطبق',
-      matchingCountPluralTemplate: '{count} مدل منطبق',
     },
     misc: {
       cacheHit: 'پاسخ از کش',

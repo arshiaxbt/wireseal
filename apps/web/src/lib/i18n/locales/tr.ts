@@ -947,8 +947,6 @@ export const tr: Messages = {
       lastCheckedPrefix: 'Kontrol',
       retryFeedBtn: 'Tekrar Dene',
       catalogScopeTemplate: 'Toplam {total} ({llms} LLM + {media} Çok Modlu ve Karar)',
-      matchingCountSingleTemplate: '{count} Model eşleşiyor',
-      matchingCountPluralTemplate: '{count} Model eşleşiyor',
     },
     misc: {
       cacheHit: 'ÖNBELLEK İSABETİ',

@@ -16,7 +16,6 @@ import {
 } from '@/lib/live-availability';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { BRAND_META, getModelBrandKey, type BrandKey, type BrandMeta } from '../brand-icon';
-import type { Locale } from '@/lib/i18n';
 import { formatProviderShort } from '@/lib/catalog-utils';
 
 export type CategoryFilter =
@@ -241,102 +240,6 @@ export function getMediaBrandOrder(brandKey: BrandKey): number {
   const idx = MEDIA_BRAND_POPULARITY_RANK.get(brandKey);
   return idx !== undefined ? idx : 1000;
 }
-
-export interface ModelsUiCopy {
-  readonly myAccessTab: string;
-  readonly unlockedBadge: string;
-  readonly filterNoSignup: string;
-  readonly filterNoSignupTitle: string;
-  readonly filterOAuth: string;
-  readonly filterOAuthTitle: string;
-  readonly filterApiKey: string;
-  readonly filterApiKeyTitle: string;
-  readonly filterAccessGroupLabel: string;
-  readonly myAccessEmptyTitle: string;
-  readonly myAccessEmptyBeforeKey: string;
-  readonly myAccessEmptyAfterKey: string;
-  readonly connectFreeSources: string;
-  readonly unlockMoreSources: string;
-  readonly stripBeforeKey: string;
-  readonly stripBetweenKeyAndCount: string;
-  readonly stripOf: string;
-  readonly stripAcross: string;
-  readonly stripSourceSingular: string;
-  readonly stripSourcePlural: string;
-  readonly sectionLlms: string;
-  readonly sectionMedia: string;
-  readonly catalogLiveSigned: string;
-  readonly trafficObservedSigned: string;
-  readonly challengeVerifiedSigned: string;
-  readonly dataSaleBadge: string;
-  readonly dataSaleWarning: string;
-  readonly modelSingular: string;
-  readonly modelPlural: string;
-  readonly noSignupZdrEmptyTitle: string;
-  readonly noSignupZdrEmptyBody: string;
-  readonly relaxNoSignupBtn: string;
-  readonly turnOffZdrBtn: string;
-  readonly hiddenOfflineSearchBanner: (count: number) => string;
-  readonly showOfflineModelsBtn: string;
-  readonly hideOfflineModelsBtn: string;
-  readonly showingOfflineNotice: string;
-  readonly lastCheckedPrefix: string;
-  readonly retryFeedBtn: string;
-  readonly catalogScopeLabel: (total: number, llms: number, media: number) => string;
-  readonly matchingCountLabel: (count: number) => string;
-}
-
-export const MODELS_UI_COPY: Partial<Record<Locale, ModelsUiCopy>> & {
-  readonly en: ModelsUiCopy;
-} = {
-  en: {
-    myAccessTab: 'My Access',
-    unlockedBadge: 'Unlocked',
-    filterNoSignup: 'No Signup',
-    filterNoSignupTitle: 'Zero-signup remote cloud pools (AI Horde, BlockRun, Kilo Gateway)',
-    filterOAuth: '1-Click OAuth',
-    filterOAuthTitle:
-      '1-Click OAuth providers (OpenRouter, Kilo, BazaarLink, OrcaRouter, Cloudflare Workers AI, Kado)',
-    filterApiKey: 'API Key',
-    filterApiKeyTitle: 'Bring your own free API key (zero-card BYOK providers)',
-    filterAccessGroupLabel: 'Filter models by access method and privacy',
-    myAccessEmptyTitle: 'No unlocked models yet',
-    myAccessEmptyBeforeKey: 'Connect 1 free source to unlock models for ',
-    myAccessEmptyAfterKey: '.',
-    connectFreeSources: 'Connect Free Sources',
-    unlockMoreSources: 'Unlock more sources',
-    stripBeforeKey: 'Your ',
-    stripBetweenKeyAndCount: ' key unlocks ',
-    stripOf: ' of ',
-    stripAcross: ' models across ',
-    stripSourceSingular: ' connected source',
-    stripSourcePlural: ' connected sources',
-    sectionLlms: 'Language Models',
-    sectionMedia: 'Decision & Multimodal',
-    catalogLiveSigned: 'Catalog Live · Ed25519 Signed',
-    trafficObservedSigned: 'Traffic Observed · Ed25519 Signed',
-    challengeVerifiedSigned: 'Challenge Verified · Ed25519 Signed',
-    dataSaleBadge: 'Data Licensed',
-    dataSaleWarning: 'Dataset licensed · avoid private code (use :redact or ZDR).',
-    modelSingular: 'Model',
-    modelPlural: 'Models',
-    noSignupZdrEmptyTitle: '0 live routes satisfy both No Signup and ZDR simultaneously',
-    noSignupZdrEmptyBody:
-      'Current no-signup pools (AI Horde, BlockRun, Kilo Gateway) do not offer Zero Data Retention. ZDR stays ON.',
-    relaxNoSignupBtn: 'Relax No Signup',
-    turnOffZdrBtn: 'Turn off ZDR',
-    hiddenOfflineSearchBanner: (count) =>
-      `${count} offline or pruned ${count === 1 ? 'model matches' : 'models match'} your search and ${count === 1 ? 'is' : 'are'} hidden by live availability filtering.`,
-    showOfflineModelsBtn: 'Show offline models',
-    hideOfflineModelsBtn: 'Hide offline models',
-    showingOfflineNotice: 'Showing offline/pruned models',
-    lastCheckedPrefix: 'Checked',
-    retryFeedBtn: 'Retry',
-    catalogScopeLabel: (total, llms, media) =>
-      `${total} total (${llms} LLMs + ${media} Multimodal & Decision)`,
-    matchingCountLabel: (count) => `${count} ${count === 1 ? 'Model' : 'Models'} matching`,
-  },
-};
 
 export const VALID_TAB_PARAMS: ReadonlySet<string> = new Set([
   'all',

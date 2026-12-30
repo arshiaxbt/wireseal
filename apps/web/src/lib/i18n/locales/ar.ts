@@ -942,8 +942,6 @@ export const ar: Messages = {
       lastCheckedPrefix: 'آخر فحص',
       retryFeedBtn: 'إعادة المحاولة',
       catalogScopeTemplate: 'الإجمالي {total} ({llms} LLM + {media} وسائط متعددة وقرار)',
-      matchingCountSingleTemplate: '{count} نموذج مطابق',
-      matchingCountPluralTemplate: '{count} نماذج مطابقة',
     },
     misc: {
       cacheHit: 'إصابة التخزين المؤقت',

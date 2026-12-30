@@ -947,8 +947,6 @@ export const en: Messages = {
       lastCheckedPrefix: 'Checked',
       retryFeedBtn: 'Retry',
       catalogScopeTemplate: '{total} total ({llms} LLMs + {media} Multimodal & Decision)',
-      matchingCountSingleTemplate: '{count} Model matching',
-      matchingCountPluralTemplate: '{count} Models matching',
     },
     misc: {
       cacheHit: 'CACHE HIT',

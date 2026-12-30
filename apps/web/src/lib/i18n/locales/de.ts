@@ -947,8 +947,6 @@ export const de: Messages = {
       lastCheckedPrefix: 'Geprüft',
       retryFeedBtn: 'Erneut versuchen',
       catalogScopeTemplate: '{total} gesamt ({llms} LLMs + {media} Multimodal & Decision)',
-      matchingCountSingleTemplate: '{count} passendes Modell',
-      matchingCountPluralTemplate: '{count} passende Modelle',
     },
     misc: {
       cacheHit: 'CACHE-HIT',

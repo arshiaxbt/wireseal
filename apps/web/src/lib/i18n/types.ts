@@ -980,8 +980,6 @@ export interface MessagesExtras {
     readonly lastCheckedPrefix: string;
     readonly retryFeedBtn: string;
     readonly catalogScopeTemplate: string;
-    readonly matchingCountSingleTemplate: string;
-    readonly matchingCountPluralTemplate: string;
   };
   readonly misc: {
     readonly cacheHit: string;

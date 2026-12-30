@@ -947,8 +947,6 @@ export const ja: Messages = {
       lastCheckedPrefix: '最終確認',
       retryFeedBtn: '再試行',
       catalogScopeTemplate: '合計{total}件（LLM {llms}件 + マルチモーダル＆意思決定 {media}件）',
-      matchingCountSingleTemplate: '{count}件のモデルが一致',
-      matchingCountPluralTemplate: '{count}件のモデルが一致',
     },
     misc: {
       cacheHit: 'CACHE HIT',

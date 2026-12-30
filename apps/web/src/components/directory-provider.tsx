@@ -684,7 +684,7 @@ export function DirectoryProvider({
         directory.models.find(m => eligible(m).length > 0);
     }
     entry ??= resolveEntry(request.modelId);
-    return entry ? { ...entry, requireZdr, requestedModelId } : null;
+    return entry ? { ...entry, requireZdr, requestedModelId, client: request.client } : null;
   }, [core.keyModalRequest, core.zdrOnly, directory.models, offlineProviderSet, resolveEntry]);
 
   const proofTarget = React.useMemo<ProofDrawerTarget | null>(() => {

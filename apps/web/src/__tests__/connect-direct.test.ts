@@ -315,10 +315,11 @@ it('discloses a chat-only media test and carries the selected privacy flags into
 
 it('hands the complete requested route to the key dialog even for a virtual router', async () => {
   state.params.set('model', 'wireseal/auto-code:redact:ZDR:fast');
+  state.params.set('client', 'cursor');
   await probe.render();
   await act(async () => { probe.find('title', getDefaultMessages().home.getApiKey)!.props.onClick!(); });
   expect(state.context.openKeyModal.mock.calls[0]?.[1]).toEqual({
-    requireZdr: true, requestedModelId: 'wireseal/auto-code:zdr:fast:redact',
+    requireZdr: true, requestedModelId: 'wireseal/auto-code:zdr:fast:redact', client: 'cursor',
   });
 });
 

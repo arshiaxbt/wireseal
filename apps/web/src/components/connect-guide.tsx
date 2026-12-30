@@ -66,6 +66,7 @@ import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { mediaActivationTest } from '@/lib/activation-media';
 import { activationRecovery } from '@/lib/activation-recovery';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { resolveConnectTarget, type ConnectTarget } from '@/lib/connect-target';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
@@ -91,43 +92,6 @@ import {
   formatProviderShort,
   getModelDirectOAuthStart,
 } from '@/lib/catalog-utils';
-
-type ConnectTarget =
-  | 'ts-sdk'
-  | 'ai-sdk'
-  | 'py-sdk'
-  | 'python'
-  | 'javascript'
-  | 'curl'
-  | 'cli'
-  | 'cursor'
-  | 'claude'
-  | 'codex'
-  | 'opencode'
-  | 'windsurf'
-  | 'zed'
-  | 'continue'
-  | 'aider'
-  | 'goose'
-  | 'crush'
-  | 'cherrystudio'
-  | 'cline'
-  | 'roocode'
-  | 'kilo'
-  | 'openwebui'
-  | 'n8n'
-  | 'pi'
-  | 'openclaw'
-  | 'qwencode'
-  | 'nanobot'
-  | 'factorydroid'
-  | 'raycast'
-  | 'lobechat'
-  | 'sillytavern'
-  | 'anythingllm'
-  | 'mastra'
-  | 'openai-agents'
-  | 'claude-agent';
 
 type SdkShowcaseTab = 'ts-sdk' | 'ai-sdk' | 'py-sdk';
 
@@ -293,28 +257,6 @@ const STUDIO_SDKS = appsFor(SDK_IDS);
 const MORE_TARGETS = ALL_TARGETS.filter(
   (app) => !APP_IDS.includes(app.id) && !SDK_IDS.includes(app.id),
 );
-const TARGET_ALIASES = new Map<string, ConnectTarget>([
-  ['claude-code', 'claude'],
-  ['claudecode', 'claude'],
-  ['codex-cli', 'codex'],
-  ['roo-code', 'roocode'],
-  ['roo', 'roocode'],
-  ['open-code', 'opencode'],
-  ['typescript', 'ts-sdk'],
-  ['vercel-ai', 'ai-sdk'],
-  ['python-sdk', 'py-sdk'],
-]);
-
-function resolveConnectTarget(params: URLSearchParams): ConnectTarget | null {
-  for (const key of ['client', 'target']) {
-    const raw = params.get(key)?.trim().toLowerCase();
-    if (!raw) continue;
-    const target = TARGET_ALIASES.get(raw) ?? ALL_TARGETS.find((app) => app.id === raw)?.id;
-    if (target) return target;
-  }
-  return null;
-}
-
 function updateStudioUrl(edit: (params: URLSearchParams) => void, push = false) {
   const url = new URL(window.location.href);
   edit(url.searchParams);
@@ -2348,12 +2290,13 @@ export function ConnectGuide() {
         : (activeTargetDef?.hint ?? '');
 
   const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`;
-  const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}`;
+  const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}${target ? `&client=${target}` : ''}`;
 
   function openSelectedKeyModal() {
     openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId, {
       requireZdr: zdrEnforcedInSnippet,
       requestedModelId: effectiveModelId,
+      ...(target ? { client: target } : {}),
     });
   }
 

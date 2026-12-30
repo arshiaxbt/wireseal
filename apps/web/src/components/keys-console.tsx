@@ -54,6 +54,7 @@ import {
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
 import { ActivationEvidence, ActivationWait } from './activation-evidence';
+import { resolveConnectTarget } from '@/lib/connect-target';
 import { useKeyPing } from '@/hooks/use-key-ping';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -646,10 +647,12 @@ function isByokProviderId(id: string | null): id is UpstreamProviderId {
   return Boolean(id && ALL_BYOK_ID_SET.has(id));
 }
 
-function setupQuery(model: string | null, zdrOnly: boolean): string {
+function setupQuery(model: string | null, zdrOnly: boolean, source: Pick<URLSearchParams, 'get'>): string {
+  const client = resolveConnectTarget(source);
   const params = new URLSearchParams();
   if (model && /^[a-zA-Z0-9._:/,-]{1,512}$/.test(model)) params.set('model', model);
   if (zdrOnly) params.set('zdr', '1');
+  if (client) params.set('client', client);
   return params.size ? `?${params}` : '';
 }
 
@@ -690,7 +693,7 @@ export function KeysConsole({
     localZdr || zdrParamRaw === '1' || zdrParamRaw === 'true' ||
     modelParam?.split(',').some((id) => parseModelSlugModifiers(id).modifiers.zdr),
   );
-  const modelQuerySuffix = setupQuery(modelParam, requestedZdrOnly);
+  const modelQuerySuffix = setupQuery(modelParam, requestedZdrOnly, searchParams);
   const authCallbackUrl = localizePath(`/keys${modelQuerySuffix}`, locale);
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
@@ -851,7 +854,7 @@ export function KeysConsole({
   const firstModel = modelParam || autoMintedModel;
   const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr' ||
     Boolean(firstModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
-  const connectGuideHref = localizePath(`/connect${setupQuery(firstModel, strictTest)}`, locale);
+  const connectGuideHref = localizePath(`/connect${setupQuery(firstModel, strictTest, searchParams)}`, locale);
 
   // Refresh clock once a minute for reset/expiry countdowns (authenticated console only)
   React.useEffect(() => {

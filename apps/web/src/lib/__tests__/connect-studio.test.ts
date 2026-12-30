@@ -117,6 +117,10 @@ describe('Connect app studio', () => {
     expect(html).toContain('type="password"');
     expect(html).toContain('Reveal API key');
     expect(html).toContain('Copy Model');
+    const href = html.match(/href="(\/keys\?[^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+    const setup = new URL(href ?? '/', 'https://wireseal.test');
+    expect(setup.searchParams.get('client')).toBe(client === 'roo-code' ? 'roocode' : client);
+    expect(setup.searchParams.get('model')).toBe('wireseal/auto-code:zdr');
     expect(html).toContain('wireseal/auto-code:zdr');
   });
 

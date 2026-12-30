@@ -184,8 +184,8 @@ function GetKeyModalDialog({
   const requestedModelId = entry.requestedModelId || model.id;
   const effectiveModelId = zdrOnly && !requestedModelId.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr)
     ? requestedModelId + ':zdr' : requestedModelId;
-  const zdrQuerySuffix = zdrOnly ? '&zdr=1' : '';
-  const keysHref = localizePath(`/keys?model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`, locale);
+  const setupSuffix = `${zdrOnly ? '&zdr=1' : ''}${entry.client ? `&client=${entry.client}` : ''}`;
+  const keysHref = localizePath(`/keys?model=${encodeURIComponent(requestedModelId)}${setupSuffix}`, locale);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -209,13 +209,13 @@ function GetKeyModalDialog({
   );
   const primaryProviderName = formatProviderShort(effectivePrimaryProvider);
   const providerSetupHref = localizePath(
-    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`,
+    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(requestedModelId)}${setupSuffix}`,
     locale,
   );
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
   const connectHref = localizePath(
-    `/connect?model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`,
+    `/connect?model=${encodeURIComponent(requestedModelId)}${setupSuffix}`,
     locale,
   );
   const { pingState, pinging, runPing, resetPing, mediaNote } = useKeyPing({

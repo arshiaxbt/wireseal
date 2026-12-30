@@ -30,6 +30,7 @@ interface KeyModalOptions {
   readonly requireZdr?: boolean;
   /** Keep the actual inference slug separate from the catalog entry used for provider setup. */
   readonly requestedModelId?: string;
+  readonly client?: import('@/lib/connect-target').ConnectTarget;
 }
 
 export interface KeyModalRequest extends KeyModalOptions {

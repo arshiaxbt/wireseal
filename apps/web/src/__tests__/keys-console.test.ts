@@ -1064,6 +1064,18 @@ describe('First key and test request', () => {
     expect(probe.all().some(({ props }) => String(props.href).includes('/connect?model=' + encodeURIComponent(model)))).toBe(true);
   });
 
+  it.each([
+    ['client=cursor', 'cursor'], ['target=open-code', 'opencode'], ['client=unrecognized', null],
+  ])('restores only a recognized editor after the first response (%s)', async (query, expected) => {
+    await mount('auto_key=1&model=wireseal%2Fauto-code%3Aredact&zdr=1&' + query);
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    const link = probe.all().find(({ props }) => String(props.href).startsWith('/connect?'))!;
+    const params = new URL(String(link.props.href), 'https://wireseal.test').searchParams;
+    expect(params.get('client')).toBe(expected);
+    expect(params.get('model')).toBe('wireseal/auto-code:redact');
+    expect(params.get('zdr')).toBe('1');
+  });
+
   it('sends the selected model and its privacy modifiers on the first request', async () => {
     const model = 'wireseal/auto-code:redact:ZDR:fast';
     await mount('auto_key=1&model=' + encodeURIComponent(model));

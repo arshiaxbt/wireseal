@@ -18,7 +18,7 @@ vi.mock('@/components/app-providers', () => ({
     apiBaseUrl: 'https://gateway.test', setLastMintedKey: state.save, turnstileSiteKey: state.site,
     directory: { offlineProviders: [] }, zdrOnly: false, setZdrOnly: state.setZdrOnly,
     keyModalModel: {
-      model, liveAvailable: true, requireZdr: state.strict, requestedModelId: state.route || undefined,
+      model, liveAvailable: true, client: 'cursor', requireZdr: state.strict, requestedModelId: state.route || undefined,
       offlineRouteKeys: state.blocked
         ? model.routes.filter(r => r.privacyPolicy === 'zdr').map(r => r.provider + ':' + r.upstreamModelId)
         : [],
@@ -123,6 +123,7 @@ it('keeps an alias, redaction and strict routing in the test and Connect handoff
   const connect = probe.find('children', en.extras.activation.connect)!;
   const target = new URL(String(connect.props.href), 'https://wireseal.test');
   expect(target.searchParams.get('model')).toBe(state.route);
+  expect(target.searchParams.get('client')).toBe('cursor');
   expect(target.searchParams.get('zdr')).toBe('1');
 });
 

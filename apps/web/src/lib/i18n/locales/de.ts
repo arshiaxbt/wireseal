@@ -630,6 +630,7 @@ export const de: Messages = {
       none: 'Keine',
     },
     recovery: {
+      unknownModel: 'Modell nicht gefunden. Wähle ein anderes Modell aus.',
       swap: 'Der Anbieter hat ein anderes Modell verwendet. Versuche die gewählte Route erneut.',
       zdr: 'Keine ZDR-Route. Unter „Schlüssel“ einen ZDR-Anbieter verbinden oder später erneut versuchen.',
       credential: 'Keine passenden Zugangsdaten. Unter „Schlüssel“ den Anbieter dieses Modells verbinden.',

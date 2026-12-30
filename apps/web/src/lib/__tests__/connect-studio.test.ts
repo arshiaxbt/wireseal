@@ -53,6 +53,15 @@ describe('Connect app studio', () => {
     expect(code.includes(expected)).toBe(true);
   });
 
+  it.each(['cursor', 'py-sdk'])('keeps %s selected and withholds replacement setup code for a missing model', client => {
+    const html = renderStudio(`client=${client}&model=retired%2Fexample%3Aredact%3Azdr`);
+    expect(html).toContain('Model not found. Choose another model to continue.');
+    expect(html).toContain('retired/example');
+    expect(html).not.toContain('wireseal/never-stop:zdr:redact');
+    expect(html).not.toContain('<pre');
+    expect(html).not.toContain('/keys?model=');
+  });
+
   it('keeps strict SDK flags and reports an explicit search conflict on the initial render', () => {
     const html = renderStudio('client=py-sdk&model=wireseal/auto-code:online:ZDR:fast');
     const text = stripHtmlTags(html);

@@ -621,6 +621,7 @@ export const zh: Messages = {
       none: '无',
     },
     recovery: {
+      unknownModel: '找不到该模型。请选择其他模型后继续。',
       swap: '提供商返回了其他模型。请使用所选路由重试。',
       zdr: '没有可用的 ZDR 路由。请在“密钥”中连接 ZDR 提供商或稍后重试。',
       credential: '没有匹配的凭据。请在“密钥”中连接该模型的提供商。',

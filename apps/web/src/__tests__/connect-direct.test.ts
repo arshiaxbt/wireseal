@@ -319,6 +319,26 @@ it.each([
   expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
 });
 
+it.each(['retired/example', 'wireseal/auto-code,retired/example'])(
+  'waits for a selection instead of testing a different route for %s', async model => {
+    const draft = crypto.randomUUID();
+    await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: draft } }); });
+    state.params.set('model', model + ':redact:zdr');
+    await probe.render();
+    gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true' } }));
+    await submit();
+    expect(gateway.mock.calls.length).toBe(0);
+    expect(probe.find('type', 'submit')?.props.disabled).toBe(true);
+    expect(probe.find('title', getDefaultMessages().home.getApiKey)?.props.disabled).toBe(true);
+    expect(probe.find('children', 'Model not found. Choose another model to continue.')).toBeDefined();
+    state.params.set('model', 'wireseal/auto-code:redact:zdr');
+    await probe.render();
+    expect(probe.find('type', 'text')?.props.value === draft).toBe(true);
+    await submit();
+    expect(JSON.parse(String(gateway.mock.calls[0]![0].body)).model).toBe('wireseal/auto-code:zdr:redact');
+  },
+);
+
 it('discloses a chat-only media test and carries the selected privacy flags into it', async () => {
   state.params.set('model', 'wireseal/image:redact:zdr');
   await probe.render();

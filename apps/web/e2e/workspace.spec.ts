@@ -459,6 +459,25 @@ test('cooldown controls escape the clipped HUD and stay on screen after resizing
   await expect(trigger).toBeFocused();
 });
 
+test('a stale model link keeps the editor and policies while the user picks a replacement', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/connect?client=cursor&model=retired%2Fexample%3Aredact%3Azdr');
+  const dialog = page.locator('dialog[open]');
+  const picker = page.locator('dialog[open] button[aria-haspopup="listbox"]');
+  const links = page.locator('dialog[open] a[href^="/keys?"]');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(await picker.textContent()).toContain('retired/example');
+  await expect(links).toHaveCount(0);
+  await picker.click();
+  await dialog.getByRole('option', { name: /wireseal\/auto-code\b/ }).first().click();
+  await expect(links.first()).toBeVisible();
+  expect(await picker.textContent()).toContain('wireseal/auto-code:zdr:redact');
+  const setup = new URL(await links.first().getAttribute('href') ?? '', 'https://wireseal.test').searchParams;
+  expect(setup.get('client')).toBe('cursor');
+  expect(setup.get('model')).toBe('wireseal/auto-code:zdr:redact');
+  expect(setup.get('zdr')).toBe('1');
+});
+
 test('More apps opens setup in the same sheet and returns to the gallery', async ({ page }) => {
   await page.goto('/connect');
   await page.getByRole('button', { name: 'More apps', exact: true }).click();

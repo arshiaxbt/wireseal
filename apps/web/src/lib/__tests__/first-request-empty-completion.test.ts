@@ -118,6 +118,18 @@ describe('First Verified Request empty-completion regression', () => {
     expect(gateway).toHaveBeenCalledOnce();
   });
 
+  it.each(['failed', 'skipped'])('keeps a successful reply without advertising a %s receipt', async persistence => {
+    vi.stubGlobal('fetch', async () => Response.json({ choices: [{ message: { content: 'Connected.' } }] }, {
+      headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: 'fixture', [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: persistence },
+    }));
+    const response = await firstCall({ model: 'wireseal/auto-code' });
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({ connected: true, receiptId: null });
+    expect(result).not.toHaveProperty('requestSha256');
+    expect(result).not.toHaveProperty('responseSha256');
+  });
+
   it('returns the final exchange hashes without echoing bodies or waiting for receipt storage', async () => {
     let sent = '';
     const reply = ' { "choices": [{"message":{"content":"応答"}}]}\n';

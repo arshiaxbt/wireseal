@@ -8,17 +8,20 @@ import type { verifyGatewayExchangeInBrowser } from './verify-client';
 
 async function readTestReceipt(base: string, id: string, signal: AbortSignal) {
   const encoded = encodeURIComponent(id);
+  let unavailable = false;
   for (const url of [`${base}/v1/receipts/${encoded}`, `/api/receipts/${encoded}`]) {
     signal.throwIfAborted();
     try {
       const { response, rawResponseBody } = await fetchBoundedText(fetch, url,
         { signal, cache: 'no-store' }, { timeoutMs: 3_000, maxBytes: 128 * 1024 });
-      if (response.ok && rawResponseBody) return JSON.parse(rawResponseBody) as WiresealReceipt;
+      if (response.status === 404 || response.status === 202) continue;
+      if (response.status === 200 && rawResponseBody) return JSON.parse(rawResponseBody) as WiresealReceipt;
     } catch {
-      // Storage can lag. Try the portal lookup before leaving the receipt pending.
+      // Still try the other store. An outage alone is not evidence of a pending write.
     }
+    unavailable = true;
   }
-  return null;
+  return unavailable ? undefined : null;
 }
 
 /** Never promote a successful reply to verified on the strength of a header alone. */
@@ -31,6 +34,7 @@ export async function inspectActivation(
 ) {
   try {
     const receipt = supplied ?? await readTestReceipt(apiBase, exchange.receiptId, signal);
+    if (receipt === undefined) return { state: 'unavailable' as const };
     if (!receipt || signal.aborted) return { state: 'pending' as const };
     const { verifyGatewayExchangeInBrowser } = await import('./verify-client');
     const check = await verifyGatewayExchangeInBrowser(receipt, jwks, exchange);

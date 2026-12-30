@@ -1799,6 +1799,7 @@ interface DirectTestResult {
   readonly httpStatus: number;
   readonly durationMs: number;
   readonly replyText?: string;
+  readonly lookupId?: string | null;
   readonly errorText?: string;
   readonly needsProvider?: boolean;
   readonly headers: {
@@ -2441,7 +2442,7 @@ export function ConnectGuide() {
       } catch {
         parsed = null;
       }
-      const reply = parseGatewayTestReply(parsed, wireHeaders.toolSafety);
+      const reply = parseGatewayTestReply(parsed, res.headers);
       const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
       if (!res.ok || !reply.content || missingZdr) {
         const recovery = activationRecovery(t.extras, res, reply.error?.code, reply.error?.retryAfter);
@@ -2458,11 +2459,12 @@ export function ConnectGuide() {
 
       const received = {
         ok: true, httpStatus: res.status, durationMs, replyText: reply.content, headers: wireHeaders,
+        lookupId: reply.lookupId,
       };
       setTestResult(received);
-      if (!wireHeaders.receiptId) return;
+      if (!reply.lookupId) return;
       const proof = await inspectActivation({
-        receiptId: wireHeaders.receiptId,
+        receiptId: reply.lookupId,
         signature: wireHeaders.signature,
         modelRequested: smokeModelId,
         modelServed: wireHeaders.modelServed,
@@ -3397,7 +3399,7 @@ export function ConnectGuide() {
                                       {testResult.replyText && (
                                         <ActivationEvidence
                                           latencyMs={testResult.durationMs}
-                                          receiptId={testResult.headers.receiptId}
+                                          receiptId={testResult.lookupId}
                                           proof={testResult.proof}
                                           jwks={directory.jwks}
                                           apiBaseUrl={apiBase}
@@ -3593,9 +3595,9 @@ export function ConnectGuide() {
                                         <ShieldCheck className="size-3.5" />
                                         {t.extras.activation.inspect}
                                       </button>
-                                    ) : testResult.ok && testResult.proof && testResult.headers.receiptId ? (
+                                    ) : testResult.ok && testResult.proof && testResult.lookupId ? (
                                       <Link
-                                        href={localizePath(`/verify?receipt=${encodeURIComponent(testResult.headers.receiptId)}`, locale)}
+                                        href={localizePath(`/verify?receipt=${encodeURIComponent(testResult.lookupId)}`, locale)}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         prefetch={false}

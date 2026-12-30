@@ -296,9 +296,9 @@ async function executeGatewayPingCall(options: {
   } catch {
     // A non-JSON success is rejected by the same completion check as an empty reply.
   }
-  const rawJson = parseGatewayTestReply(payload, res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY));
+  const rawJson = parseGatewayTestReply(payload, res.headers);
   const latencyMs = Math.max(1, Date.now() - startedAt);
-  if (!res.ok || !rawJson.content || !res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)) {
+  if (!res.ok || !rawJson.content || !rawJson.lookupId) {
     return { res, latencyMs, rawJson };
   }
   // Capture the exact bytes of this attempt, including provider whitespace.
@@ -846,7 +846,7 @@ async function handlePost(request: Request) {
           error: 'The gateway did not return a usable chat completion.',
         }, { status: 502 });
       }
-      const receiptId = attempt.res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID) ?? null;
+      const receiptId = attempt.rawJson.lookupId;
       const upstreamProvider = attempt.res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER) ?? null;
       const modelServed = attempt.res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED) ?? null;
       const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';

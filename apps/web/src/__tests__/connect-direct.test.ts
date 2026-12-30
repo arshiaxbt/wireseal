@@ -116,6 +116,30 @@ it('keeps the reply and a separate proof lookup when receipt storage is still pe
   expect(verified()).toBe(false);
 });
 
+it.each(['failed', 'skipped'])('does not request a %s receipt or claim that it is pending', async persistence => {
+  gateway.mockResolvedValue(new Response(completion, { headers: {
+    [WIRESEAL_HEADERS.RECEIPT_ID]: generateReceiptId(),
+    [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: persistence,
+  } }));
+  await submit();
+  expect(receipts).not.toHaveBeenCalled();
+  expect(successful()).toBe(true);
+  expect(evidence()).toContain('Receipt unavailable');
+  expect(probe.find('children', 'Inspect proof')).toBeUndefined();
+});
+
+it('distinguishes a failed receipt lookup from a pending write', async () => {
+  gateway.mockResolvedValue(new Response(completion, { headers: {
+    [WIRESEAL_HEADERS.RECEIPT_ID]: generateReceiptId(),
+    [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: 'confirmed',
+  } }));
+  receipts.mockImplementation(async () => new Response(null, { status: 503 }));
+  await submit();
+  expect(successful()).toBe(true);
+  expect(evidence()).toContain('Receipt unavailable');
+  expect(probe.find('children', 'Inspect proof')).toBeDefined();
+});
+
 it('shows a real response immediately while receipt storage is still pending', async () => {
   const pending = Promise.withResolvers<Response>();
   const id = generateReceiptId();

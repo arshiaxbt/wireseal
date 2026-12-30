@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -31,7 +32,9 @@ function setupCode(code: unknown) {
 }
 
 /** Both setup surfaces send a short text-only, non-streaming chat request. */
-export function parseGatewayTestReply(value: unknown, toolSafety?: string | null) {
+export function parseGatewayTestReply(value: unknown, headers?: Headers) {
+  const toolSafety = headers?.get(WIRESEAL_HEADERS.TOOL_SAFETY);
+  const persistence = headers?.get(WIRESEAL_HEADERS.RECEIPT_PERSISTENCE);
   const body = record(value) ? value : {};
   const rawError = body.error;
   const message = typeof rawError === 'string' ? rawError
@@ -58,6 +61,8 @@ export function parseGatewayTestReply(value: unknown, toolSafety?: string | null
   const hasEmptyChoice = !failed && record(choice) && record(choice.message) && !trimmed;
   return {
     content: !failed && trimmed ? text : null,
+    lookupId: persistence === 'failed' || persistence === 'skipped' ? null
+      : headers?.get(WIRESEAL_HEADERS.RECEIPT_ID) || null,
     hasEmptyChoice,
     error: failed ? { message, code, retryAfter } : undefined,
   };

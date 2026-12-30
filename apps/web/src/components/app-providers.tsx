@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { CLIPBOARD_EVENT, COPY_FEEDBACK_MS } from '@/hooks/use-clipboard-feedback';
-import { MotionConfig } from 'motion/react';
 import * as React from 'react';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import type { EnrichedModelEntry, WiresealDirectoryPayload } from '@/lib/wireseal-data';
@@ -505,12 +504,10 @@ export function AppProviders({
 
   return (
     <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
-      <MotionConfig reducedMotion="user">
-        <WiresealCoreContext.Provider value={coreValue}>
-          {children}
-          <ClipboardNotice />
-        </WiresealCoreContext.Provider>
-      </MotionConfig>
+      <WiresealCoreContext.Provider value={coreValue}>
+        {children}
+        <ClipboardNotice />
+      </WiresealCoreContext.Provider>
     </I18nProvider>
   );
 }

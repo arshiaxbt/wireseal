@@ -1,12 +1,10 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { AnimatePresence, motion } from 'motion/react';
-import { SPRING_CONTROL, fadeMotion } from '@/lib/motion';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import * as React from 'react';
 import { CopyButton } from './copy-button';
-import { cn } from '@/lib/utils';
+
+const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ');
 
 export function navigateSnippetTabs(event: React.KeyboardEvent<HTMLButtonElement>) {
   const button = event.currentTarget;
@@ -55,7 +53,6 @@ export function CodeSnippetTabs({
   readonly className?: string;
 }) {
   const id = React.useId();
-  const reduced = useReducedMotion();
   const [activeId, setActiveId] = React.useState(tabs[0]?.id ?? '');
   const activeTab = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
 
@@ -63,7 +60,7 @@ export function CodeSnippetTabs({
 
   return (
     <div
-      className={cn('min-w-0 overflow-hidden rounded-xl border border-border bg-inset', className)}
+      className={cx('min-w-0 overflow-hidden rounded-xl border border-border bg-inset', className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface px-3 py-1.5">
         <div role="tablist" aria-label={ariaLabel} className="flex flex-wrap items-center gap-1">
@@ -80,18 +77,13 @@ export function CodeSnippetTabs({
                 id={`${id}-${tab.id}`}
                 aria-controls={id}
                 onClick={() => setActiveId(tab.id)}
-                className={cn(
-                  'instrument-press relative isolate cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors',
-                  isSelected ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                className={cx(
+                  'instrument-press cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] transition-[color,background-color,box-shadow] duration-150 motion-reduce:transition-none',
+                  isSelected
+                    ? 'bg-background text-foreground shadow-xs ring-1 ring-border'
+                    : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {isSelected && (
-                  <motion.span
-                    layoutId={id}
-                    transition={SPRING_CONTROL}
-                    className="absolute inset-0 -z-10 rounded-md bg-background shadow-xs ring-1 ring-border"
-                  />
-                )}
                 {tab.label}
               </button>
             );
@@ -112,18 +104,15 @@ export function CodeSnippetTabs({
       </div>
 
       <div id={id} role="tabpanel" aria-labelledby={`${id}-${activeTab.id}`}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.pre
-            key={activeTab.id}
-            {...fadeMotion(reduced)}
-            dir="ltr"
-            tabIndex={0}
-            aria-label={`${activeTab.label} code snippet`}
-            className="overflow-x-auto p-4 font-mono text-[11.5px] leading-relaxed text-secondary-foreground"
-          >
-            <code>{activeTab.code}</code>
-          </motion.pre>
-        </AnimatePresence>
+        <pre
+          key={activeTab.id}
+          dir="ltr"
+          tabIndex={0}
+          aria-label={`${activeTab.label} code snippet`}
+          className="overflow-x-auto p-4 font-mono text-[11.5px] leading-relaxed text-secondary-foreground transition-opacity duration-150 motion-reduce:transition-none"
+        >
+          <code>{activeTab.code}</code>
+        </pre>
       </div>
     </div>
   );

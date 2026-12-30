@@ -6,7 +6,7 @@ import { pageWidth } from '@/lib/page-layout';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import * as React from 'react';
 import Link from 'next/link';
-import { LayoutGroup, motion, useReducedMotion } from 'motion/react';
+import { LayoutGroup, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { SPRING_CONTROL } from '@/lib/motion';
 import {
   Activity,
@@ -283,6 +283,7 @@ export function AppShellFrame({
   );
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="relative flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground md:flex-row">
       {/* Desktop S3 Precision Rail (64px ↔ 228px Edge-Handle Expandable Dock, instant workspace geometry) */}
       <aside
@@ -999,6 +1000,7 @@ export function AppShellFrame({
         </LayoutGroup>
       </nav>
     </div>
+    </MotionConfig>
   );
 }
 

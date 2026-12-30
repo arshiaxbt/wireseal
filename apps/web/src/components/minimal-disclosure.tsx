@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as React from 'react';
 import { Plus } from 'lucide-react';
-import { cn } from '@/lib/utils';
+
+const cx = (...parts: Array<string | false | null | undefined>) => parts.filter(Boolean).join(' ');
 
 type DisclosureProps = Omit<React.ComponentPropsWithoutRef<'details'>, 'title'> & {
   title: React.ReactNode;
@@ -31,7 +32,7 @@ export function MinimalDisclosure({
   const transition = React.useRef<Animation | null>(null);
 
   React.useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || (!bodyId && !headingId)) return;
     function syncFromHash() {
       const root = rootRef.current;
       if (!root) return;
@@ -124,7 +125,7 @@ export function MinimalDisclosure({
     <details
       ref={rootRef}
       {...details}
-      className={cn(
+      className={cx(
         'ws-disclosure group/row min-w-0',
         !compact &&
           (card ? 'rounded-2xl border border-border bg-surface px-5' : 'border-b border-border'),
@@ -133,7 +134,7 @@ export function MinimalDisclosure({
     >
       <summary
         onClick={toggle}
-        className={cn(
+        className={cx(
           'cursor-pointer list-none rounded-lg text-foreground transition-colors hover:text-verified focus-visible:outline-2 focus-visible:outline-offset-2',
           summaryClassName,
         )}
@@ -149,7 +150,7 @@ export function MinimalDisclosure({
             className="flex min-h-14 items-center gap-3 py-3.5 text-sm font-medium"
           >
             <span
-              className={cn(
+              className={cx(
                 'flex min-w-0 flex-1',
                 card
                   ? 'flex-col items-start gap-1.5 py-1'

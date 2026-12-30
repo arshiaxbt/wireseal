@@ -32,9 +32,16 @@ import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
-import { Badge } from './ui/badge';
-import { Button } from './ui/button';
 import { CopyButton } from './copy-button';
+
+const BADGE_BASE =
+  'inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[11px] font-medium leading-none whitespace-nowrap';
+const BADGE_VARIANTS = {
+  neutral: 'border-border bg-surface text-secondary-foreground',
+  verified: 'border-verified-border bg-verified-bg text-verified',
+  degraded: 'border-degraded-border bg-degraded-bg text-degraded',
+  failed: 'border-failed-border bg-failed-bg text-failed',
+} as const;
 import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -452,9 +459,9 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                           label={copy.copyJson}
                           copiedLabel={t.common.copied}
                         />
-                        <Button
-                          variant="primary"
-                          size="xs"
+                        <button
+                          type="button"
+                          className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-transparent bg-primary px-2 text-[11px] font-medium tracking-[-0.01em] text-primary-foreground hover:opacity-90 instrument-press select-none disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0"
                           onClick={() =>
                             void runBrowserEd25519Verify(
                               receipt,
@@ -470,7 +477,7 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
                             <ShieldCheck />
                           )}
                           {copy.verifyLocal}
-                        </Button>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -1138,20 +1145,21 @@ function ReceiptRow({
           {value}
         </span>
         {badge && (
-          <Badge
+          <span
             dir="auto"
-            variant={
+            className={cn(
+              BADGE_BASE,
               status === 'verified'
-                ? 'verified'
+                ? BADGE_VARIANTS.verified
                 : status === 'failed'
-                  ? 'failed'
+                  ? BADGE_VARIANTS.failed
                   : status === 'degraded'
-                    ? 'degraded'
-                    : 'neutral'
-            }
+                    ? BADGE_VARIANTS.degraded
+                    : BADGE_VARIANTS.neutral,
+            )}
           >
             {badge}
-          </Badge>
+          </span>
         )}
       </div>
     </div>

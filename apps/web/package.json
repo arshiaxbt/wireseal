@@ -31,11 +31,9 @@
     "deploy:prod": "WIRESEAL_WRANGLER_ENV=production WIRESEAL_REQUIRE_PUBLIC_ENV=1 pnpm run cf:build && sh -c 'if [ -f wrangler.production.local.jsonc ]; then exec wrangler deploy -c wrangler.production.local.jsonc --env production; else exec wrangler deploy --env production; fi' && (node ../../scripts/ping-indexnow.mjs || echo \"WARN: IndexNow ping failed (non-fatal)\")"
   },
   "dependencies": {
-    "@scalar/api-reference-react": "^0.9.107",
     "@wireseal/db": "workspace:*",
     "@wireseal/shared": "workspace:*",
     "better-auth": "^1.5.5",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "drizzle-orm": "^0.45.4",
     "lucide-react": "^0.577.0",

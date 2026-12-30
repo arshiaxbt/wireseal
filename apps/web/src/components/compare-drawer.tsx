@@ -10,8 +10,17 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
-import { Badge } from './ui/badge';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
+
+const BADGE_BASE =
+  'inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-medium leading-none whitespace-nowrap';
+const BADGE_VARIANTS = {
+  neutral: 'border-border bg-surface text-secondary-foreground',
+  outline: 'border-border bg-transparent text-muted-foreground',
+  verified: 'border-verified-border bg-verified-bg text-verified',
+  degraded: 'border-degraded-border bg-degraded-bg text-degraded',
+  failed: 'border-failed-border bg-failed-bg text-failed',
+} as const;
 import { EASE_OUT, drawerMotion, fadeMotion } from '@/lib/motion';
 import { useClipboardFeedback } from '@/hooks/use-clipboard-feedback';
 import { formatMessage } from '@/lib/i18n';
@@ -441,11 +450,13 @@ export function CompareDrawerContent({
                                 className="border-s border-border/70 px-3.5 py-3 align-top"
                               >
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <Badge variant="neutral" className="whitespace-normal">
+                                  <span className={cn(BADGE_BASE, 'text-[11px] whitespace-normal', BADGE_VARIANTS.neutral)}>
                                     {formatModalitiesLabel(entry.model, copy)}
-                                  </Badge>
+                                  </span>
                                   {entry.model.supportsTools && (
-                                    <Badge variant="outline">{copy.toolCalls}</Badge>
+                                    <span className={cn(BADGE_BASE, 'text-[11px]', BADGE_VARIANTS.outline)}>
+                                      {copy.toolCalls}
+                                    </span>
                                   )}
                                 </div>
                               </motion.td>
@@ -469,26 +480,27 @@ export function CompareDrawerContent({
                                 >
                                   <div className="flex flex-wrap gap-1">
                                     {liveRoutes.length === 0 ? (
-                                      <Badge variant="failed" className="font-mono text-[10px]">
+                                      <span className={cn(BADGE_BASE, 'font-mono text-[10px]', BADGE_VARIANTS.failed)}>
                                         {copy.noRoutes}
-                                      </Badge>
+                                      </span>
                                     ) : (
-                                      liveRoutes.map((route) => (
-                                        <Badge
-                                          key={`${entry.model.id}-${route.provider}-${route.upstreamModelId}`}
-                                          variant={
-                                            route.privacyPolicy === 'zdr'
-                                              ? 'verified'
-                                              : route.privacyPolicy === 'upstream-logs-no-train'
-                                                ? 'neutral'
-                                                : 'degraded'
-                                          }
-                                          title={privacyHints[route.privacyPolicy]}
-                                          className="font-mono text-[10px]"
-                                        >
-                                          <bdi dir="ltr">{formatProviderShort(route.provider)}</bdi>
-                                        </Badge>
-                                      ))
+                                      liveRoutes.map((route) => {
+                                        const tone =
+                                          route.privacyPolicy === 'zdr'
+                                            ? BADGE_VARIANTS.verified
+                                            : route.privacyPolicy === 'upstream-logs-no-train'
+                                              ? BADGE_VARIANTS.neutral
+                                              : BADGE_VARIANTS.degraded;
+                                        return (
+                                          <span
+                                            key={`${entry.model.id}-${route.provider}-${route.upstreamModelId}`}
+                                            title={privacyHints[route.privacyPolicy]}
+                                            className={cn(BADGE_BASE, 'font-mono text-[10px]', tone)}
+                                          >
+                                            <bdi dir="ltr">{formatProviderShort(route.provider)}</bdi>
+                                          </span>
+                                        );
+                                      })
                                     )}
                                   </div>
                                 </motion.td>

@@ -6,7 +6,6 @@ allowBuilds:
   esbuild: true
   workerd: true
   sharp: true
-  vue-demi: false
 
 overrides:
   tinypool: ">=2.1.2"

@@ -3,7 +3,6 @@
 
 import * as React from 'react';
 import dynamic from 'next/dynamic';
-import type { AnyApiReferenceConfiguration } from '@scalar/api-reference-react';
 
 const ENDPOINT_INDEX: ReadonlyArray<{
   readonly group: string;
@@ -68,62 +67,17 @@ const LazyApiReferenceReact = dynamic(
   },
 );
 
-function readActiveTheme(): 'dark' | 'light' {
-  if (typeof document === 'undefined') return 'dark';
-  return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
-}
-
 export interface ScalarApiReferenceProps {
   readonly specUrl?: string;
 }
 
-/**
- * Performance-first OpenAPI 3.1 reference surface: renders a zero-JS lightweight SSR
- * endpoint index immediately for fast mobile LCP/TBT, and lazy-loads Scalar + its CSS
- * strictly on explicit user opt-in.
- */
 export function ScalarApiReference({ specUrl = '/openapi.json' }: ScalarApiReferenceProps) {
   const [interactiveEnabled, setInteractiveEnabled] = React.useState(false);
-  const [themeMode, setThemeMode] = React.useState<'dark' | 'light'>('dark');
-
-  React.useEffect(() => {
-    setThemeMode(readActiveTheme());
-    const root = document.documentElement;
-    const observer = new MutationObserver(() => {
-      setThemeMode(readActiveTheme());
-    });
-    observer.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
-    return () => observer.disconnect();
-  }, []);
-
-  const configuration = React.useMemo<AnyApiReferenceConfiguration>(
-    () => ({
-      url: specUrl,
-      layout: 'modern',
-      theme: 'default',
-      darkMode: themeMode === 'dark',
-      forceDarkModeState: themeMode,
-      hideDarkModeToggle: true,
-      withDefaultFonts: false,
-      telemetry: false,
-      hideClientButton: true,
-      showDeveloperTools: 'never',
-      persistAuth: false,
-      documentDownloadType: 'json',
-      customCss: [
-        '.scalar-app {',
-        '  --scalar-font: var(--font-geist), ui-sans-serif, system-ui, -apple-system, sans-serif;',
-        '  --scalar-font-code: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;',
-        '}',
-      ].join('\n'),
-    }),
-    [specUrl, themeMode],
-  );
 
   if (interactiveEnabled) {
     return (
       <div data-scalar-reference="true" className="min-h-[70dvh] w-full overflow-x-clip">
-        <LazyApiReferenceReact configuration={configuration} />
+        <LazyApiReferenceReact specUrl={specUrl} />
       </div>
     );
   }
@@ -137,7 +91,7 @@ export function ScalarApiReference({ specUrl = '/openapi.json' }: ScalarApiRefer
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Browse every Wireseal REST, multimodal, transparency-log, and MCP route instantly, or
-            launch the interactive Scalar request explorer on demand.
+            launch the interactive OpenAPI request explorer on demand.
           </p>
         </div>
 

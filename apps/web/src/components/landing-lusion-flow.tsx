@@ -1,7 +1,6 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { Popover } from './animated-panels';
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -1986,41 +1985,42 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
             >
               {LOCALE_META[locale].shortLabel}
             </button>
-            <Popover
-              open={langMenuOpen}
-              role="menu"
-              aria-label={t.nav.language}
-              dir={isRtl ? 'rtl' : 'ltr'}
-              className="absolute end-0 top-full z-50 mt-2 grid w-64 grid-cols-2 gap-1 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl backdrop-blur-xl"
-            >
-              {SUPPORTED_LOCALES.map((code) => {
-                const meta = LOCALE_META[code];
-                const active = code === locale;
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={active}
-                    onClick={() => {
-                      setLocale(code);
-                      setLangMenuOpen(false);
-                      langTriggerRef.current?.focus();
-                    }}
-                    className={
-                      active
-                        ? 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-start text-xs font-semibold text-primary-foreground transition-colors'
-                        : 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-start text-xs text-foreground transition-colors hover:bg-surface-hover'
-                    }
-                  >
-                    <span className="truncate">{meta.nativeName}</span>
-                    <span className="shrink-0 font-mono text-[10px] opacity-75">
-                      {meta.shortLabel}
-                    </span>
-                  </button>
-                );
-              })}
-            </Popover>
+            {langMenuOpen && (
+              <div
+                role="menu"
+                aria-label={t.nav.language}
+                dir={isRtl ? 'rtl' : 'ltr'}
+                className="lusion-popover-in absolute end-0 top-full z-50 mt-2 grid w-64 grid-cols-2 gap-1 rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl backdrop-blur-xl"
+              >
+                {SUPPORTED_LOCALES.map((code) => {
+                  const meta = LOCALE_META[code];
+                  const active = code === locale;
+                  return (
+                    <button
+                      key={code}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={active}
+                      onClick={() => {
+                        setLocale(code);
+                        setLangMenuOpen(false);
+                        langTriggerRef.current?.focus();
+                      }}
+                      className={
+                        active
+                          ? 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-start text-xs font-semibold text-primary-foreground transition-colors'
+                          : 'flex w-full cursor-pointer items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-start text-xs text-foreground transition-colors hover:bg-surface-hover'
+                      }
+                    >
+                      <span className="truncate">{meta.nativeName}</span>
+                      <span className="shrink-0 font-mono text-[10px] opacity-75">
+                        {meta.shortLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <button

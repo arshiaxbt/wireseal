@@ -309,6 +309,7 @@ export const fr: Messages = {
     subtitleTemplate:
       'Une clé gratuite pour {models} modèles vérifiés chez {providers} fournisseurs.',
     signOut: 'Déconnexion',
+    signOutFailed: 'Déconnexion non confirmée. Réessayez.',
     instantFreeKey: 'Obtenez votre clé API gratuite',
     activeKeys: 'Clés actives',
     createKey: 'Créer une clé Wireseal',

@@ -224,6 +224,10 @@ describe('v90: kilo-gateway parameter stripping, silent-swap normalization, and 
     expect(schemaGuard).toBeNull();
   });
 
+  it.each(['20260229', '0431', '1017-1214'])('keeps a non-snapshot or duplicate suffix %s in the model identity', (suffix) => {
+    expect(detectSilentModelSwap('deepseek-v4.1-flash', `deepseek-v4-1-flash-${suffix}`)).toBe(true);
+  });
+
   it('normalizes OrcaRouter v4.1/v4-1 and 1214/261214 snapshots while strictly catching real BlockRun cross-model swaps', () => {
     // OrcaRouter false-positive fix
     expect(

@@ -100,10 +100,11 @@ async function setup(
   options: CreateGatewayAppOptions = {},
   providers: UpstreamProviderId[] = ['openrouter'],
   sampleRate = '0',
+  rateLimitTpd?: number,
 ) {
   const kv = new MockKVNamespace();
   const apiKey = 'wsl_live_audit6a_routes_fixture';
-  await seedApiKeyInKv(kv, apiKey, { id: 'key_audit6a', userId: 'user_audit6a' });
+  await seedApiKeyInKv(kv, apiKey, { id: 'key_audit6a', userId: 'user_audit6a', rateLimitTpd });
   const env = createBaseTestEnv({
     GATEWAY_KV: kv,
     RECEIPT_STORE_DRIVER: 'memory',
@@ -168,6 +169,33 @@ async function setup(
 }
 
 describe('Request-wide fallback policy', () => {
+  it.each([
+    ['/v1/chat/completions', chat],
+    ['/v1/responses', { input: 'hi', model: primary }],
+    ['/v1/messages', { ...chat, max_tokens: 80 }],
+    ['/v1/messages/count_tokens', chat],
+    ['/v1/decisions', decision],
+    ['/mcp', tool('wireseal_delegate_subtask', { prompt: 'hi', model: primary })],
+  ] as const)('does not replace a durable daily budget with an empty isolate on %s', async (path, body) => {
+    const { post, trackLeases, fetchImpl } = await setup({}, ['openrouter'], '0', 100_000);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const quota = trackLeases();
+    const failure = new Error('Network connection lost.');
+    quota.acquire.mockRejectedValue(failure);
+    quota.acquireWithCooldowns.mockRejectedValue(failure);
+    const res = await post(path, body);
+    if (path === '/mcp') {
+      expect(await res.json()).toMatchObject({ result: { isError: true, structuredContent: {
+        status: 503, code: 'quota_coordinator_unavailable',
+      } } });
+    } else {
+      expect(res.status).toBe(503);
+      expect(res.headers.get('Retry-After')).toBe('1');
+      expect(await res.json()).toMatchObject({ error: { code: 'quota_coordinator_unavailable' } });
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   const model = 'google/gemma-4-26b-a4b-it:free';
   const options = { model: model + ':never-stop:fast', provider: {
     order: ['vaaya', 'openrouter'], allow_fallbacks: true,
@@ -937,6 +965,64 @@ describe('Audit 6A media execution and receipt ownership', () => {
       expect(await res.json()).toMatchObject({ error: { code: 'invalid_upstream_response' } });
     },
   );
+
+  it.each([1, 2])('uses the declared Gemini PCM sample rate and %i channel(s) when signing WAV output', async channels => {
+    const inlineData = { mimeType: 'audio/L16; codec=pcm; rate=16000; channels=' + channels, data: btoa('PCM0') };
+    const { post, store } = await setup({
+      fetchImpl: async () => Response.json({ candidates: [{ content: { parts: [{ inlineData }] } }] }),
+    }, ['google-ai-studio']);
+    const res = await post('/v1/audio/speech', { model: 'google/gemini-3.8-flash-tts', input: 'hi' }, sync);
+    expect(res.headers.get('content-type')).toBe('audio/wav');
+    const bytes = await res.arrayBuffer();
+    const view = new DataView(bytes);
+    expect(view.getUint32(24, true)).toBe(16_000);
+    expect(view.getUint16(22, true)).toBe(channels);
+    expect(view.getUint32(28, true)).toBe(32_000 * channels);
+    expect(view.getUint16(32, true)).toBe(2 * channels);
+    expect(new TextDecoder().decode(bytes.slice(44))).toBe('PCM0');
+    const receipt = await store.getReceipt(res.headers.get(H.RECEIPT_ID)!);
+    expect(receipt?.responseSha256).toBe(await sha256Hex(new Uint8Array(bytes)));
+  });
+
+  it.each([['rate=0', 'ok'], ['rate=16000Hz', 'ok'], ['rate=4294967296', 'ok'],
+    ['channels=2', 'ok'], ['channels=1', 'odd']])('rejects invalid PCM %s or partial samples', async (params, raw) => {
+    const inlineData = { mimeType: 'audio/L16;' + params, data: btoa(raw) };
+    const { post } = await setup({
+      fetchImpl: async () => Response.json({ candidates: [{ content: { parts: [{ inlineData }] } }] }),
+    }, ['google-ai-studio']);
+    const res = await post('/v1/audio/speech', { model: 'google/gemini-3.8-flash-tts', input: 'hi' }, sync);
+    expect(res.status).toBe(502);
+    expect(res.headers.has(H.RECEIPT_ID)).toBe(false);
+  });
+
+  it.each([
+    ['fish-audio', 'fish-audio/s3-pro-free', 'pcm', 'audio/pcm'],
+    ['groq', 'canopylabs/orpheus-v1-english', 'mp3', 'audio/mpeg'],
+    ['vaaya', 'vaaya/kokoro-82m', 'wav', 'audio/wav'],
+  ] as const)('uses the requested format when %s omits the binary content type', async (provider, model, format, mime) => {
+    const bytes = new Uint8Array([0x00, 0x80, 0xfe, 0xff]);
+    const { post, store } = await setup({ fetchImpl: async () => new Response(bytes) }, [provider]);
+    const res = await post('/v1/audio/speech', { model, input: 'hi', response_format: format }, sync);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe(mime);
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+    expect((await store.getReceipt(res.headers.get(H.RECEIPT_ID)!))?.responseSha256).toBe(await sha256Hex(bytes));
+  });
+
+  it.each(['binary', 'json'])('preserves the Cloudflare speech encoding in a %s reply', async reply => {
+    const bytes = new Uint8Array([0x00, 0x80, 0xfe, 0xff]);
+    const { post } = await setup({
+      resolveUserCredentials: async () => [{
+        provider: 'cloudflare-workers-ai', apiKey: '0'.repeat(32) + ':synthetic', quotaSource: 'byok',
+      }],
+      fetchImpl: async () => reply === 'binary' ? new Response(bytes)
+        : Response.json({ result: { audio: Buffer.from(bytes).toString('base64') } }),
+    });
+    const res = await post('/v1/audio/speech', { model: 'deepgram/aura-2-en', input: 'hi', response_format: 'wav' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('audio/wav');
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+  });
 
   it('#12 searches Gemini parts for the audio', async () => {
     const parts = [{ text: 'preface' }, { inlineData: { mimeType: 'audio/wav', data: btoa('WAV') } }];
@@ -2074,7 +2160,8 @@ describe('Gateway usage accounting', () => {
           'data: ' + JSON.stringify({
             model: primary, choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }],
           }) + '\n\n',
-          'data: ' + JSON.stringify({ choices: [], usage }) + '\n\n',
+          ...(Array.isArray(usage) ? usage : [usage]).map(part =>
+            'data: ' + JSON.stringify({ choices: [], usage: part }) + '\n\n'),
           'data: [DONE]\n\n',
         ]), { headers: { 'Content-Type': 'text/event-stream' } });
         const base = await completion(primary, 'done').json() as object;
@@ -2119,8 +2206,36 @@ describe('Gateway usage accounting', () => {
   });
 
   it.each(cases)('settles total-only stream usage on %s', async (path, body) => {
-    const { settlement } = await exchange(path, body, { total_tokens: 701 }, true);
+    const { settlement, wire } = await exchange(path, body, { total_tokens: 701 }, true);
     expect(settlement.actualTokens).toBe(701);
+    if (path === '/v1/responses') expect(wire).toContain('"total_tokens":701');
+  });
+
+  it.each(cases)('keeps canonical usage over competing aliases on %s', async (path, body) => {
+    for (const stream of [false, true]) {
+      const { settlement, receipt } = await exchange(path, body, {
+        prompt_tokens: 17, completion_tokens: 6, input_tokens: 8, output_tokens: 4,
+      }, stream);
+      expect(settlement).toMatchObject({ actualTokens: 23, promptTokens: 17, completionTokens: 6 });
+      expect(receipt).toMatchObject({ promptTokens: 17, completionTokens: 6 });
+    }
+  });
+
+  it.each(cases)('keeps positive stream counters across partial zero-filled frames on %s', async (path, body) => {
+    const { settlement, receipt } = await exchange(path, body, [
+      { prompt_tokens: 17, completion_tokens: 0 },
+      { prompt_tokens: 0, completion_tokens: 6 },
+    ], true);
+    expect(settlement).toMatchObject({ actualTokens: 23, promptTokens: 17, completionTokens: 6 });
+    expect(receipt).toMatchObject({ promptTokens: 17, completionTokens: 6 });
+  });
+
+  it.each(cases)('never charges less than a valid partial count when total is smaller on %s', async (path, body) => {
+    for (const stream of [false, true]) {
+      const { settlement, wire } = await exchange(path, body, { prompt_tokens: 17, total_tokens: 6 }, stream);
+      expect(settlement.actualTokens).toBe(17);
+      if (path === '/v1/responses') expect(wire).toContain('"total_tokens":17');
+    }
   });
 
   it('settles a total-only delegated task without inventing token splits', async () => {

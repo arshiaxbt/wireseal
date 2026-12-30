@@ -491,6 +491,41 @@ describe('Durable usage accounting', () => {
     'SELECT request_count AS requests, last_request AS last FROM apikey')).rows[0]!;
   const record = (nowMs: number) => incrementApiKeyUsageAsync({ env, apiKeyId: 'key', userId, nowMs });
 
+  it.each(['pending failure', 'already set'])('retains the first usable flush alarm across RAM and SQLite usage (%s)', async mode => {
+    const { state, sqlite } = createSqliteDoState();
+    const scheduling = gate();
+    const setAlarm = vi.fn(async () => {});
+    Object.assign(state.storage, { setAlarm });
+    const coordinator = new QuotaCoordinatorDO(state, env);
+    env.QUOTA_DO = {
+      idFromName: name => name,
+      get: () => ({ fetch: (url, init) => coordinator.fetch(new Request(url, init)) }),
+    };
+    const acquire = () => coordinator.acquire({
+      userId, modelId: 'model', quotaSource: 'zero-signup-cloud', estimatedTokens: 10, nowMs: 2000,
+    });
+    try {
+      if (mode === 'pending failure') {
+        setAlarm.mockImplementationOnce(async () => { await scheduling.wait; throw new Error('alarm rejected'); });
+        await acquire();
+        const recording = record(2000);
+        await new Promise(resolve => setTimeout(resolve, 0));
+        scheduling.open();
+        await recording;
+        expect(setAlarm).toHaveBeenCalledTimes(2);
+      } else {
+        await record(2000);
+        await acquire();
+        expect(setAlarm).toHaveBeenCalledTimes(1);
+      }
+      expect((await count()).requests).toBe(0);
+      await new QuotaCoordinatorDO(state, env).alarm();
+      expect((await count()).requests).toBe(1);
+    } finally {
+      sqlite.close();
+    }
+  });
+
   it('#31 persists independent requests without waiting for more traffic on a standalone gateway', async () => {
     await record(1000);
     resetAuthCachesForTests();

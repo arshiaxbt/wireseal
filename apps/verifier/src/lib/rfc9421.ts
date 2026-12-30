@@ -60,6 +60,7 @@ export interface VerifyRfc9421Result {
 }
 
 const SF_KEY = /^[a-z*][a-z0-9._*-]*$/;
+const SF_INTEGER = /^-?\d{1,15}$/;
 
 function escapeSfString(value: string): string {
   if (/[^\x20-\x7e]/.test(value)) {
@@ -76,8 +77,7 @@ function unescapeSfString(raw: string): string | null {
   return trimmed.slice(1, -1).replace(/\\(["\\])/g, '$1');
 }
 
-// Read the single-signature profile emitted below. Keep the serialized input
-// intact for verification, including semicolons and escapes inside strings.
+// Preserve parameter order and quoted strings when parsing the single-signature profile.
 function readParameters(raw: string): Map<string, string> | null {
   const params = new Map<string, string>();
   const parameter = /; *([a-z*][a-z0-9._*-]*)(?:=("(?:[^"\\]|\\["\\])*"|[^;"]+))?(?=;|$)/y;
@@ -87,6 +87,10 @@ function readParameters(raw: string): Map<string, string> | null {
     params.set(match[1]!, match[2] ?? '?1');
   }
   return params;
+}
+
+function signatureParams(components: readonly string[], params: string[]): string {
+  return '(' + components.map(escapeSfString).join(' ') + ');' + params.join(';');
 }
 
 function normalizeAuthority(url: URL): string {
@@ -202,13 +206,15 @@ export async function signRfc9421Request(
       : Math.floor(Date.now() / 1000);
   const ttl = Math.max(1, Math.floor(options.ttlSeconds ?? DEFAULT_RFC9421_TTL_SECONDS));
   const expires = options.expires !== undefined ? Math.floor(options.expires) : created + ttl;
+  if (!SF_INTEGER.test(String(created)) || !SF_INTEGER.test(String(expires)) || expires <= created) {
+    throw new Error('Invalid RFC 9421 timestamps.');
+  }
   const nonce = options.nonce ?? generateNonceBase64Url(16);
 
   const coveredComponents: readonly string[] = options.includeMethodAndPath
     ? ['@authority', '@method', '@path', 'signature-agent']
     : ['@authority', 'signature-agent'];
 
-  const innerList = `(${coveredComponents.map(escapeSfString).join(' ')})`;
   const params: string[] = [
     `created=${created}`,
     `expires=${expires}`,
@@ -217,7 +223,7 @@ export async function signRfc9421Request(
     ...(nonce ? [`nonce=${escapeSfString(nonce)}`] : []),
     `tag=${escapeSfString(tag)}`,
   ];
-  const signatureParamsValue = `${innerList};${params.join(';')}`;
+  const signatureParamsValue = signatureParams(coveredComponents, params);
 
   const signatureBase = buildRfc9421SignatureBase({
     coveredComponents,
@@ -266,14 +272,13 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'signature_agent_mismatch', signatureAgent: parsedAgent };
     }
 
-    const inputMatch = /^([^=]+)=(\(([^)]*)\)(;.*)?)$/.exec(sigInputRaw);
+    const inputMatch = /^([^=]+)=\(([^)]*)\)(;.*)?$/.exec(sigInputRaw);
     if (!inputMatch || !SF_KEY.test(inputMatch[1]!)) {
       return { valid: false, reason: 'invalid_signature_input' };
     }
     const label = inputMatch[1]!;
-    const signatureParamsValue = inputMatch[2]!;
-    const componentListRaw = inputMatch[3]!.trim();
-    const paramsRaw = inputMatch[4] ?? '';
+    const componentListRaw = inputMatch[2]!.trim();
+    const paramsRaw = inputMatch[3] ?? '';
 
     const coveredComponents: string[] = [];
     for (const token of componentListRaw.split(/\s+/).filter(Boolean)) {
@@ -301,11 +306,13 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'keyid_mismatch', keyId };
     }
 
-    const created = Number(paramMap.get('created'));
-    const expires = Number(paramMap.get('expires'));
+    const rawCreated = paramMap.get('created') ?? '';
+    const rawExpires = paramMap.get('expires') ?? '';
+    const created = Number(rawCreated);
+    const expires = Number(rawExpires);
     const nowSeconds = options.nowSeconds ?? Math.floor(Date.now() / 1000);
     const skew = Math.max(0, options.clockSkewSeconds ?? 30);
-    if (!Number.isFinite(created) || !Number.isFinite(expires) || expires <= created) {
+    if (!SF_INTEGER.test(rawCreated) || !SF_INTEGER.test(rawExpires) || expires <= created) {
       return { valid: false, reason: 'invalid_timestamps' };
     }
     if (nowSeconds + skew < created || nowSeconds - skew > expires) {
@@ -321,9 +328,13 @@ export async function verifyRfc9421RequestSignature(
       return { valid: false, reason: 'invalid_signature_length' };
     }
 
+    // RFC 9421 §2.3 signs the serialized inner list, independent of wire spacing.
+    paramMap.set('created', String(created));
+    paramMap.set('expires', String(expires));
+    const params = Array.from(paramMap, ([key, value]) => value === '?1' ? key : key + '=' + value);
     const signatureBase = buildRfc9421SignatureBase({
       coveredComponents,
-      signatureParamsValue,
+      signatureParamsValue: signatureParams(coveredComponents, params),
       url,
       method,
       headers: options.headers,

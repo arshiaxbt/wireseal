@@ -515,7 +515,7 @@ export async function loadModelStatusSnapshotWithMeta(
     const records: Record<string, ModelStatusRecord> = {};
     for (const [modelId, value] of Object.entries(rootObj)) {
       const checked = ModelStatusRecordSchema.safeParse(value);
-      if (checked.success) {
+      if (checked.success && checked.data.modelId === modelId) {
         records[modelId] = checked.data;
       }
     }
@@ -604,7 +604,7 @@ function snapshotChallenges(snapshot: StatusSnapshot): ModelChallengeState[] {
   const candidates: ModelChallengeState[] = [];
   for (const { id } of ALL_MODELS) {
     const record = snapshot.records[id];
-    if (!record || record.modelId !== id) continue;
+    if (!record) continue;
     // Only legacy verified records may use the passive pointer as evidence.
     const legacy =
       record.verificationState === 'challenge-verified' &&
@@ -672,7 +672,7 @@ async function loadCompactionChallenges(
   snapshot: StatusSnapshot,
   flaggedIds: readonly string[],
   sinceIso: string,
-): Promise<Map<string, ModelChallengeState> | null> {
+): Promise<{ challenges: Map<string, ModelChallengeState>; observedAtMs: number } | null> {
   const cutoff = Date.parse(sinceIso);
   const receipts = new Map<string, WiresealReceipt>();
   const challenges = new Map<string, ModelChallengeState>();
@@ -716,7 +716,10 @@ async function loadCompactionChallenges(
   await merge(await store.getModelChallengeStates(sinceIso));
   // During rollout a KV-only proof may still exist even if the table is empty.
   if (snapshot.readFailed && latest.readFailed && !challenges.size) return null;
-  return challenges;
+  return {
+    challenges,
+    observedAtMs: Math.max(snapshot.updatedAtMs ?? 0, latest.updatedAtMs ?? 0),
+  };
 }
 
 /**
@@ -1102,7 +1105,7 @@ export async function runBatchCompaction(
     manualPauses === null ||
     rawHealthSnapshotJson === undefined ||
     (rawHealthSnapshotJson !== null && !healthSnapshot);
-  const challenges = await loadCompactionChallenges(
+  const evidence = await loadCompactionChallenges(
     store,
     // No overwrite is possible while degraded, so a second KV read is unnecessary.
     availabilityUnknown ? undefined : options.env.GATEWAY_KV,
@@ -1122,7 +1125,7 @@ export async function runBatchCompaction(
     const existing = existingRecords[model.id];
     const latestFromStore = latestByModel.get(model.id);
 
-    const challenge = challenges?.get(model.id);
+    const challenge = evidence?.challenges.get(model.id);
     let verificationState: VerificationState;
     if (!liveAvailable) {
       verificationState = 'offline';
@@ -1197,10 +1200,11 @@ export async function runBatchCompaction(
   let modelsPublished = 0;
   const kv = options.env.GATEWAY_KV;
   if (kv) {
+    // Either read may have observed a newer tick, even if the other replica was stale.
     const statusWrites =
-      challenges === null || availabilityUnknown
+      !evidence || availabilityUnknown || evidence.observedAtMs > nowMs
         ? Promise.resolve(0)
-        : publishModelStatus(kv, store, records, challenges, startedAt, nowMs);
+        : publishModelStatus(kv, store, records, evidence.challenges, startedAt, nowMs);
 
     const nextQuarantineJson =
       quarantineResult.ok && !quarantineResult.skipped
@@ -1229,7 +1233,8 @@ export async function runBatchCompaction(
     finishedAt: new Date().toISOString(),
     receiptsCompacted: compactedIds.size,
     receiptsPruned,
-    treeSize,
+    // A concurrent publisher can advance the checkpoint after the parallel size read.
+    treeSize: checkpoint?.treeSize ?? treeSize,
     checkpointUpdated,
     checkpoint,
     modelsPublished,

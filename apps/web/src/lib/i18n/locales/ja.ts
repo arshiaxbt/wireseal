@@ -309,6 +309,7 @@ export const ja: Messages = {
     subtitleTemplate:
       '1つの無料キーで{providers}プロバイダー・{models}個の検証済みモデルにアクセス。',
     signOut: 'サインアウト',
+    signOutFailed: 'サインアウトを確認できませんでした。もう一度お試しください。',
     instantFreeKey: '無料APIキーを取得',
     activeKeys: '有効なキー',
     createKey: 'Wiresealキーを作成',

@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { detectSilentModelFallback } from '../probes/baselines.js';
 
 describe('detectSilentModelFallback normalization', () => {
+  it.each(['20260229', '0431', '1017-1214'])('keeps a non-snapshot or duplicate suffix %s in the model identity', (suffix) => {
+    expect(detectSilentModelFallback('deepseek-v4.1-flash', `deepseek-v4-1-flash-${suffix}`)).toBe(true);
+  });
+
   it('accepts OrcaRouter dot/hyphen and MMDD/YYMMDD equivalent snapshots', () => {
     expect(
       detectSilentModelFallback(

@@ -240,6 +240,30 @@ describe('wireseal doctor', () => {
     );
   });
 
+  it.each([
+    [{ url: 'https://gateway.test/project/mcp/' }, 'pass'],
+    [{ url: 'https://elsewhere.test/project/mcp' }, 'warn'],
+    [{ url: 'https://gateway.test/project/docs/mcp' }, 'warn'],
+    [{ url: 'https://gateway.test/project/mcp', disabled: true }, 'warn'],
+    [{ command: 'wireseal', env: { WIRESEAL_API_URL: 'https://elsewhere.test' } }, 'warn'],
+  ] as const)('checks the configured Cline MCP endpoint for %o', async (wireseal, status) => {
+    const options = setup();
+    write(join(options.homeDir, '.cline/data/settings/cline_mcp_settings.json'),
+      JSON.stringify({ mcpServers: { wireseal } }));
+    const result = await runDoctor({ ...options, apiBaseUrl: 'https://gateway.test/project/v1' });
+    expect(result.checks.find(c => c.name === 'Cline MCP')?.status).toBe(status);
+    expect(JSON.stringify(result)).not.toContain('project/mcp');
+    expect(options.fetchFn).toHaveBeenCalledTimes(3);
+  });
+
+  it('discards a failed response without waiting for its body to finish', async () => {
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const result = await runDoctor(setup(async input => String(input).endsWith('/health')
+      ? new Response(new ReadableStream({ cancel }), { status: 503 }) : healthy(input)));
+    expect(result.ok).toBe(false);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each(['/health', jwksPath, checkpointPath])('rejects redirects from %s without following or echoing them', async (path) => {
     const { invoke, fetchFn } = setup(async (input) => String(input).endsWith(path)
       ? Response.redirect('https://redirect.test/?token=redirect-secret', 302)

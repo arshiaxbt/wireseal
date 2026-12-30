@@ -36,6 +36,7 @@ import {
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
   fetchUpstreamHeaders,
+  isJsonResponse,
   isNormalizedFunctionTool,
   isToolSearchToolType,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
@@ -1624,8 +1625,7 @@ async function invokeCandidate(
   const upstreamRequestId = extractUpstreamRequestId(response.headers);
 
   if (options.request.stream) {
-    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
-    if (contentType.includes('application/json') && !contentType.includes('text/event-stream')) {
+    if (isJsonResponse(response)) {
       const text = await readResponseTextWithCap(
         response,
         MAX_UPSTREAM_ERROR_BODY_BYTES,

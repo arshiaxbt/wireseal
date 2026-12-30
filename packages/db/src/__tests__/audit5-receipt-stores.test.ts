@@ -300,6 +300,32 @@ describe('Incident feed parity', () => {
 });
 
 describe('Audit #5 R2 receipt indexes', () => {
+  it('cleans up partial log uploads but keeps entries on a lost manifest acknowledgement', async () => {
+    const bucket = new Bucket();
+    const open = () => new R2ReceiptStore(bucket);
+    const entries = [1, 2, 3].map(i => ({
+      receiptId: receipt(i).receiptId, payloadJson: '{}', leafHashHex: 'a'.repeat(64),
+    }));
+    const put = bucket.put.bind(bucket);
+    const uploads = vi.spyOn(bucket, 'put').mockImplementation(async (key, value, options) => {
+      if (key.endsWith('/1.json')) throw new Error('partial upload');
+      return put(key, value, options);
+    });
+    await expect(open().appendLogEntriesBatch(entries)).rejects.toThrow('partial upload');
+    expect(await open().getTreeSize()).toBe(0);
+    expect.soft(bucket.data.size).toBe(0);
+
+    uploads.mockImplementation(async (key, value, options) => {
+      const saved = await put(key, value, options);
+      if (key === 'meta/tree-state.json') throw new Error('lost acknowledgement');
+      return saved;
+    });
+    await expect(open().appendLogEntriesBatch(entries)).rejects.toThrow('lost acknowledgement');
+    uploads.mockRestore();
+    expect(await open().getLogEntriesRange(0, 3)).toMatchObject(entries);
+    expect(bucket.data.size).toBe(4);
+  });
+
   it('#36 makes zero GETs for idle pending and expiry passes and reads only occupied 24h partitions', async () => {
     const bucket = new Bucket();
     const writer = new R2ReceiptStore(bucket);

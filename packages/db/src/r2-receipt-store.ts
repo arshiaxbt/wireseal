@@ -631,6 +631,7 @@ export class R2ReceiptStore implements ReceiptStore {
     await this.ensureIndexes();
     const pending: StoredReceiptRecord[] = [];
     let checkpoint: StoredCheckpoint | null | undefined;
+    let state: TreeStateEnvelope | undefined;
     let covered: Map<string, number> | undefined;
     for await (const key of this.listKeys('pending/', Math.min(256, safeLimit))) {
       const id = key.split('/').at(-1)!;
@@ -649,12 +650,12 @@ export class R2ReceiptStore implements ReceiptStore {
       if (checkpoint === undefined) {
         checkpoint = await this.getCheckpoint();
         if (checkpoint && checkpoint.treeSize > 0) {
-          const state = await this.readTreeState();
+          state = await this.readTreeState();
           covered = new Map(state.receiptIds.slice(0, checkpoint.treeSize).map((id, i) => [id, i]));
         }
       }
       const index = covered?.get(id);
-      if (checkpoint && index !== undefined && (await this.getLogEntry(index))?.receiptId === id) {
+      if (checkpoint && state && index !== undefined && (await this.readEntry(state, index))?.receiptId === id) {
         await this.markEnvelope(envelope, {
           receiptId: id,
           merkleIndex: index,
@@ -927,12 +928,19 @@ export class R2ReceiptStore implements ReceiptStore {
       const writer = crypto.randomUUID();
       const keys = appended.map((entry) => `entries/${writer}/${entry.merkleIndex}.json`);
       const httpMetadata = { contentType: 'application/json; charset=utf-8' };
-      await Promise.all(appended.map(async (entry, i) => {
+      const uploads = await Promise.allSettled(appended.map(async (entry, i) => {
         const saved = await this.bucket.put(keys[i]!, JSON.stringify(entry), {
           onlyIf: { etagDoesNotMatch: '*' }, httpMetadata,
         });
         if (saved === null) throw new Error('R2 log entry conflict');
       }));
+      const failed = uploads.find(upload => upload.status === 'rejected');
+      if (failed) {
+        // The manifest was never attempted. Only remove objects this writer confirmed creating.
+        const ours = keys.filter((_, i) => uploads[i]!.status === 'fulfilled');
+        await this.deleteReceiptKeys(ours).catch(() => {});
+        throw failed.reason;
+      }
       const nextState: TreeStateEnvelope = {
         treeSize: state.treeSize + appended.length,
         receiptIds: [...state.receiptIds, ...batchIds],
@@ -944,9 +952,7 @@ export class R2ReceiptStore implements ReceiptStore {
       });
       if (result !== null) return appended;
       // Only a definitive failed condition makes it safe to discard staged objects.
-      for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
-        await this.bucket.delete(keys.slice(i, i + R2_DELETE_BATCH_SIZE));
-      }
+      await this.deleteReceiptKeys(keys);
     }
     throw new Error('R2 log append contention limit exceeded');
   }

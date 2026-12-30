@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createPrivateKey, sign } from 'node:crypto';
 import { exportPrivatePkcs8Base64, generateEd25519KeyPair } from '@wireseal/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -11,6 +12,39 @@ import { createUpstreamInvoker } from '../lib/upstream-client.js';
 import type { VerifierEnv } from '../types.js';
 
 describe('RFC 9421 Ed25519 outbound HTTP Message Signatures', () => {
+  it('verifies a Node signature after parsing and reserializing the structured inner list', async () => {
+    const pair = await generateEd25519KeyPair(true);
+    const key = createPrivateKey({
+      key: Buffer.from(await crypto.subtle.exportKey('pkcs8', pair.privateKey)), type: 'pkcs8', format: 'der',
+    });
+    const params = '("@authority" "@method" "@path" "signature-agent");created=100;expires=400;keyid="abc;  def";alg="ed25519"';
+    const base = [
+      '"@authority": [::1]:8443',
+      '"@method": SearchItems',
+      '"@path": /items/a%2Fb',
+      '"signature-agent": "https://agent.test/"',
+      '"@signature-params": ' + params,
+    ].join('\n');
+    const signature = sign(null, Buffer.from(base), key).toString('base64');
+    const input = params.replace('" "@method"', '"   "@method"').replace(';created=100', ';  created=0100');
+    const result = await verifyRfc9421RequestSignature({
+      url: 'https://[::1]:8443/items/a%2Fb?view=short', method: 'SearchItems',
+      publicKey: pair.publicKey, nowSeconds: 150, expectedKeyId: 'abc;  def',
+      headers: { 'Signature-Agent': '"https://agent.test/"', 'Signature-Input': 'sig=' + input,
+        Signature: 'sig=:' + signature + ':' },
+    });
+    expect(result.valid).toBe(true);
+  });
+
+  it.each([[NaN, 400], [100, Infinity], [100, 1e15], [100, 100]])(
+    'does not emit invalid structured times (%s through %s)', async (created, expires) => {
+      const { privateKey } = await generateEd25519KeyPair(true);
+      await expect(signRfc9421Request({
+        url: 'https://agent.test/', keyId: 'fixture', privateKey, created, expires,
+      }).then(() => true)).rejects.toThrow(/timestamp/i);
+    },
+  );
+
   it('generates and verifies RFC 9421 Signature-Agent, Signature-Input, and Signature headers with WebCrypto Ed25519', async () => {
     const keyPair = await generateEd25519KeyPair(true);
     const url = 'https://oai.aihorde.net/v1/chat/completions';

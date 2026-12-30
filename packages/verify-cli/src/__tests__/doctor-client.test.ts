@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildJwks,
   computeMerkleRoot,
@@ -8,6 +8,7 @@ import {
   generateReceiptId,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
   HEADER_WIRESEAL_ZDR_ONLY,
   hashLeaf,
   sha256Hex,
@@ -24,7 +25,13 @@ import type { FetchLike } from '../lib/http.js';
 
 const FAKE_KEY = 'wsl_live_' + 'doctor_client_' + 'secret_123';
 
-async function makeFixture(modelServed = 'google/gemma-4-31b-it:free', zdrEnforced = true) {
+const requestText = JSON.stringify({
+  model: 'wireseal/fast:zdr', max_tokens: 16,
+  messages: [{ role: 'user', content: 'Reply with ok.' }], stream: false,
+});
+const reply = { id: 'msg_1', type: 'message', content: [{ type: 'text', text: 'ok' }] };
+
+async function makeFixture(overrides: Partial<WiresealReceiptPayload> = {}) {
   const kp = await generateEd25519KeyPair(true);
   const kid = 'wireseal-doctor-kid-1';
   const jwk = await exportPublicJwk(kp.publicKey, kid);
@@ -41,25 +48,45 @@ async function makeFixture(modelServed = 'google/gemma-4-31b-it:free', zdrEnforc
     issuedAt: '2026-12-29T23:30:00.000Z',
     keyId: kid,
     modelRequested: 'wireseal/fast:zdr',
-    modelServed,
+    modelServed: 'google/gemma-4-31b-it:free',
     upstreamProvider: 'cloudflare-workers-ai',
     upstreamRequestId: 'req-doc-1',
     proofTier: 'T1-Audited',
     quotaSource: 'byok',
     stream: false,
-    requestSha256: await sha256Hex('req'),
-    responseSha256: await sha256Hex('res'),
+    requestSha256: await sha256Hex(requestText),
+    responseSha256: await sha256Hex(JSON.stringify(reply)),
     promptTokens: 5,
     completionTokens: 2,
     ttftMs: 12,
     latencyMs: 30,
-    zdrEnforced,
+    zdrEnforced: true,
+    ...overrides,
   };
   const receipt = await signReceipt(payload, kp.privateKey);
   return { jwks, cpNote: cp.note, receipt };
 }
 
 describe('wireseal doctor --client / --live (Idea #5)', () => {
+  it('keeps deadlines through the body and never waits on transport cleanup', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn(() => new Promise<void>(() => {}));
+      const fetchFn = vi.fn<FetchLike>(async input => {
+        if (String(input).endsWith('/v1/models')) return new Promise<Response>(() => {});
+        return new Response(new ReadableStream({ cancel }));
+      });
+      const result = runClientDoctor({ live: true, timeoutMs: 100, fetchFn });
+      await vi.advanceTimersByTimeAsync(350);
+      expect(fetchFn).toHaveBeenCalledTimes(3);
+      expect(cancel).toHaveBeenCalledTimes(2);
+      expect((await result).ok).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('supports all 5 target clients offline-first with zero keys, tokens, or local paths in output', async () => {
     for (const client of SUPPORTED_DOCTOR_CLIENTS) {
       const out: string[] = [];
@@ -122,9 +149,96 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
     });
     expect(res.ok).toBe(false);
     expect(res.checks.find((c) => c.id === 'live-auth')?.status).toBe('fail');
+    expect(res.receiptVerified).toBeNull();
+    expect(res.shareableSummary).toContain('Receipt: unverified');
   });
 
-  it('runs authorized --live checks for protocol, streaming, tool-call, Ed25519 receipt, and :zdr without leaking secrets', async () => {
+  it.each([
+    'missing', 'malformed', 'id', 'request', 'response', 'privacy', 'header', 'unrelated-422', 'zdr-422',
+    'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy',
+  ])(
+    'reports only evidence from the current live probe (%s)', async mode => {
+      const { jwks, cpNote, receipt } = await makeFixture({
+        ...(mode === 'request' && { requestSha256: await sha256Hex('other request') }),
+        ...(mode === 'response' && { responseSha256: await sha256Hex('other response') }),
+        zdrEnforced: mode !== 'privacy',
+      });
+      const result = await runClientDoctor({
+        client: 'claude-code', live: true, apiKey: FAKE_KEY,
+        fetchFn: async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/health') return Response.json({ ok: true });
+          if (path.endsWith('jwks.json')) return Response.json(jwks);
+          if (path.endsWith('/checkpoint')) return new Response(cpNote);
+          if (path.endsWith('/models')) return Response.json({ data: [{ id: 'wireseal/fast' }] });
+          if (path.startsWith('/v1/receipts/')) return Response.json(mode === 'malformed' ? {} : { receipt });
+          if (mode.endsWith('422')) return Response.json({
+            error: { code: mode === 'zdr-422' ? 'zdr_route_unavailable' : 'invalid_request' },
+          }, { status: 422 });
+          if (JSON.parse(String(init?.body)).stream) {
+            const body = mode === 'sse-error' ? 'data: {"type":"error"}\n\n' :
+              mode === 'sse-ping' ? 'data: {"type":"ping"}\n\n' :
+              mode === 'sse-empty' ? ': keep-alive\n\n' : 'data: {"type":"message_start"}\n\n';
+            return new Response(body, {
+              headers: { 'Content-Type': 'text/event-stream', [HEADER_WIRESEAL_ZDR_ENFORCED]: String(mode !== 'sse-privacy') },
+            });
+          }
+          if (mode === 'application-error') return Response.json({ type: 'error' });
+          return Response.json(reply, { headers: {
+            [HEADER_WIRESEAL_ZDR_ENFORCED]: mode === 'header' ? 'false' : 'true',
+            ...(mode !== 'missing' && { [HEADER_WIRESEAL_RECEIPT_ID]: mode === 'id' ? 'other' : receipt.receiptId }),
+          } });
+        },
+      });
+      expect(result.treeSize).toBe(7);
+      if (mode === 'missing' || mode.endsWith('422')) {
+        expect(result.receiptVerified).toBeNull();
+        expect(result.zdrPreserved).toBe(mode === 'unrelated-422' ? null : true);
+        expect(result.ok).toBe(mode !== 'unrelated-422');
+      } else if (mode.startsWith('sse-') || mode === 'application-error') {
+        expect(result.ok).toBe(false);
+        const id = mode === 'application-error' ? 'live-protocol' : 'streaming';
+        expect(result.checks.find(c => c.id === id)?.status).toBe('fail');
+        if (mode === 'sse-privacy') expect(result.zdrPreserved).toBe(false);
+      } else {
+        expect(result.ok).toBe(false);
+        if (mode === 'privacy' || mode === 'header') expect(result.zdrPreserved).toBe(false);
+        else expect(result.receiptVerified).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    ['opencode', { choices: [{ message: { content: 'ok' } }] }, ['{"choices":[{"delta":{"content":"ok"}}]}', '[DONE]']],
+    ['grok-build', { object: 'response', status: 'completed', output: [] }, ['{"type":"response.completed"}']],
+    ['claude-code', reply, ['{"type":"message_start"}', '{"type":"ping"}', '{"type":"message_stop"}']],
+  ] as const)('recognizes %s terminal SSE without waiting for EOF or claiming a tool invocation', async (client, body, frames) => {
+    const { jwks, cpNote } = await makeFixture();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const data of frames) controller.enqueue(new TextEncoder().encode('data: ' + data + '\r\n\r\n'));
+      }, cancel,
+    });
+    const result = await runClientDoctor({ client, timeoutMs: 200, live: true, apiKey: FAKE_KEY, fetchFn: async (url, init) => {
+      if (String(url).endsWith('/health')) return Response.json({ ok: true });
+      if (String(url).endsWith('jwks.json')) return Response.json(jwks);
+      if (String(url).endsWith('/checkpoint')) return new Response(cpNote);
+      if (String(url).endsWith('/models')) return Response.json({ data: [{ id: 'm' }] });
+      const headers = { [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true' };
+      return JSON.parse(String(init?.body)).stream
+        ? new Response(stream, {
+          headers: { ...headers, 'Content-Type': 'text/event-stream; charset=utf-8' },
+        }) : Response.json(body, { headers });
+    } });
+    expect(result).toMatchObject({ ok: true, receiptVerified: null, zdrPreserved: true });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+    expect(result.checks.some(c => c.id === 'tool-call' && c.status === 'pass')).toBe(false);
+    expect(result.checks.find(c => c.id === 'streaming')?.status).toBe('pass');
+  });
+
+  it('runs authorized --live checks for protocol, streaming, Ed25519 receipt, and :zdr without leaking secrets', async () => {
     const { jwks, cpNote, receipt } = await makeFixture();
     let sawZdr = false;
     let sawPersist = false;
@@ -151,10 +265,10 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           });
         }
         return Response.json(
-          { id: 'msg_1', type: 'message', content: [{ type: 'text', text: 'ok' }] },
+          reply,
           {
             headers: {
-              [HEADER_WIRESEAL_ZDR_ONLY]: 'true',
+              [HEADER_WIRESEAL_ZDR_ENFORCED]: 'true',
               [HEADER_WIRESEAL_RECEIPT_ID]: receipt.receiptId,
             },
           },

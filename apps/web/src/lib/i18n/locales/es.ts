@@ -313,6 +313,7 @@ export const es: Messages = {
     subtitleTemplate:
       'Una clave gratis para {models} modelos verificados de {providers} proveedores.',
     signOut: 'Salir',
+    signOutFailed: 'No se pudo confirmar el cierre de sesión. Inténtalo de nuevo.',
     instantFreeKey: 'Obtén tu clave API gratis',
     activeKeys: 'Claves Activas',
     createKey: 'Crear clave Wireseal',

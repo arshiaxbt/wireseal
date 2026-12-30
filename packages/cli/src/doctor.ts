@@ -17,10 +17,10 @@ const TIMEOUT_MS = 5_000;
 const CHECKPOINT_PATH = '/v1/transparency/checkpoint';
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
-function apiBase(value: unknown): string | undefined {
+function apiBase(value: unknown, exactPath = false): string | undefined {
   if (typeof value !== 'string') return undefined;
   try {
-    const url = new URL(normalizeApiBaseUrl(value));
+    const url = new URL(exactPath ? value : normalizeApiBaseUrl(value));
     if (url.username || url.password || url.search || url.hash) return undefined;
     return url.href.replace(/\/$/, '');
   } catch {
@@ -49,7 +49,10 @@ async function probe<T>(
     if (status === 404 && String(input).endsWith(CHECKPOINT_PATH)) {
       pendingCheckpoint = (await response.json())?.error?.code === 'checkpoint_not_found';
     }
-    if (!response.ok) throw new Error('HTTP failure');
+    if (!response.ok) {
+      if (!response.bodyUsed) void response.body?.cancel().catch(() => {});
+      throw new Error('HTTP failure');
+    }
     return response;
   };
 
@@ -177,8 +180,17 @@ async function checkClients(
     return !!provider && (url === undefined || apiBase(url) === base);
   };
   const claude = (config: Config) => apiBase(asObject(config.env)?.ANTHROPIC_BASE_URL) === base;
-  const cline = (config: Config) =>
-    apiBase(config.openAiBaseUrl) === base || !!asObject(asObject(config.mcpServers)?.wireseal);
+  const cline = (config: Config) => {
+    if (apiBase(config.openAiBaseUrl) === base) return true;
+    const server = asObject(asObject(config.mcpServers)?.wireseal);
+    if (!server || server.disabled === true) return false;
+    if (server.url !== undefined) return apiBase(server.url, true) === `${base}/mcp`;
+    const env = asObject(server.env);
+    const target = env?.WIRESEAL_API_URL ?? env?.WIRESEAL_API_BASE;
+    if (target === undefined) return true; // Local stdio bridge inherits its configuration.
+    const endpoint = apiBase(target);
+    return endpoint === base || endpoint === `${base}/mcp`;
+  };
   const configs = await Promise.all([
     inspectConfig('OpenCode (./opencode.json)', join(cwd, 'opencode.json'), openCode),
     inspectConfig('OpenCode (user opencode.json)', join(configHome, 'opencode/opencode.json'), openCode),

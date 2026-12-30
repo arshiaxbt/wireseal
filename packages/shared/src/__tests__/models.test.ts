@@ -1087,6 +1087,17 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     }).ok).toBe(false);
   });
 
+  it.each([
+    ['wireseal/auto', 'microsoft/trellis'],
+    ['wireseal/image', 'google/gemini-helium'],
+    ['wireseal/tts:never-stop', 'google/gemini-transcribe-1'],
+    ['black-forest-labs/flux-2-dev', 'cohere/rerank-v5.0-pro'],
+    ['wireseal/coding', 'deepseek/deepseek-v4.1'],
+    ['wireseal/auto,google/gemini-helium', 'deepseek/deepseek-v4.1'],
+  ])('rejects a receipt for %s naming an incompatible modality or noncanonical %s', (modelRequested, modelServed) => {
+    expect(isValidReceiptModelMatch({ modelRequested, modelServed, failoverCount: 1 }).ok).toBe(false);
+  });
+
   it('validates receipt model matches cleanly for OmniRoute aliases, Claude-Haiku, failover, pinned models, and silent swaps', () => {
     expect(
       isValidReceiptModelMatch({
@@ -1641,6 +1652,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       expect(getMediaModelById(alias.targetModelId)).toBeDefined();
       for (const fb of alias.fallbackModelIds) {
         expect(getMediaModelById(fb)).toBeDefined();
+        expect(isValidReceiptModelMatch({ modelRequested: alias.id, modelServed: fb }).ok).toBe(true);
       }
       expect(resolveMediaModelOrAlias(alias.id)?.model.id).toBe(alias.targetModelId);
     }

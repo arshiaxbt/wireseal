@@ -309,6 +309,7 @@ export const ru: Messages = {
     subtitleTemplate:
       'Один бесплатный ключ для {models} проверенных моделей у {providers} провайдеров.',
     signOut: 'Выйти',
+    signOutFailed: 'Не удалось подтвердить выход. Попробуйте ещё раз.',
     instantFreeKey: 'Получите бесплатный API-ключ',
     activeKeys: 'Активные ключи',
     createKey: 'Создать ключ Wireseal',

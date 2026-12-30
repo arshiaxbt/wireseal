@@ -8,7 +8,7 @@ const state = vi.hoisted(() => ({
   apiBaseUrl: 'https://gateway.test', lastMintedKey: null, zdrOnly: true, setZdrOnly: vi.fn(),
 }));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state }));
-vi.mock('@/hooks/use-reduced-motion', () => ({ useReducedMotion: () => true }));
+vi.mock('motion/react', () => { throw new Error('Public model snippets should not load the motion runtime'); });
 
 let probe: ReturnType<typeof componentProbe>;
 let props: ModelDetailSnippetsProps;
@@ -28,6 +28,17 @@ afterEach(async () => {
 });
 
 describe('strict model examples', () => {
+  it('switches the masked example and its accessible tab label in the same commit', async () => {
+    state.zdrOnly = false;
+    await probe.render();
+    const curl = probe.all().find(el => el.props.role === 'tab' &&
+      (el.props.children as unknown[])[0] === 'cURL')!;
+    await act(async () => { curl.props.onClick!(); });
+    expect(probe.find('role', 'tabpanel')?.props['aria-labelledby']).toBe(curl.props.id);
+    expect(probe.all().filter(el => el.type === 'pre' && el.props['data-clarity-mask'] === 'true')).toHaveLength(1);
+    expect(snippet()).toContain('curl ');
+  });
+
   it.each(['llm', 'media'] as const)('keeps a strict preference when the selected %s model has no eligible route', async kind => {
     if (kind === 'media') props = { ...props, kind, endpoint: '/v1/audio/speech' };
     await probe.render();

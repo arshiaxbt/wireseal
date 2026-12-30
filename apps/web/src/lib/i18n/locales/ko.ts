@@ -309,6 +309,7 @@ export const ko: Messages = {
     subtitleTemplate:
       '무료 키 하나로 {providers}개 프로바이더의 검증된 모델 {models}개를 사용하세요.',
     signOut: '로그아웃',
+    signOutFailed: '로그아웃을 확인할 수 없습니다. 다시 시도하세요.',
     instantFreeKey: '무료 API 키 받기',
     activeKeys: '활성 키',
     createKey: 'Wireseal 키 생성',

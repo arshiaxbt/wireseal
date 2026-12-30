@@ -308,6 +308,7 @@ export const ar: Messages = {
     title: 'مفاتيح API',
     subtitleTemplate: 'مفتاح مجاني واحد لـ {models} نموذجاً موثَّقاً عبر {providers} مزوداً.',
     signOut: 'تسجيل الخروج',
+    signOutFailed: 'تعذّر تأكيد تسجيل الخروج. حاول مرة أخرى.',
     instantFreeKey: 'احصل على مفتاح API المجاني',
     activeKeys: 'المفاتيح النشطة',
     createKey: 'إنشاء مفتاح Wireseal',

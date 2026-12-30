@@ -372,6 +372,44 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect(shortFb.cooldownUntilMs).toBe(t0 + 90_000);
   });
 
+  it('keeps a capped reservation and its original grant across coordinator replacement until TTL', async () => {
+    const { state } = createSqliteDoState();
+    const restart = () => new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'owner', apiKeyId: 'limited', modelId: 'model', quotaSource: 'zero-signup-cloud' as const,
+      estimatedTokens: 70, ttlMs: 1_000, nowMs: Date.UTC(2026, 11, 19, 13), limits: { tpd: 100, rpd: 2 },
+    };
+    const attempt = { ...input, attemptId: 'attempt' };
+    const grant = await restart().acquire(attempt);
+    expect(grant).toMatchObject({ allowed: true, remaining: { tpd: 30, rpd: 1 } });
+    expect(await restart().acquire(input)).toMatchObject({ allowed: false, reason: 'user_tpd_exceeded' });
+    expect(await restart().acquire(attempt)).toEqual(grant);
+    expect(await restart().acquire({ ...input, nowMs: input.nowMs + 1_000 }))
+      .toMatchObject({ allowed: true, remaining: { tpd: 30, rpd: 0 } });
+  });
+
+  it.each([0, 25])('settles a capped grant once across cold starts for %i actual tokens', async actualTokens => {
+    const { state } = createSqliteDoState();
+    const restart = () => new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'owner', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 70, nowMs: Date.UTC(2026, 11, 19, 13), limits: { tpd: 100 },
+    };
+    const grant = await restart().acquire(input);
+    if (!grant.allowed) throw new Error('expected grant');
+    const call = { ...input, leaseId: grant.leaseId, actualTokens, provider: 'groq',
+      promptTokens: actualTokens, completionTokens: 0 };
+    const first = restart();
+    expect((await first.releaseAndRecordCall(call)).release)
+      .toMatchObject({ released: true, reconciledTokens: actualTokens });
+    await first.alarm();
+    const retry = restart();
+    expect((await retry.releaseAndRecordCall(call)).release)
+      .toMatchObject({ released: false, reconciledTokens: 0 });
+    expect(await retry.getDailyTelemetry(input)).toMatchObject({ requestsToday: 1 });
+    expect(await restart().acquire(input)).toMatchObject({ allowed: true, remaining: { tpd: 30 - actualTokens } });
+  });
+
   it('does not consume RPM or reserve a lease when a budgeted admission write fails', async () => {
     const { state, sqlite } = createSqliteDoState();
     const env = createBaseTestEnv();
@@ -385,11 +423,32 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
       BEGIN SELECT RAISE(FAIL, 'reservation write failed'); END`);
     await expect(coordinator.acquire(input)).rejects.toThrow('reservation write failed');
     sqlite.exec('DROP TRIGGER reject_reservation');
+    expect(sqlite.prepare('SELECT COUNT(*) AS pending FROM capped_key_leases').get()).toEqual({ pending: 0 });
     const retried = await coordinator.acquire(input);
     expect(retried).toMatchObject({ allowed: true, remaining: { rpm: 0, rpd: 1, tpd: 40 } });
     coordinator.flushPendingNow();
     const rows = sqlite.prepare('SELECT requests FROM quota_key_day').all();
     expect(rows).toEqual([{ requests: 1 }]);
+  });
+
+  it.each([true, false])('keeps cold settlement retryable when the key cannot be read (capped=%s)', async capped => {
+    const { state, sqlite } = createSqliteDoState();
+    const restart = () => new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'owner', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 70, nowMs: Date.UTC(2026, 11, 19, 13), limits: { tpd: 100 },
+    };
+    const grant = await restart().acquire(capped ? input : { ...input, limits: undefined });
+    if (!grant.allowed) throw new Error('expected grant');
+    const call = { ...input, leaseId: grant.leaseId, actualTokens: 25 };
+    const cold = restart();
+    await cold.getDailyTelemetry(input);
+    sqlite.exec('ALTER TABLE quota_key_day RENAME TO unavailable');
+    await expect(cold.release(call)).rejects.toThrow('quota_key_day');
+    sqlite.exec('ALTER TABLE unavailable RENAME TO quota_key_day');
+    if (capped) expect(await cold.acquire(input)).toMatchObject({ allowed: false, reason: 'user_tpd_exceeded' });
+    expect(await cold.release(call)).toMatchObject({ userDayTokens: 25, reconciledTokens: 25 });
+    expect(await restart().acquire(input)).toMatchObject({ allowed: true, remaining: { tpd: 5 } });
   });
 
   it.each(['alarm', 'retry'])('retains the exact per-key delta after a failed settlement for %s', async mode => {
@@ -417,6 +476,9 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect((await coordinator.release(settlement)).reconciledTokens).toBe(0);
     await coordinator.alarm();
     expect(readKey()).toMatchObject({ requests: 1, tokens: 35 });
+    const restarted = new QuotaCoordinatorDO(state, env);
+    expect(await restarted.release(settlement)).toMatchObject({ released: false, reconciledTokens: 0 });
+    expect(await restarted.acquire(input)).toMatchObject({ allowed: true, remaining: { tpd: 55 } });
     const usage = sqlite.prepare('SELECT requests, tokens FROM quota_user_day').get();
     expect(usage).toMatchObject({ requests: 1, tokens: 35 });
   });
@@ -599,6 +661,23 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
       expect(await limiter.getDailyTelemetry(input)).toMatchObject({
         requestsToday: 1, promptTokensToday: actualTokens,
       });
+    }
+  });
+
+  it.each([[307, 1], [429, 1], [503, 2]])('does not trust an HTTP %i quota reply or reset a capped budget', async (status, attempts) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ allowed: true }, { status }));
+      const env = createBaseTestEnv({ QUOTA_DO: { idFromName: name => name, get: () => ({ fetch: send }) } });
+      await expect(acquireQuotaLease(env, {
+        modelId: 'm', userId: 'daily', apiKeyId: 'limited', quotaSource: 'byok',
+        limits: { rpd: 2 }, estimatedTokens: 10,
+      })).rejects.toMatchObject({ code: 'quota_coordinator_unavailable' });
+      expect(send).toHaveBeenCalledTimes(attempts);
+      expect(send.mock.calls.every(([, init]) => init?.redirect === 'manual')).toBe(true);
+      expect(new Set(send.mock.calls.map(([, init]) => init?.body)).size).toBe(1);
+    } finally {
+      warn.mockRestore();
     }
   });
 

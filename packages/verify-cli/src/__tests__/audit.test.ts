@@ -142,6 +142,25 @@ describe('wireseal-verify audit', () => {
     expect(result.streamTtftMs).toEqual(expect.any(Number));
   });
 
+  it.each([true, false])('times out before headers and discards a late response (stream=%s)', async target => {
+    vi.useFakeTimers();
+    let respond!: (response: Response) => void;
+    const late = new Promise<Response>(resolve => { respond = resolve; });
+    const cancel = vi.fn();
+    try {
+      const pending = auditWith(stream => stream === target ? late :
+        stream ? makeSseResponse(['data: ' + delta + '\n\n']) : Response.json(completion));
+      await vi.advanceTimersByTimeAsync(500);
+      const finished = await Promise.race([pending, Promise.resolve(null)]);
+      respond(new Response(new ReadableStream({ cancel })));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(finished?.checks.find(c => c.id === (target ? 'streaming-probe' : 'completion-probe'))?.status).toBe('fail');
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('enforces the audit timeout through a stalled JSON body without awaiting cancellation', async () => {
     vi.useFakeTimers();
     try {
@@ -477,6 +496,17 @@ describe('wireseal-verify audit', () => {
     expect(hashMismatch.checks.find((c) => c.id === 'receipt-headers')?.detail).toContain(
       'requestSha256',
     );
+  });
+
+  it('agrees with receipts on pinned shorthands and mapped Haiku requests', () => {
+    const pinned = 'deepseek/deepseek-v4.1:fast:zdr';
+    const served = 'deepseek/deepseek-v4.1-flash-1214';
+    expect(detectModelSwap(pinned, served, null)).toBe(false);
+    expect(detectModelSwap(pinned, 'deepseek/deepseek-v4.1-flash-1017', null)).toBe(true);
+    expect(detectModelSwap(pinned, served, 'true')).toBe(true);
+    expect(detectModelSwap('claude-haiku-4-5', served, null)).toBe(false);
+    expect(detectModelSwap('claude-haiku-4-5', 'unknown/model', null)).toBe(true);
+    expect(detectModelSwap('External/Model', 'external/model', null)).toBe(false);
   });
 
   it('recognizes Wireseal aliases, combos, and failover modifiers without false-positive swaps (L1) and cancels SSE early (M2)', async () => {

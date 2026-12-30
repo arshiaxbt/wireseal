@@ -343,6 +343,11 @@ function isUserOwnedQuotaSource(quotaSource: QuotaSource): boolean {
   );
 }
 
+function hasKeyDayBudget(input: AcquireQuotaInput): boolean {
+  return Boolean(input.apiKeyId) && isUserOwnedQuotaSource(input.quotaSource ?? 'sandbox') &&
+    (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+}
+
 function resolveLimits(
   env: GatewayBindings,
   quotaSource: QuotaSource,
@@ -513,14 +518,16 @@ function secondsUntilNextUtcDay(nowMs: number): number {
   return Math.max(1, Math.ceil((nextMidnight - nowMs) / 1000));
 }
 
-function generateLeaseId(): string {
+const CAPPED_LEASE_PREFIX = 'lease_cap_';
+
+function generateLeaseId(capped = false): string {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
   let hex = '';
   for (let i = 0; i < bytes.length; i++) {
     hex += bytes[i]!.toString(16).padStart(2, '0');
   }
-  return `lease_${hex}`;
+  return (capped ? CAPPED_LEASE_PREFIX : 'lease_') + hex;
 }
 
 // Handle a lost acknowledgement while this limiter is resident. This is a bounded
@@ -569,6 +576,7 @@ interface DirtyKeyDayDelta {
   readonly day: string;
   requestsDelta: number;
   tokensDelta: number;
+  settled?: string[];
 }
 
 interface CachedGlobalDayCounter {
@@ -740,13 +748,14 @@ function isActiveRateLimitSnapshot(
 
 /**
  * Per-User Sharded SQLite-backed Durable Object implementing:
- * - Zero-write hot-path RAM TTL-lease & RPM limiter (60s leases + 1m RPM strictly in DO heap)
+ * - RAM-only RPM and ordinary leases. Explicit key-day limits persist reservations and settlements.
  * - Lazily hydrated RAM daily counters + telemetry flushed in a single batched `alarm()` pass every 30s
  * - Cached `(provider, keyLabel)` `429`/`402` cooldown windows persisted immediately on rare error events
  */
 export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private schemaReady = false;
   private alarmScheduled = false;
+  private pendingAlarm?: Promise<void>;
   private lastPrunedMinute = -1;
   private lastPrunedRetentionDay: string | null = null;
   private lastPrunedHourlyRetentionHour: string | null = null;
@@ -805,27 +814,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     );
   }
 
-  private scheduleFlushAlarmIfNeeded(wasClean: boolean): void {
-    if (!wasClean && this.alarmScheduled) {
-      return;
-    }
+  private scheduleFlushAlarmIfNeeded(): void {
+    if (this.alarmScheduled || this.pendingAlarm) return;
+    // RAM-only traffic never waits for storage. A concurrent durable enqueue
+    // must distinguish an in-flight scheduling attempt from a confirmed alarm.
+    this.pendingAlarm = this.scheduleAlarm().catch(() => {
+      // Retry on the next write, or immediately from a waiting durable enqueue.
+    }).finally(() => { this.pendingAlarm = undefined; });
+  }
+
+  private async scheduleAlarm(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
     this.alarmScheduled = true;
-    const storage = this.ctx?.storage as
-      | { setAlarm?: (scheduledTime: number | Date) => Promise<void> | void }
-      | undefined;
-    if (typeof storage?.setAlarm !== 'function') {
-      return;
-    }
-    try {
-      const result = storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-      if (result && typeof (result as Promise<unknown>).catch === 'function') {
-        void (result as Promise<unknown>).catch(() => {
-          this.alarmScheduled = false;
-        });
-      }
-    } catch {
-      this.alarmScheduled = false;
-    }
   }
 
   private getOrHydrateUserDay(userId: string, day: string): CachedUserDayCounter {
@@ -1143,24 +1143,51 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     day: string,
     requestsDelta: number,
     tokensDelta: number,
+    settled?: string,
   ): void {
     const key = `${userId}:${apiKeyId}:${day}`;
-    const existing = this.dirtyKeyDays.get(key);
-    if (existing) {
-      existing.requestsDelta += requestsDelta;
-      existing.tokensDelta += tokensDelta;
-    } else {
-      this.dirtyKeyDays.set(key, { userId, apiKeyId, day, requestsDelta, tokensDelta });
+    let delta = this.dirtyKeyDays.get(key);
+    if (!delta) {
+      delta = { userId, apiKeyId, day, requestsDelta: 0, tokensDelta: 0 };
+      this.dirtyKeyDays.set(key, delta);
     }
+    delta.requestsDelta += requestsDelta;
+    delta.tokensDelta += tokensDelta;
+    if (settled) (delta.settled ??= []).push(settled);
   }
 
-  private flushDirtyKeyDay(userId: string, apiKeyId: string, day: string, newRequests = 0): void {
-    const key = `${userId}:${apiKeyId}:${day}`;
-    const delta = this.dirtyKeyDays.get(key);
-    const requests = (delta?.requestsDelta ?? 0) + newRequests;
-    const tokens = delta?.tokensDelta ?? 0;
+  private cappedLeaseDay?: string;
+
+  // Only keys with an explicit daily budget need durable reservations. Keep
+  // expired rows briefly for streams that finish after the reservation TTL.
+  private loadCappedLeases(nowMs: number, day: string): void {
+    if (this.cappedLeaseDay === day) return;
+    if (!this.cappedLeaseDay) {
+      this.sql.exec(`CREATE TABLE IF NOT EXISTS capped_key_leases (
+        lease_id TEXT PRIMARY KEY, expires_ms INTEGER NOT NULL, payload TEXT NOT NULL
+      )`);
+      this.sql.exec('CREATE INDEX IF NOT EXISTS capped_expiry ON capped_key_leases (expires_ms)');
+      const active = this.sql.exec<{ payload: string }>(
+        'SELECT payload FROM capped_key_leases WHERE expires_ms > ?', nowMs,
+      ).toArray();
+      for (const { payload } of active) {
+        const lease = JSON.parse(payload) as CoordinatorLease;
+        this.inMemLeases.set(lease.leaseId, lease);
+      }
+    }
+    this.sql.exec('DELETE FROM capped_key_leases WHERE expires_ms <= ?', nowMs - DAY_MS);
+    this.cappedLeaseDay = day;
+  }
+
+  // Both the immediate write and alarm retry must remove the reservation
+  // in the same transaction that commits the actual token count.
+  private writeKeyDelta(delta: DirtyKeyDayDelta): number {
+    const { userId, apiKeyId, day, requestsDelta: requests, tokensDelta: tokens } = delta;
+    if (delta.settled) {
+      for (const id of delta.settled) this.sql.exec('DELETE FROM capped_key_leases WHERE lease_id = ?', id);
+    }
+    const deletes = delta.settled?.length ?? 0;
     if (requests !== 0 || tokens !== 0) {
-      this.ensureSchema();
       this.sql.exec(
         `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
          VALUES (?, ?, ?, ?, ?)
@@ -1169,7 +1196,26 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
            tokens = tokens + excluded.tokens`,
         userId, apiKeyId, day, requests, tokens,
       );
+      return deletes + 1;
     }
+    return deletes;
+  }
+
+  private flushDirtyKeyDay(userId: string, apiKeyId: string, day: string, reservation?: CoordinatorLease): void {
+    const key = `${userId}:${apiKeyId}:${day}`;
+    const delta = this.dirtyKeyDays.get(key);
+    this.runAtomicSqlBatch(() => {
+      if (reservation) {
+        this.sql.exec('INSERT INTO capped_key_leases (lease_id, expires_ms, payload) VALUES (?, ?, ?)',
+          reservation.leaseId, reservation.expiresAtMs, JSON.stringify(reservation));
+        this.writeKeyDelta({
+          userId, apiKeyId, day, tokensDelta: 0, ...delta,
+          requestsDelta: (delta?.requestsDelta ?? 0) + 1,
+        });
+      } else if (delta) {
+        this.writeKeyDelta(delta);
+      }
+    });
     // A failed upsert must leave prior usage available to the next alarm.
     this.dirtyKeyDays.delete(key);
   }
@@ -1448,21 +1494,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         }
 
         for (const delta of this.dirtyKeyDays.values()) {
-          if (delta.requestsDelta === 0 && delta.tokensDelta === 0) continue;
           trackDay(delta.day);
-          this.sql.exec(
-            `INSERT INTO quota_key_day (user_id, api_key_id, day_bucket, requests, tokens)
-             VALUES (?, ?, ?, ?, ?)
-             ON CONFLICT(user_id, api_key_id, day_bucket) DO UPDATE SET
-               requests = requests + excluded.requests,
-               tokens = tokens + excluded.tokens`,
-            delta.userId,
-            delta.apiKeyId,
-            delta.day,
-            delta.requestsDelta,
-            delta.tokensDelta,
-          );
-          count++;
+          count += this.writeKeyDelta(delta);
         }
 
         for (const delta of this.dirtyGlobalDays.values()) {
@@ -1828,7 +1861,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     } finally {
       this.alarmScheduled = false;
       if (this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(true);
+        this.scheduleFlushAlarmIfNeeded();
       }
     }
   }
@@ -1852,12 +1885,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
   private async enqueueApiKeyUsage(apiKeyId: string, userId: string, nowMs: number) {
     this.ensureApiKeyUsageTable();
+    if (this.pendingAlarm) await this.pendingAlarm;
     if (!this.alarmScheduled) {
       // Preserve an alarm that was scheduled by a previous instance.
-      if (!(await this.ctx.storage.getAlarm?.())) {
-        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-      }
-      this.alarmScheduled = true;
+      if (await this.ctx.storage.getAlarm?.()) this.alarmScheduled = true;
+      else await this.scheduleAlarm();
     }
     this.sql.exec(`INSERT INTO pending_api_key_usage (batch_id, key_id, user_id, delta, last_ms)
       VALUES (?, ?, ?, 1, ?)
@@ -1883,8 +1915,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     } finally {
       if (this.sql.exec('SELECT 1 FROM pending_api_key_usage LIMIT 1').toArray().length) {
-        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-        this.alarmScheduled = true;
+        await this.scheduleAlarm();
       }
     }
   }
@@ -2091,6 +2122,10 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const minute = minuteBucket(nowMs);
     const limits = resolveLimits(this.env, quotaSource, input.limits);
 
+    const usePerKeyDailyBudget = hasKeyDayBudget(input);
+
+    if (usePerKeyDailyBudget) this.loadCappedLeases(nowMs, day);
+
     // 1. Prune expired short-lived leases & stale 1-minute buckets strictly in DO RAM (0 SQLite ops!)
     for (const [id, lease] of this.inMemLeases.entries()) {
       if (lease.expiresAtMs <= nowMs) {
@@ -2128,11 +2163,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       limits.rpm,
       resolveLimits(this.env, quotaSource).rpm,
     );
-
-    const usePerKeyDailyBudget =
-      Boolean(input.apiKeyId) &&
-      isUserOwnedQuotaSource(quotaSource) &&
-      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
 
     let userReservedTokens = 0;
     let globalReservedTokens = 0;
@@ -2286,60 +2316,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     }
 
     // 6. Commit lease & increment counters in DO RAM (and flush quota_key_day for per-key RPD/TPD durability across hibernation/aborts)
-    const leaseId = generateLeaseId();
+    const leaseId = generateLeaseId(usePerKeyDailyBudget);
     const expiresAtMs = nowMs + ttlMs;
 
     const lease: CoordinatorLease = {
       leaseId,
       userId: input.userId,
       apiKeyId: input.apiKeyId ?? null,
-      enforcePerKeyDailyBudget: usePerKeyDailyBudget,
       quotaSource,
       estimatedTokens,
       dayBucket: day,
       expiresAtMs,
     };
-    // Persist capped admissions before changing reservations, RPM or in-memory totals.
-    // If SQLite rejects the write, the failed request has consumed no quota.
-    if (usePerKeyDailyBudget && input.apiKeyId) {
-      this.flushDirtyKeyDay(input.userId, input.apiKeyId, day, 1);
-    }
-    this.inMemLeases.set(leaseId, lease);
-
-    const existingMin = this.inMemMinuteReq.get(minKey);
-    if (existingMin) {
-      existingMin.count += 1;
-    } else {
-      this.inMemMinuteReq.set(minKey, { minute, count: 1 });
-    }
-    if (keyMinKey) {
-      const existingKeyMin = this.inMemMinuteReq.get(keyMinKey);
-      if (existingKeyMin) {
-        existingKeyMin.count += 1;
-      } else {
-        this.inMemMinuteReq.set(keyMinKey, { minute, count: 1 });
-      }
-    }
-
-    const wasClean = !this.hasDirtyState();
-    try {
-      userDayState.requests += 1;
-      this.addDirtyUserDay(input.userId, day, 1, 0);
-      if (keyDayState && input.apiKeyId) {
-        keyDayState.requests += 1;
-        if (!usePerKeyDailyBudget) this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
-      }
-
-      if (quotaSource === 'sandbox' && globalDayState) {
-        globalDayState.requests += 1;
-        this.addDirtyGlobalDay(day, 1, 0);
-      }
-    } finally {
-      if (this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(wasClean);
-      }
-    }
-
     const effectiveRpmRemainingAfter = keyMinKey
       ? Math.min(Math.max(0, limits.rpm - (keyRpmUsed + 1)), Math.max(0, accountRpmCap - (userRpmUsed + 1)))
       : Math.max(0, limits.rpm - (userRpmUsed + 1));
@@ -2377,6 +2365,46 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       },
     };
     if (input.attemptId) lease.retry = { id: input.attemptId, grant };
+    // Persist capped admissions before changing reservations, RPM or in-memory totals.
+    // If SQLite rejects the write, the failed request has consumed no quota.
+    if (usePerKeyDailyBudget && input.apiKeyId) {
+      this.flushDirtyKeyDay(input.userId, input.apiKeyId, day, lease);
+    }
+    this.inMemLeases.set(leaseId, lease);
+
+    const existingMin = this.inMemMinuteReq.get(minKey);
+    if (existingMin) {
+      existingMin.count += 1;
+    } else {
+      this.inMemMinuteReq.set(minKey, { minute, count: 1 });
+    }
+    if (keyMinKey) {
+      const existingKeyMin = this.inMemMinuteReq.get(keyMinKey);
+      if (existingKeyMin) {
+        existingKeyMin.count += 1;
+      } else {
+        this.inMemMinuteReq.set(keyMinKey, { minute, count: 1 });
+      }
+    }
+
+    try {
+      userDayState.requests += 1;
+      this.addDirtyUserDay(input.userId, day, 1, 0);
+      if (keyDayState && input.apiKeyId) {
+        keyDayState.requests += 1;
+        if (!usePerKeyDailyBudget) this.addDirtyKeyDay(input.userId, input.apiKeyId, day, 1, 0);
+      }
+
+      if (quotaSource === 'sandbox' && globalDayState) {
+        globalDayState.requests += 1;
+        this.addDirtyGlobalDay(day, 1, 0);
+      }
+    } finally {
+      if (this.hasDirtyState()) {
+        this.scheduleFlushAlarmIfNeeded();
+      }
+    }
+
     return grant;
   }
 
@@ -2401,8 +2429,21 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const nowMs = input.nowMs ?? Date.now();
     const actualTokens = Math.max(0, Math.round(input.actualTokens));
+    const capped = input.leaseId.startsWith(CAPPED_LEASE_PREFIX);
+    if (capped) this.loadCappedLeases(nowMs, utcDayBucket(nowMs));
     const active = this.inMemLeases.get(input.leaseId);
-    const lease = active ?? this.expiredLeases.get(input.leaseId);
+    let lease = active ?? this.expiredLeases.get(input.leaseId);
+    if (capped && !lease) {
+      const row = this.sql.exec<{ payload: string }>(
+        'SELECT payload FROM capped_key_leases WHERE lease_id = ?', input.leaseId,
+      ).toArray()[0];
+      if (!row) {
+        // A capped ID without a reservation has already been consumed.
+        rememberLease(this.settlements, input.leaseId, 'recorded');
+        return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
+      }
+      lease = JSON.parse(row.payload) as CoordinatorLease;
+    }
     const effectiveUserId = lease?.userId ?? input.userId;
     const normalizedRateLimit = effectiveUserId
       ? normalizeRateLimitSnapshot(
@@ -2412,85 +2453,29 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         )
       : null;
 
-    if (!lease) {
-      // Reconcile tokens and/or upstream rate-limit snapshots even when long-running (>60s)
-      // streams outlive their in-memory lease TTL or abort mid-stream
-      if (effectiveUserId && (actualTokens > 0 || normalizedRateLimit !== null)) {
-        const dayBucket = utcDayBucket(nowMs);
-        let userDayTokens = 0;
-        const wasClean = !this.hasDirtyState();
-        try {
-          if (actualTokens > 0) {
-            const userDayState = this.getOrHydrateUserDay(effectiveUserId, dayBucket);
-            userDayState.tokens += actualTokens;
-            userDayTokens = userDayState.tokens;
-            this.addDirtyUserDay(effectiveUserId, dayBucket, 0, actualTokens);
-            if (input.apiKeyId) {
-              const keyDayState = this.getOrHydrateKeyDay(
-                effectiveUserId,
-                input.apiKeyId,
-                dayBucket,
-              );
-              keyDayState.tokens += actualTokens;
-              this.addDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket, 0, actualTokens);
-              this.flushSettledKey(input.leaseId, effectiveUserId, input.apiKeyId, dayBucket);
-            }
-          }
-          if (normalizedRateLimit) {
-            if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
-              this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
-            }
-            if (nowMs > this.latestEventTimestampMs) {
-              this.latestEventTimestampMs = nowMs;
-            }
-            this.recordUpstreamRateLimitInRam(effectiveUserId, normalizedRateLimit);
-          }
-        } finally {
-          if (this.hasDirtyState()) {
-            this.scheduleFlushAlarmIfNeeded(wasClean);
-          }
-        }
-        return {
-          released: false,
-          reconciledTokens: actualTokens,
-          userDayTokens,
-          globalDayTokens: 0,
-        };
-      }
-      return {
-        released: false,
-        reconciledTokens: 0,
-        userDayTokens: 0,
-        globalDayTokens: 0,
-      };
+    if (!effectiveUserId || (!lease && actualTokens === 0 && !normalizedRateLimit)) {
+      return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
     }
 
+    // Only an ordinary, RAM-only stream can outlive all lease attribution.
+    // Finish cold reads before consuming a reservation or advancing any counter.
+    const day = lease?.dayBucket ?? utcDayBucket(nowMs);
+    const keyId = lease?.apiKeyId ?? input.apiKeyId;
+    const userDayState = lease || actualTokens > 0 ? this.getOrHydrateUserDay(effectiveUserId, day) : null;
+    const keyDayState = actualTokens > 0 && keyId ? this.getOrHydrateKeyDay(effectiveUserId, keyId, day) : null;
+    const globalDayState = lease?.quotaSource === 'sandbox' ? this.getOrHydrateGlobalDay(day) : null;
     this.inMemLeases.delete(input.leaseId);
     this.expiredLeases.delete(input.leaseId);
 
-    const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
-    const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
-    const wasClean = !this.hasDirtyState();
-    let globalDayTokens = 0;
-
     try {
-      if (actualTokens > 0) {
+      if (actualTokens > 0 && userDayState) {
         userDayState.tokens += actualTokens;
-        this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
-        if (keyIdForRelease) {
-          const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
-          keyDayState.tokens += actualTokens;
-          this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens);
-        }
-      }
-
-      if (lease.quotaSource === 'sandbox') {
-        const globalDayState = this.getOrHydrateGlobalDay(lease.dayBucket);
-        if (actualTokens > 0) {
+        this.addDirtyUserDay(effectiveUserId, day, 0, actualTokens);
+        if (keyDayState) keyDayState.tokens += actualTokens;
+        if (globalDayState) {
           globalDayState.tokens += actualTokens;
-          this.addDirtyGlobalDay(lease.dayBucket, 0, actualTokens);
+          this.addDirtyGlobalDay(day, 0, actualTokens);
         }
-        globalDayTokens = globalDayState.tokens;
       }
 
       if (normalizedRateLimit) {
@@ -2500,23 +2485,24 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         if (nowMs > this.latestEventTimestampMs) {
           this.latestEventTimestampMs = nowMs;
         }
-        this.recordUpstreamRateLimitInRam(lease.userId, normalizedRateLimit);
+        this.recordUpstreamRateLimitInRam(effectiveUserId, normalizedRateLimit);
       }
 
-      if (actualTokens > 0 && keyIdForRelease && lease.enforcePerKeyDailyBudget) {
-        this.flushSettledKey(input.leaseId, lease.userId, keyIdForRelease, lease.dayBucket);
+      if (keyId && (capped || actualTokens > 0)) {
+        this.addDirtyKeyDay(effectiveUserId, keyId, day, 0, actualTokens, capped ? input.leaseId : undefined);
+        if (capped || !lease) this.flushSettledKey(input.leaseId, effectiveUserId, keyId, day);
       }
     } finally {
-      if ((actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(wasClean);
+      if ((capped || actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
+        this.scheduleFlushAlarmIfNeeded();
       }
     }
 
     return {
       released: active !== undefined,
       reconciledTokens: actualTokens,
-      userDayTokens: userDayState.tokens,
-      globalDayTokens,
+      userDayTokens: userDayState?.tokens ?? 0,
+      globalDayTokens: globalDayState?.tokens ?? 0,
     };
   }
 
@@ -2631,7 +2617,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       nowMs,
     );
     if (normalizedRateLimit) {
-      const wasClean = !this.hasDirtyState();
       if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
         this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
       }
@@ -2639,7 +2624,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         this.latestEventTimestampMs = nowMs;
       }
       this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
-      this.scheduleFlushAlarmIfNeeded(wasClean);
+      this.scheduleFlushAlarmIfNeeded();
     }
 
     return {
@@ -2777,7 +2762,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const apiKeyId = input.apiKeyId?.trim() || null;
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
-    const wasClean = !this.hasDirtyState();
 
     state.requestsToday += 1;
     state.promptTokensToday += promptTokens;
@@ -2836,7 +2820,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     if (normalizedRateLimit) {
       this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
     }
-    this.scheduleFlushAlarmIfNeeded(wasClean);
+    this.scheduleFlushAlarmIfNeeded();
 
     return { day, nowMs };
   }
@@ -2853,7 +2837,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const count = Math.max(1, Math.round(input.count ?? 1));
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
-    const wasClean = !this.hasDirtyState();
 
     state.failoversDodgedToday += count;
     this.addDirtyTelemetry(input.userId, day, {
@@ -2879,7 +2862,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       estimatedUsdSaved: 0,
       timestampMs: nowMs,
     });
-    this.scheduleFlushAlarmIfNeeded(wasClean);
+    this.scheduleFlushAlarmIfNeeded();
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }
@@ -3690,7 +3673,6 @@ interface InMemoryLease {
   readonly leaseId: string;
   readonly userId: string;
   readonly apiKeyId?: string | null;
-  readonly enforcePerKeyDailyBudget?: boolean;
   readonly quotaSource: QuotaSource;
   readonly estimatedTokens: number;
   readonly dayBucket: string;
@@ -3799,10 +3781,7 @@ export class FallbackInMemoryQuotaLimiter {
     const keyMinKey = input.apiKeyId ? `key:${input.apiKeyId}:${minute}` : null;
     const userDayKey = `${input.userId}:${day}`;
     const keyDayKey = input.apiKeyId ? `${input.userId}:${input.apiKeyId}:${day}` : null;
-    const usePerKeyDailyBudget =
-      Boolean(keyDayKey) &&
-      isUserOwnedQuotaSource(quotaSource) &&
-      (input.limits?.rpd !== undefined || input.limits?.tpd !== undefined);
+    const usePerKeyDailyBudget = hasKeyDayBudget(input);
     const userRpmUsed = this.userMinuteReq.get(minKey) ?? 0;
     const keyRpmUsed = keyMinKey ? (this.userMinuteReq.get(keyMinKey) ?? 0) : 0;
     const accountRpmCap = Math.max(limits.rpm, resolveLimits(env, quotaSource).rpm);
@@ -4863,6 +4842,18 @@ export class FallbackInMemoryQuotaLimiter {
 
 const defaultFallbackLimiter = new FallbackInMemoryQuotaLimiter();
 
+export class QuotaCoordinatorUnavailableError extends Error {
+  readonly code = 'quota_coordinator_unavailable';
+}
+
+function admissionFallback(env: GatewayBindings, input: AcquireQuotaInput) {
+  // An isolate cannot account for reservations already accepted by a configured DO.
+  if (env.QUOTA_DO && hasKeyDayBudget(input)) {
+    throw new QuotaCoordinatorUnavailableError('Daily key budget temporarily unavailable. Retry shortly.');
+  }
+  return defaultFallbackLimiter;
+}
+
 export function resetFallbackQuotaLimiterForTests(): void {
   defaultFallbackLimiter.reset();
 }
@@ -4871,6 +4862,25 @@ function getShardedUserStub(env: GatewayBindings, userId: string) {
   if (!env.QUOTA_DO) return null;
   const shardKey = userId.trim() || 'anonymous';
   return env.QUOTA_DO.get(env.QUOTA_DO.idFromName(shardKey));
+}
+
+async function quotaPost(
+  stub: NonNullable<ReturnType<typeof getShardedUserStub>>, path: string, input: unknown,
+): Promise<Response> {
+  const response = await stub.fetch(`https://quota-do/${path}`, {
+    method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const { status } = response;
+  // Older deployments expose only the separate operations.
+  if (status === 404 && (path === 'acquire-with-cooldowns' || path === 'release-and-record')) return response;
+  if ((status >= 300 && status < 400) || !response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw Object.assign(new QuotaCoordinatorUnavailableError('Quota service temporarily unavailable.'), {
+      overloaded: status === 429, retryable: status >= 500,
+    });
+  }
+  return response;
 }
 
 export function isTransientDurableObjectError(err: unknown): boolean {
@@ -4947,14 +4957,10 @@ export async function acquireQuotaLease(
       if (typeof stub.acquire === 'function') {
         return (await stub.acquire(attempt)) as AcquireQuotaResult;
       }
-      const response = await stub.fetch('https://quota-do/acquire', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(attempt),
-      });
+      const response = await quotaPost(stub, 'acquire', attempt);
       return (await response.json()) as AcquireQuotaResult;
     },
-    () => defaultFallbackLimiter.acquire(env, input),
+    () => admissionFallback(env, input).acquire(env, input),
   );
 }
 
@@ -4971,11 +4977,7 @@ export async function acquireQuotaWithCooldowns(
       if (typeof stub.acquireWithCooldowns === 'function') {
         return (await stub.acquireWithCooldowns(attempt)) as AcquireWithCooldownsResult;
       }
-      const response = await stub.fetch('https://quota-do/acquire-with-cooldowns', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(attempt),
-      });
+      const response = await quotaPost(stub, 'acquire-with-cooldowns', attempt);
       if (response.status === 404) {
         void response.body?.cancel().catch(() => {});
         // Graceful backward compatibility for custom test stubs without /acquire-with-cooldowns
@@ -4987,7 +4989,7 @@ export async function acquireQuotaWithCooldowns(
       }
       return (await response.json()) as AcquireWithCooldownsResult;
     },
-    () => defaultFallbackLimiter.acquireWithCooldowns(env, input),
+    () => admissionFallback(env, input).acquireWithCooldowns(env, input),
   );
 }
 
@@ -5003,11 +5005,7 @@ export async function releaseQuotaAndRecordCall(
       if (typeof stub.releaseAndRecordCall === 'function') {
         return (await stub.releaseAndRecordCall(input)) as ReleaseAndRecordCallResult;
       }
-      const response = await stub.fetch('https://quota-do/release-and-record', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'release-and-record', input);
       if (response.status === 404) {
         void response.body?.cancel().catch(() => {});
         const { leaseId, actualTokens, ...usage } = input;
@@ -5041,11 +5039,7 @@ export async function releaseQuotaLease(
       if (typeof stub.release === 'function') {
         return (await stub.release(input)) as ReleaseQuotaResult;
       }
-      const response = await stub.fetch('https://quota-do/release', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'release', input);
       return (await response.json()) as ReleaseQuotaResult;
     },
     () => defaultFallbackLimiter.release(input),
@@ -5064,11 +5058,7 @@ export async function setProviderCooldown(
       if (typeof stub.setCooldown === 'function') {
         return (await stub.setCooldown(input)) as CooldownRecord;
       }
-      const response = await stub.fetch('https://quota-do/cooldown/set', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'cooldown/set', input);
       return (await response.json()) as CooldownRecord;
     },
     () => defaultFallbackLimiter.setCooldown(input),
@@ -5086,11 +5076,7 @@ export async function clearProviderCooldown(
   if (typeof stub.clearCooldown === 'function') {
     return (await stub.clearCooldown(input)) as ClearCooldownResult;
   }
-  const response = await stub.fetch('https://quota-do/cooldown/clear', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
+  const response = await quotaPost(stub, 'cooldown/clear', input);
   return (await response.json()) as ClearCooldownResult;
 }
 
@@ -5106,11 +5092,7 @@ export async function getActiveProviderCooldowns(
       if (typeof stub.getActiveCooldowns === 'function') {
         return (await stub.getActiveCooldowns(input)) as CooldownRecord[];
       }
-      const response = await stub.fetch('https://quota-do/cooldown/list', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'cooldown/list', input);
       return (await response.json()) as CooldownRecord[];
     },
     () => defaultFallbackLimiter.getActiveCooldowns(input),
@@ -5128,11 +5110,7 @@ export async function recordUserCompletedCall(
   if (typeof stub.recordCompletedCall === 'function') {
     return (await stub.recordCompletedCall(input)) as UserDailyTelemetry;
   }
-  const response = await stub.fetch('https://quota-do/telemetry/record', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
-  });
+  const response = await quotaPost(stub, 'telemetry/record', input);
   return (await response.json()) as UserDailyTelemetry;
 }
 
@@ -5148,11 +5126,7 @@ export async function getUserDailyTelemetry(
       if (typeof stub.getDailyTelemetry === 'function') {
         return (await stub.getDailyTelemetry(input)) as UserDailyTelemetry;
       }
-      const response = await stub.fetch('https://quota-do/telemetry/get', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(input),
-      });
+      const response = await quotaPost(stub, 'telemetry/get', input);
       return (await response.json()) as UserDailyTelemetry;
     },
     () => defaultFallbackLimiter.getDailyTelemetry(input),

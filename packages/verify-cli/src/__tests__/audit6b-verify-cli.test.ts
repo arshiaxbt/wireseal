@@ -863,6 +863,56 @@ async function bridgeOptions() {
 }
 
 describe('MCP Streamable HTTP bridge (#13, #14, #15, #16)', () => {
+  it('keeps endpoint paths and transport details off both diagnostic channels', async () => {
+    const { io, input, out, err } = await bridgeOptions();
+    input.end(line(rpc(1)));
+    await runMcpBridge({
+      ...io, gatewayUrl: 'https://gateway.test/internal-prefix',
+      fetchFn: async () => { throw new Error('Failure in private-context'); },
+    });
+    expect(JSON.parse(out[0]!)).toMatchObject({ id: 1, error: { code: -32000 } });
+    expect([...out, ...err].join(' ')).not.toMatch(/internal-prefix|private-context/);
+  });
+
+  it.each([200, 302])('discards an oversized or redirected response without reading (HTTP %i)', async status => {
+    const { io, input, out } = await bridgeOptions();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    input.end(line(rpc(1)));
+    const result = await runMcpBridge({
+      ...io, fetchFn: async () => new Response(body, {
+        status, headers: status === 200 ? { 'Content-Length': String(33 * 1024 * 1024) } : {},
+      }),
+    });
+    expect(result.errorsCount).toBe(1);
+    expect(JSON.parse(out[0]!)).toMatchObject({ id: 1, error: { code: -32000 } });
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([200, 503])('cancels a pending JSON body after HTTP %i even if fetch ignores abort', async status => {
+    const { io, input, out } = await bridgeOptions();
+    const started = gate();
+    const forwarded = gate();
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const body = new ReadableStream<Uint8Array>({ pull() { started.open(); }, cancel }, { highWaterMark: 0 });
+    const bridge = runMcpBridge({ ...io, fetchFn: async (_url, init) => {
+      if (JSON.parse(String(init?.body)).method === 'notifications/cancelled') {
+        forwarded.open();
+        return new Response(null, { status: 202 });
+      }
+      return new Response(body, { status });
+    } });
+    input.write(line(rpc(1)));
+    await started.wait;
+    input.end(line({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } }));
+    await forwarded.wait;
+    await yieldToIO();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+    expect(await bridge).toMatchObject({ ok: true, errorsCount: 0 });
+    expect(out).toEqual([]);
+  });
+
   it.each([true, false])('omits cancelled calls from queued batches while retaining notifications (other call %s)', async (other) => {
     const { io, input, out } = await bridgeOptions();
     const initialized = gate();

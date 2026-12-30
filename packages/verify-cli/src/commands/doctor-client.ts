@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-import { z } from 'zod';
 import {
+  fetchBoundedText,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
+  HEADER_WIRESEAL_ZDR_ENFORCED,
+  readBoundedText,
+  sha256Hex,
   verifyCheckpoint,
   verifyReceipt,
   WiresealReceiptSchema,
 } from '@wireseal/shared';
+import { extractMidStreamError } from '../lib/completion.js';
+import { readSseData } from '../lib/sse.js';
 import { createStyler, formatDivider, formatKvLine } from '../lib/format.js';
 import {
   DEFAULT_API_BASE_URL,
   fetchJwks,
+  fetchStreamHeaders,
   normalizeApiBaseUrl,
   resolvePublicKeys,
   type FetchLike,
@@ -146,54 +152,38 @@ function isSafeKeyOrigin(origin: string): boolean {
   );
 }
 
-async function boundedFetch(
-  fetchFn: FetchLike,
-  url: string,
-  init: RequestInit,
-  timeoutMs: number,
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchFn(url, {
-      ...init,
-      redirect: 'manual',
-      credentials: 'omit',
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function readBoundedText(response: Response): Promise<string | null> {
-  if (!response.body) {
-    const txt = await response.text().catch(() => '');
-    return Buffer.byteLength(txt, 'utf8') > MAX_BODY_BYTES ? null : txt;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value?.byteLength) continue;
-      total += value.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 function isRedirect(status: number): boolean {
   return status >= 300 && status < 400;
+}
+
+function zdrRefusal(response: Response, body: string): boolean {
+  return response.status === 422 && JSON.parse(body)?.error?.code === 'zdr_route_unavailable';
+}
+
+function protocolFrame(frame: Record<string, unknown>, protocol: DoctorProtocol, stream: boolean): boolean {
+  if (!frame || typeof frame !== 'object' || extractMidStreamError(frame)) return false;
+  if (protocol === 'messages') return stream
+    ? typeof frame.type === 'string' && /^(?:message|content_block)_(?:start|delta|stop)$/.test(frame.type)
+    : frame.type === 'message' && Array.isArray(frame.content);
+  if (protocol === 'responses') return stream
+    ? typeof frame.type === 'string' && frame.type.startsWith('response.')
+    : frame.object === 'response' && frame.status !== 'failed' && Array.isArray(frame.output);
+  return Array.isArray(frame.choices) && (stream || !!frame.choices[0]?.message);
+}
+
+async function validStream(response: Response, protocol: DoctorProtocol, signal: AbortSignal): Promise<boolean> {
+  if (!response.body) return false;
+  let seen = false;
+  for await (const event of readSseData(response.body, signal, { maxBytes: MAX_BODY_BYTES })) {
+    if (event.trim() === '[DONE]') break;
+    const frame = JSON.parse(event);
+    if (protocol === 'messages' && frame?.type === 'ping' && !frame.error) continue;
+    if (!protocolFrame(frame, protocol, true)) return false;
+    if (frame.type === 'message_stop') return seen;
+    if (frame.type === 'response.completed') return true;
+    seen = true;
+  }
+  return seen;
 }
 
 function buildProtocolFixtures(profile: DoctorClientProfile): {
@@ -237,10 +227,11 @@ function buildShareableSummary(result: Omit<ClientDoctorResult, 'shareableSummar
     warn: result.checks.filter((c) => c.status === 'warn').length,
     fail: result.checks.filter((c) => c.status === 'fail').length,
   };
+  const unchecked = result.mode === 'offline' ? 'fixture' : 'unverified';
   return [
     `Wireseal Doctor (${result.mode}) · client=${result.client} · origin=${result.gatewayOrigin}`,
     `Result: ${result.ok ? 'PASS' : 'FAIL'} (${counts.pass} pass, ${counts.warn} warn, ${counts.fail} fail)`,
-    `Protocols: ${result.protocolsRequired.join(', ')} · Models: ${result.modelCount ?? 'n/a'} · Tree: ${result.treeSize ?? 'n/a'} · ZDR: ${result.zdrPreserved === true ? 'verified' : result.zdrPreserved === false ? 'failed' : 'fixture'} · Receipt: ${result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'invalid' : 'fixture'}`,
+    `Protocols: ${result.protocolsRequired.join(', ')} · Models: ${result.modelCount ?? 'n/a'} · Tree: ${result.treeSize ?? 'n/a'} · ZDR: ${result.zdrPreserved === true ? 'verified' : result.zdrPreserved === false ? 'failed' : unchecked} · Receipt: ${result.receiptVerified === true ? 'verified' : result.receiptVerified === false ? 'invalid' : unchecked}`,
     `MCP: ${result.mcpTransportNote}`,
   ].join('\n');
 }
@@ -257,6 +248,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
   const mode: ClientDoctorResult['mode'] = live ? 'live' : 'offline';
   const fetchFn = options.fetchFn ?? globalThis.fetch;
   const timeoutMs = options.timeoutMs ?? DOCTOR_TIMEOUT_MS;
+  const request = (url: string, init: RequestInit = {}) =>
+    fetchBoundedText(fetchFn, url, { ...init, credentials: 'omit' }, {
+      timeoutMs, maxBytes: MAX_BODY_BYTES, readErrorBody: true,
+      skipBody: res => !res.ok && res.status !== 422,
+    });
   const checks: ClientDoctorCheckItem[] = [];
 
   const target = sanitizeGatewayUrl(options.url ?? options.apiBaseUrl);
@@ -305,14 +301,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     });
   } else {
     try {
-      const healthRes = await boundedFetch(
-        fetchFn,
+      const { response: healthRes, rawResponseBody: txt } = await request(
         `${target.base}/health`,
         { method: 'GET', headers: { Accept: 'application/json' } },
-        timeoutMs,
       );
       if (isRedirect(healthRes.status)) {
-        await healthRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'gateway-discovery',
           name: 'Gateway Discovery',
@@ -320,7 +313,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `HTTP ${healthRes.status} redirect refused`,
         });
       } else {
-        const txt = await readBoundedText(healthRes);
         const parsed = txt ? (JSON.parse(txt) as { ok?: unknown }) : null;
         if (healthRes.ok && parsed?.ok === true) {
           checks.push({
@@ -348,27 +340,24 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     }
 
     try {
-      const jwks = await fetchJwks(target.base, (url, init) =>
-        boundedFetch(fetchFn, String(url), init ?? {}, timeoutMs),
-      );
+      const jwks = await fetchJwks(target.base, async (url, init) => {
+        const { response, rawResponseBody } = await request(String(url), init);
+        return new Response(rawResponseBody || null, response);
+      });
       resolvedKeys = await resolvePublicKeys(jwks);
       if (resolvedKeys.length > 0) {
-        const cpRes = await boundedFetch(
-          fetchFn,
+        const { response: cpRes, rawResponseBody: cpText } = await request(
           `${target.base}/v1/transparency/checkpoint`,
           { method: 'GET', headers: { Accept: 'text/plain, application/json' } },
-          timeoutMs,
         );
         if (isRedirect(cpRes.status)) {
-          await cpRes.body?.cancel().catch(() => {});
           checks.push({
-            id: 'receipt-verification',
-            name: 'Ed25519 Receipt Verification',
+            id: 'checkpoint-verification',
+            name: 'Ed25519 Checkpoint Verification',
             status: 'fail',
             detail: `Checkpoint HTTP ${cpRes.status} redirect refused`,
           });
         } else if (cpRes.ok) {
-          const cpText = await readBoundedText(cpRes);
           const note = cpText?.trimStart().startsWith('{')
             ? (JSON.parse(cpText) as { note?: unknown }).note
             : cpText;
@@ -382,43 +371,40 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
             }
           }
           if (treeSize !== null) {
-            receiptVerified = true;
             checks.push({
-              id: 'receipt-verification',
-              name: 'Ed25519 Receipt Verification',
+              id: 'checkpoint-verification',
+              name: 'Ed25519 Checkpoint Verification',
               status: 'pass',
               detail: `${resolvedKeys.length} Ed25519 key(s) loaded; C2SP checkpoint verified (treeSize=${treeSize})`,
             });
           } else {
-            receiptVerified = false;
             checks.push({
-              id: 'receipt-verification',
-              name: 'Ed25519 Receipt Verification',
+              id: 'checkpoint-verification',
+              name: 'Ed25519 Checkpoint Verification',
               status: 'fail',
               detail: 'C2SP checkpoint signature verification failed',
             });
           }
         } else {
-          await cpRes.body?.cancel().catch(() => {});
           checks.push({
-            id: 'receipt-verification',
-            name: 'Ed25519 Receipt Verification',
+            id: 'checkpoint-verification',
+            name: 'Ed25519 Checkpoint Verification',
             status: 'warn',
             detail: `${resolvedKeys.length} Ed25519 key(s) loaded; checkpoint returned HTTP ${cpRes.status}`,
           });
         }
       } else {
         checks.push({
-          id: 'receipt-verification',
-          name: 'Ed25519 Receipt Verification',
+          id: 'checkpoint-verification',
+          name: 'Ed25519 Checkpoint Verification',
           status: 'fail',
           detail: 'No usable Ed25519 keys published in JWKS',
         });
       }
     } catch {
       checks.push({
-        id: 'receipt-verification',
-        name: 'Ed25519 Receipt Verification',
+        id: 'checkpoint-verification',
+        name: 'Ed25519 Checkpoint Verification',
         status: 'fail',
         detail: 'Could not retrieve or verify JWKS signing keys',
       });
@@ -430,14 +416,11 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       if (live && isSafeKeyOrigin(target.origin) && options.apiKey?.trim()) {
         headers.Authorization = `Bearer ${options.apiKey.trim()}`;
       }
-      const modelsRes = await boundedFetch(
-        fetchFn,
+      const { response: modelsRes, rawResponseBody: text } = await request(
         `${target.base}/v1/models`,
         { method: 'GET', headers },
-        timeoutMs,
       );
       if (isRedirect(modelsRes.status)) {
-        await modelsRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'model-discovery',
           name: 'Model Discovery',
@@ -445,7 +428,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `HTTP ${modelsRes.status} redirect refused`,
         });
       } else if (modelsRes.ok) {
-        const text = await readBoundedText(modelsRes);
         const parsed = text ? (JSON.parse(text) as { data?: unknown }) : null;
         const rows = Array.isArray(parsed?.data) ? parsed.data : [];
         modelCount = rows.length;
@@ -456,7 +438,6 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           detail: `${modelCount} model(s) discovered via /v1/models`,
         });
       } else {
-        await modelsRes.body?.cancel().catch(() => {});
         checks.push({
           id: 'model-discovery',
           name: 'Model Discovery',
@@ -483,19 +464,19 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
     detail: fixtureCheck.detail,
   });
 
-  // 3. Streaming, Tool-call round trip, Receipt verification (offline fixture), ZDR preservation
+  // 3. Separate offline request fixtures from evidence gathered by a live probe.
   if (!live) {
     checks.push({
       id: 'streaming',
       name: 'SSE Streaming',
       status: 'pass',
-      detail: 'Offline fixture verified (text/event-stream framing supported across Chat/Responses/Messages)',
+      detail: 'Offline request fixture includes stream=true',
     });
     checks.push({
       id: 'tool-call',
-      name: 'Tool-Call Round Trip',
+      name: 'Tool Definition',
       status: 'pass',
-      detail: 'Offline fixture verified (wireseal_doctor_ping schema valid)',
+      detail: 'Chat fixture includes the wireseal_doctor_ping tool',
     });
     checks.push({
       id: 'receipt-verification',
@@ -507,7 +488,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       id: 'zdr-privacy',
       name: ':zdr Privacy Preservation',
       status: 'pass',
-      detail: 'Offline check verified (:zdr suffix and X-Wireseal-Zdr-Only: true enforced; fail-closed HTTP 422)',
+      detail: 'Offline fixture requests :zdr. Use --live to check enforcement.',
     });
   } else {
     const apiKey = options.apiKey?.trim();
@@ -563,160 +544,99 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
                 stream: false,
               };
 
+      const url = target.base + endpointPath;
+      const requestText = JSON.stringify(reqBody);
+      const protocol = { id: 'live-protocol', name: `Live ${primaryProto} Probe` };
+      const privacy = { id: 'zdr-privacy', name: ':zdr Privacy Preservation' };
+      const proof = { id: 'live-receipt', name: 'Live Ed25519 Receipt' };
       try {
-        const res = await boundedFetch(
-          fetchFn,
-          `${target.base}${endpointPath}`,
-          {
-            method: 'POST',
-            headers: authHeaders,
-            body: JSON.stringify(reqBody),
-          },
-          timeoutMs,
-        );
-        if (isRedirect(res.status)) {
-          await res.body?.cancel().catch(() => {});
+        const { response: res, rawResponseBody: text } = await request(url, {
+          method: 'POST', headers: authHeaders, body: requestText,
+        });
+        if (zdrRefusal(res, text)) {
+          zdrPreserved = true;
+          checks.push({ ...privacy, status: 'pass', detail: 'Fail-closed HTTP 422 confirmed (zdr_route_unavailable)' });
+        } else if (!res.ok || !protocolFrame(JSON.parse(text), primaryProto, false)) {
           checks.push({
-            id: 'live-protocol',
-            name: `Live ${primaryProto} Probe`,
-            status: 'fail',
-            detail: `HTTP ${res.status} redirect refused`,
+            ...protocol, status: 'fail',
+            detail: `HTTP ${res.status} ${isRedirect(res.status) ? 'redirect refused' : 'without a valid completion'}`,
           });
-        } else if (res.ok) {
-          const zdrHeader = res.headers.get(HEADER_WIRESEAL_ZDR_ONLY);
-          zdrPreserved = zdrHeader === 'true';
-          checks.push({
-            id: 'zdr-privacy',
-            name: ':zdr Privacy Preservation',
-            status: zdrPreserved ? 'pass' : 'warn',
-            detail: zdrPreserved
-              ? 'X-Wireseal-Zdr-Only: true preserved on live response'
-              : 'Live response lacked X-Wireseal-Zdr-Only: true confirmation header',
-          });
-          checks.push({
-            id: 'tool-call',
-            name: 'Tool-Call Round Trip',
-            status: 'pass',
-            detail: `Live ${primaryProto} probe accepted (HTTP ${res.status})`,
-          });
-
+        } else {
+          checks.push({ ...protocol, status: 'pass', detail: `Received a ${primaryProto} completion` });
+          const enforced = res.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED);
+          zdrPreserved = enforced === 'true' ? true : enforced === 'false' ? false : null;
           const rcptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
-          await res.body?.cancel().catch(() => {});
-          if (rcptId && resolvedKeys.length > 0) {
-            const rcptRes = await boundedFetch(
-              fetchFn,
+          if (!rcptId || !resolvedKeys.length) {
+            checks.push({ ...proof, status: 'warn', detail: 'Missing receipt ID or signing keys' });
+          } else {
+            const { response: lookup, rawResponseBody } = await request(
               `${target.base}/v1/receipts/${encodeURIComponent(rcptId)}`,
-              { method: 'GET', headers: { Accept: 'application/json' } },
-              timeoutMs,
+              { headers: { Accept: 'application/json' } },
             );
-            if (rcptRes.ok) {
-              const rcptText = await readBoundedText(rcptRes);
-              const rawJson: unknown = rcptText ? JSON.parse(rcptText) : null;
-              const wrapped = z.object({ receipt: WiresealReceiptSchema }).safeParse(rawJson);
-              const candidate = wrapped.success
-                ? wrapped.data.receipt
-                : WiresealReceiptSchema.safeParse(rawJson).data;
-              if (candidate) {
-                let valid = false;
-                for (const k of resolvedKeys.filter((entry) => entry.kid === candidate.keyId)) {
-                  if (await verifyReceipt(candidate, k.key)) {
-                    valid = true;
-                    break;
-                  }
-                }
-                receiptVerified = valid;
-                if (candidate.zdrEnforced === false) {
-                  zdrPreserved = false;
-                }
-                checks.push({
-                  id: 'live-receipt',
-                  name: 'Live Ed25519 Receipt',
-                  status: valid ? 'pass' : 'fail',
-                  detail: valid
-                    ? 'Fresh signed Ed25519 receipt verified offline'
-                    : 'Fresh receipt signature verification failed',
-                });
-              }
+            if (!lookup.ok) {
+              checks.push({ ...proof, status: 'warn', detail: `Receipt lookup returned HTTP ${lookup.status}` });
             } else {
-              await rcptRes.body?.cancel().catch(() => {});
+              receiptVerified = false;
+              const raw = JSON.parse(rawResponseBody);
+              const candidate = WiresealReceiptSchema.safeParse(raw?.receipt ?? raw).data;
+              if (candidate && candidate.receiptId === rcptId && !candidate.stream &&
+                  candidate.requestSha256 === await sha256Hex(requestText) &&
+                  candidate.responseSha256 === await sha256Hex(text)) {
+                for (const { kid, key } of resolvedKeys) {
+                  if (kid !== candidate.keyId || !await verifyReceipt(candidate, key)) continue;
+                  receiptVerified = true;
+                  if (candidate.zdrEnforced === false) zdrPreserved = false;
+                  else if (zdrPreserved === null && candidate.zdrEnforced === true) zdrPreserved = true;
+                  break;
+                }
+              }
               checks.push({
-                id: 'live-receipt',
-                name: 'Live Ed25519 Receipt',
-                status: 'warn',
-                detail: `Receipt lookup returned HTTP ${rcptRes.status}`,
+                ...proof, status: receiptVerified ? 'pass' : 'fail',
+                detail: receiptVerified ? 'Verified receipt ID, signature and both body hashes'
+                  : 'Receipt did not verify against this request and response',
               });
             }
           }
-        } else if (res.status === 422) {
-          await res.body?.cancel().catch(() => {});
-          zdrPreserved = true;
           checks.push({
-            id: 'zdr-privacy',
-            name: ':zdr Privacy Preservation',
-            status: 'pass',
-            detail: 'Fail-closed HTTP 422 confirmed (no non-ZDR downgrade)',
-          });
-        } else {
-          await res.body?.cancel().catch(() => {});
-          checks.push({
-            id: 'live-protocol',
-            name: `Live ${primaryProto} Probe`,
-            status: 'fail',
-            detail: `Live ${primaryProto} probe returned HTTP ${res.status}`,
+            ...privacy, status: zdrPreserved === null ? 'warn' : zdrPreserved ? 'pass' : 'fail',
+            detail: zdrPreserved === null ? 'Missing enforcement evidence'
+              : zdrPreserved ? 'Gateway confirmed ZDR enforcement' : 'Gateway reported ZDR was not enforced',
           });
         }
       } catch {
-        checks.push({
-          id: 'live-protocol',
-          name: `Live ${primaryProto} Probe`,
-          status: 'fail',
-          detail: `Live ${primaryProto} probe failed or timed out`,
-        });
+        checks.push({ ...protocol, status: 'fail', detail: 'Live protocol or receipt probe failed or timed out' });
       }
 
-      // Live SSE streaming probe
+      const streaming = { id: 'streaming', name: 'SSE Streaming' };
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let response: Response | undefined;
       try {
-        const streamRes = await boundedFetch(
-          fetchFn,
-          `${target.base}${endpointPath}`,
-          {
-            method: 'POST',
-            headers: { ...authHeaders, Accept: 'text/event-stream' },
-            body: JSON.stringify({ ...reqBody, stream: true }),
-          },
-          timeoutMs,
-        );
-        const ct = (streamRes.headers.get('content-type') ?? '').toLowerCase();
-        await streamRes.body?.cancel().catch(() => {});
-        if (streamRes.ok && ct.includes('text/event-stream')) {
-          checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'pass',
-            detail: `HTTP ${streamRes.status} text/event-stream confirmed`,
-          });
-        } else if (streamRes.status === 422) {
-          checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'pass',
-            detail: 'Fail-closed HTTP 422 confirmed on streaming :zdr request',
-          });
+        const { signal } = controller;
+        response = await fetchStreamHeaders(fetchFn, url, {
+          method: 'POST', credentials: 'omit', headers: { ...authHeaders, Accept: 'text/event-stream' },
+          body: JSON.stringify({ ...reqBody, stream: true }),
+        }, signal);
+        const errorText = response.status === 422
+          ? (await readBoundedText(response, { signal, maxBytes: MAX_BODY_BYTES })).rawResponseBody : '';
+        if (zdrRefusal(response, errorText)) {
+          checks.push({ ...streaming, status: 'pass', detail: 'Streaming request failed closed (zdr_route_unavailable)' });
+        } else if (response.ok && response.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED) === 'false') {
+          zdrPreserved = false;
+          checks.push({ ...streaming, status: 'fail', detail: 'Streaming response reported ZDR was not enforced' });
         } else {
+          const sse = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase() === 'text/event-stream';
+          const ok = response.ok && sse && await validStream(response, primaryProto, signal);
           checks.push({
-            id: 'streaming',
-            name: 'SSE Streaming',
-            status: 'warn',
-            detail: `Streaming probe returned HTTP ${streamRes.status}`,
+            ...streaming, status: ok ? 'pass' : 'fail',
+            detail: ok ? 'Received protocol events' : `HTTP ${response.status} without a valid stream`,
           });
         }
       } catch {
-        checks.push({
-          id: 'streaming',
-          name: 'SSE Streaming',
-          status: 'warn',
-          detail: 'Streaming probe timed out or failed',
-        });
+        checks.push({ ...streaming, status: 'fail', detail: 'Streaming probe timed out or failed' });
+      } finally {
+        clearTimeout(timer);
+        if (response && !response.bodyUsed) void response.body?.cancel().catch(() => {});
       }
     }
   }

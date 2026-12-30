@@ -229,6 +229,19 @@ export function writeRoutingPrefs(
   }
 }
 
+/** Read keys scoped to this session, including the legacy plain tab value. */
+export function readChatTabSessionKey(owner: string | null): string | null {
+  try {
+    const raw = getSafeSessionStorage()?.getItem(CHAT_SESSION_KEY_STORAGE)?.trim();
+    if (!raw) return null;
+    if (!raw.startsWith('{')) return raw;
+    const saved = parseStoredObject(raw);
+    return saved?.owner === owner && typeof saved.key === 'string' ? saved.key.trim() || null : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Clears the opt-in tab-scoped Chat API key stored in `sessionStorage` on sign-out
  * or authenticated account switch.

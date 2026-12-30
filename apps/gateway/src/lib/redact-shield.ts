@@ -67,6 +67,7 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
+  readonly requires?: string;
   readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value' | 'json-env-value' | 'escaped-json-env-value';
 }
 
@@ -161,11 +162,13 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\\?\/\\?\/(?:\\\/|[^\s"'`<>\\])+/gi,
+    requires: ':',
     mode: 'url-trim',
   },
   {
     regex:
       /https?:\\?\/\\?\/(?=(?:[^\s"'\x60<>\\/?#@]|\\(?!["'\\/]))+@)(?:\\\/|[^\s"'\x60<>\\])+/gi,
+    requires: '@',
     mode: 'url-trim',
   },
   // Capture entire values before matching provider-specific substrings inside them.
@@ -176,12 +179,14 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /((?:\\?["']?(?:Proxy-)?Authorization\\?["']?[ \t]*:[ \t]*\\?["']?)Basic[ \t]+)[A-Za-z0-9+/=_-]{8,}/gi,
+    requires: ':',
     mode: 'value',
   },
   { regex: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, mode: 'value' },
   // Start only once per token, including on long runs of repeated JWT prefixes.
   {
     regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    requires: '.',
     mode: 'whole',
   },
   // Provider & platform API keys
@@ -218,16 +223,20 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /(["'])(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
+    requires: ':',
     mode: 'json-env-value',
   },
+  // Consume each escaped JSON quote or backslash as one unit so a quote
+  // inside the value cannot end the match early.
   // JSON-escaped object properties inside log strings (e.g. `\"DB_PASSWORD\": \"secret\"`).
   {
     regex:
-      /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!")){6,1024})\\"/gi,
+      /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!["\\])|\\\\(?:\\["\\]|[^"\\\r\n])){6,1024})\\"/gi,
+    requires: ':',
     mode: 'escaped-json-env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.
-  { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
+  { requires: '@', regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
 ];
 
 // Match across invisible formatting marks, but replace the original span so
@@ -305,9 +314,13 @@ class SecretScrubberState {
   private scrubCredentials(current: string, stripMarks: boolean): string {
     let view = visibleText(current, stripMarks);
     for (const rule of SECRET_RULES) {
+      if (rule.requires && !view.text.includes(rule.requires)) continue;
       let out = '';
       let cursor = 0;
-      for (const match of view.text.matchAll(rule.regex)) {
+      // This synchronous pass never yields. Reset the global pattern here
+      // instead of cloning every RegExp and iterator for each message.
+      rule.regex.lastIndex = 0;
+      for (let match = rule.regex.exec(view.text); match; match = rule.regex.exec(view.text)) {
         let start = match.index;
         let end = match.index + match[0].length;
         if (rule.mode === 'value') {
@@ -332,7 +345,6 @@ class SecretScrubberState {
             continue;
           }
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           const checkValue =
             !isQuoted && candidate.startsWith('[') && view.text[end] === ']'
               ? `${candidate}]`
@@ -349,7 +361,6 @@ class SecretScrubberState {
           end = match.index + match[0].length - 1;
           start = end - val.length;
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
         } else if (rule.mode === 'escaped-json-env-value') {
           const keySuffix = match[1]!;
@@ -358,7 +369,6 @@ class SecretScrubberState {
           end = match.index + match[0].length - 2;
           start = end - val.length;
           const candidate = view.text.slice(start, end);
-          if (candidate.includes(`${PLACEHOLDER_PREFIX}${this.nonce}_`)) continue;
           if (isIgnoredEnvSecretValue(candidate, keySuffix)) continue;
         } else if (rule.mode === 'url-trim') {
           while (end > start && '.,;)'.includes(view.text[end - 1]!)) end--;
@@ -466,8 +476,8 @@ function scrubJsonStringLeaf(
   if (parentKey && /^(image|image_url|url|file_?uri)$/i.test(parentKey) && /^https:\/\//i.test(value)) {
     return scrubMediaUrl(value, state);
   }
-  const scrubbed = state.scrubString(value);
-  if (parentKey && scrubbed === value) {
+  // A nested match can cover only part of a sensitive value. Classify the whole field first.
+  if (parentKey) {
     if (/^(?:proxy-)?authorization$/i.test(parentKey)) {
       const basicMatch = /^(Basic[ \t]+)([A-Za-z0-9+/=_-]{8,})$/i.exec(value);
       if (basicMatch) {
@@ -479,26 +489,7 @@ function scrubJsonStringLeaf(
       return state.register(value);
     }
   }
-  return scrubbed;
-}
-
-function scrubAllJsonStringLeaves(
-  value: unknown,
-  state: SecretScrubberState,
-  parentKey?: string,
-): unknown {
-  if (typeof value === 'string') {
-    return scrubJsonStringLeaf(value, parentKey, state);
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => scrubAllJsonStringLeaves(item, state));
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, scrubAllJsonStringLeaves(v, state, k)]),
-    );
-  }
-  return value;
+  return state.scrubString(value);
 }
 
 // Transform string values in-place so JSON numbers and whitespace never round-trip through JS.
@@ -507,17 +498,15 @@ function mapJsonStrings(
   transform: (value: string, key?: string) => string,
 ): string {
   JSON.parse(raw);
+  const arrayKeys: (string | undefined)[] = [];
   let pendingKey: string | undefined;
   return raw.replace(
     /"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\],]/g,
     (token, colon: string | undefined) => {
-      if (
-        token === '{' ||
-        token === '[' ||
-        token === '}' ||
-        token === ']' ||
-        token === ','
-      ) {
+      if (!token.startsWith('"')) {
+        // String array elements inherit the field. Object members always have their own key.
+        if (token === '[') arrayKeys.push(pendingKey ?? arrayKeys.at(-1));
+        if (token === ']') arrayKeys.pop();
         pendingKey = undefined;
         return token;
       }
@@ -526,7 +515,7 @@ function mapJsonStrings(
         return token;
       }
       const value = JSON.parse(token) as string;
-      const key = pendingKey;
+      const key = pendingKey ?? arrayKeys.at(-1);
       pendingKey = undefined;
       const mapped = transform(value, key);
       return mapped === value ? token : JSON.stringify(mapped);
@@ -608,7 +597,7 @@ export function redactNormalizedChatRequest(
               : {}),
             ...(tool.parameters !== undefined
               ? {
-                  parameters: scrubAllJsonStringLeaves(tool.parameters, state) as Record<
+                  parameters: scrubJsonValueRecursive(tool.parameters, state) as Record<
                     string,
                     unknown
                   >,
@@ -625,7 +614,7 @@ export function redactNormalizedChatRequest(
               : {}),
             ...(tool.function.parameters !== undefined
               ? {
-                  parameters: scrubAllJsonStringLeaves(tool.function.parameters, state) as Record<
+                  parameters: scrubJsonValueRecursive(tool.function.parameters, state) as Record<
                     string,
                     unknown
                   >,
@@ -637,7 +626,7 @@ export function redactNormalizedChatRequest(
     : undefined;
   const scrubbedResponseFormat =
     request.response_format !== undefined
-      ? (scrubAllJsonStringLeaves(request.response_format, state) as Record<string, unknown>)
+      ? (scrubJsonValueRecursive(request.response_format, state) as Record<string, unknown>)
       : undefined;
 
   return {
@@ -763,20 +752,20 @@ function shouldSkipJsonField(
 function scrubJsonValueRecursive(
   value: unknown,
   state: SecretScrubberState,
-  skipKeys: ReadonlySet<string>,
+  skipKeys?: ReadonlySet<string>,
   parentKey?: string,
 ): unknown {
   if (typeof value === 'string') {
     return scrubJsonStringLeaf(value, parentKey, state);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys));
+    return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys, parentKey));
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
         k,
-        shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys, k),
+        skipKeys && shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys, k),
       ]),
     );
   }
@@ -915,6 +904,7 @@ export function unmaskOpenAiCompletion(
         message: {
           ...msg,
           content: nextContent,
+          ...(typeof msg.refusal === 'string' ? { refusal: unmaskText(msg.refusal, map, nonce) } : {}),
           ...(nextReasoningContent !== undefined ? { reasoning_content: nextReasoningContent } : {}),
           ...(nextReasoning !== undefined ? { reasoning: nextReasoning } : {}),
           ...(msg.reasoning_details !== undefined
@@ -934,7 +924,8 @@ export function unmaskOpenAiCompletion(
  */
 export function findPartialPlaceholderTailLength(text: string, expectedNonce?: string): number {
   if (!text) return 0;
-  const startMin = Math.max(0, text.length - MAX_PARTIAL_TAIL_LEN);
+  const startMin = text.indexOf('_', Math.max(0, text.length - MAX_PARTIAL_TAIL_LEN));
+  if (startMin === -1) return 0;
   if (expectedNonce && expectedNonce.length === NONCE_HEX_LEN) {
     const scopedPrefix = `${PLACEHOLDER_PREFIX}${expectedNonce}_`;
     for (let i = startMin; i < text.length; i++) {
@@ -1075,7 +1066,7 @@ export function createUnmaskingTextStream(
 
 /**
  * OpenAI SSE TransformStream that unmasks `__WSL_SECRET_N__` placeholders even when split across
- * multiple SSE `data: {...}` delta chunks (in `delta.content`, `delta.reasoning_content`,
+ * multiple SSE `data: {...}` delta chunks (in `delta.content`, `delta.refusal`, `delta.reasoning_content`,
  * `delta.reasoning`, and `delta.tool_calls[].function.arguments`) using per-field lookahead buffers.
  */
 export function createUnmaskingOpenAiSseStream(
@@ -1096,10 +1087,9 @@ export function createUnmaskingOpenAiSseStream(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
 
+  const textFields = ['content', 'refusal', 'reasoning_content', 'reasoning'] as const;
   interface ChoiceUnmaskState {
-    readonly content: StreamingSecretUnmasker;
-    readonly reasoningContent: StreamingSecretUnmasker;
-    readonly reasoning: StreamingSecretUnmasker;
+    readonly text: Partial<Record<typeof textFields[number], StreamingSecretUnmasker>>;
     readonly legacyFnArgs: StreamingSecretUnmasker;
     readonly toolArgs: Map<number, StreamingSecretUnmasker>;
   }
@@ -1110,9 +1100,7 @@ export function createUnmaskingOpenAiSseStream(
     let state = choiceStates.get(choiceIdx);
     if (!state) {
       state = {
-        content: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
-        reasoningContent: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
-        reasoning: new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce }),
+        text: {},
         legacyFnArgs: new StreamingSecretUnmasker(map, {
           jsonEscapeReplacement: true,
           expectedNonce: sessionNonce,
@@ -1125,6 +1113,13 @@ export function createUnmaskingOpenAiSseStream(
   }
 
   const frameSplitter = new IncrementalSseFrameSplitter('normalize');
+  // Batch only complete frames already received in this read.
+  let output = '';
+  function flushOutput(controller: TransformStreamDefaultController<Uint8Array>) {
+    if (!output) return;
+    controller.enqueue(encoder.encode(output));
+    output = '';
+  }
   let lastMeta: { id: string; created: number; model: string } = {
     id: 'chatcmpl_unmask',
     created: Math.floor(Date.now() / 1000),
@@ -1146,16 +1141,18 @@ export function createUnmaskingOpenAiSseStream(
     return u;
   }
 
-  function flushPendingDeltas(controller: TransformStreamDefaultController<Uint8Array>): void {
+  function flushText(state: ChoiceUnmaskState, delta: Record<string, unknown>) {
+    for (const field of textFields) {
+      const tail = state.text[field]?.flush();
+      if (tail) delta[field] = (typeof delta[field] === 'string' ? delta[field] : '') + tail;
+    }
+  }
+
+  function flushPendingDeltas(): void {
     const flushedChoices: Array<Record<string, unknown>> = [];
     for (const [choiceIdx, state] of choiceStates.entries()) {
       const delta: Record<string, unknown> = {};
-      const c = state.content.flush();
-      if (c) delta.content = c;
-      const rc = state.reasoningContent.flush();
-      if (rc) delta.reasoning_content = rc;
-      const r = state.reasoning.flush();
-      if (r) delta.reasoning = r;
+      flushText(state, delta);
       const lfa = state.legacyFnArgs.flush();
       if (lfa) delta.function_call = { arguments: lfa };
 
@@ -1183,14 +1180,11 @@ export function createUnmaskingOpenAiSseStream(
         model: lastMeta.model,
         choices: flushedChoices,
       };
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(syntheticChunk)}\n\n`));
+      output += `data: ${JSON.stringify(syntheticChunk)}\n\n`;
     }
   }
 
-  function processFrame(
-    frame: string,
-    controller: TransformStreamDefaultController<Uint8Array>,
-  ): void {
+  function processFrame(frame: string): void {
     const lines = frame.split(/\r?\n/);
     const outLines: string[] = [];
 
@@ -1202,7 +1196,7 @@ export function createUnmaskingOpenAiSseStream(
       }
       const dataStr = trimmed.slice(5).trim();
       if (dataStr === '[DONE]') {
-        flushPendingDeltas(controller);
+        flushPendingDeltas();
         outLines.push('data: [DONE]');
         continue;
       }
@@ -1239,17 +1233,13 @@ export function createUnmaskingOpenAiSseStream(
         const delta = originalDelta ? { ...originalDelta } : null;
 
         if (delta) {
-          if (typeof delta.content === 'string') {
-            delta.content = state.content.push(delta.content);
-          }
-          if (typeof delta.reasoning_content === 'string') {
-            delta.reasoning_content = state.reasoningContent.push(delta.reasoning_content);
+          for (const field of textFields) {
+            if (typeof delta[field] !== 'string') continue;
+            const unmasker = state.text[field] ??= new StreamingSecretUnmasker(map, { expectedNonce: sessionNonce });
+            delta[field] = unmasker.push(delta[field]);
           }
           if (delta.reasoning_details !== undefined) {
             delta.reasoning_details = unmaskJsonValueRecursive(delta.reasoning_details, map, sessionNonce);
-          }
-          if (typeof delta.reasoning === 'string') {
-            delta.reasoning = state.reasoning.push(delta.reasoning);
           }
           if (delta.function_call && typeof delta.function_call === 'object') {
             const fc = { ...(delta.function_call as Record<string, unknown>) };
@@ -1275,9 +1265,6 @@ export function createUnmaskingOpenAiSseStream(
 
         if (finishReason !== null && finishReason !== undefined) {
           anyActiveOutput = true;
-          const flushedContent = state.content.flush();
-          const flushedReasoningContent = state.reasoningContent.flush();
-          const flushedReasoning = state.reasoning.flush();
           const flushedLegacyFnArgs = state.legacyFnArgs.flush();
           const flushedToolMap = new Map<number, string>();
           for (const [idx, u] of state.toolArgs.entries()) {
@@ -1286,15 +1273,7 @@ export function createUnmaskingOpenAiSseStream(
           }
 
           const effectiveDelta: Record<string, unknown> = delta ? { ...delta } : {};
-          if (flushedContent) {
-            effectiveDelta.content = `${typeof effectiveDelta.content === 'string' ? effectiveDelta.content : ''}${flushedContent}`;
-          }
-          if (flushedReasoningContent) {
-            effectiveDelta.reasoning_content = `${typeof effectiveDelta.reasoning_content === 'string' ? effectiveDelta.reasoning_content : ''}${flushedReasoningContent}`;
-          }
-          if (flushedReasoning) {
-            effectiveDelta.reasoning = `${typeof effectiveDelta.reasoning === 'string' ? effectiveDelta.reasoning : ''}${flushedReasoning}`;
-          }
+          flushText(state, effectiveDelta);
           if (flushedLegacyFnArgs) {
             const existingFc =
               effectiveDelta.function_call && typeof effectiveDelta.function_call === 'object'
@@ -1331,7 +1310,7 @@ export function createUnmaskingOpenAiSseStream(
             : choice;
         }
 
-        // Suppress only text the unmasker actually buffered. Refusals, logprobs
+        // Suppress only text the unmasker actually buffered. Logprobs
         // and any future metadata must pass through even while text is held.
         const fields = delta ? Object.keys(delta) : [];
         const isEmptyHeldDelta =
@@ -1350,7 +1329,7 @@ export function createUnmaskingOpenAiSseStream(
     }
 
     if (outLines.length > 0) {
-      controller.enqueue(encoder.encode(`${outLines.join('\n')}\n\n`));
+      output += outLines.join('\n') + '\n\n';
     }
   }
 
@@ -1359,16 +1338,19 @@ export function createUnmaskingOpenAiSseStream(
       const frames = frameSplitter.push(decoder.decode(chunk, { stream: true }));
       for (const { frame } of frames) {
         if (frame.trim().length > 0) {
-          processFrame(frame, controller);
+          processFrame(frame);
+          if (output.length >= 16_384) flushOutput(controller);
         }
       }
+      flushOutput(controller);
     },
     flush(controller) {
       const remaining = frameSplitter.flush() + decoder.decode();
       if (remaining.trim().length > 0) {
-        processFrame(remaining, controller);
+        processFrame(remaining);
       }
-      flushPendingDeltas(controller);
+      flushPendingDeltas();
+      flushOutput(controller);
     },
   });
 

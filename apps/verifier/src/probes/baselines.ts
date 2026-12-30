@@ -2,10 +2,9 @@
 import type { Schema } from '@cfworker/json-schema';
 import {
   areModelDateTagsCompatible,
-  normalizeModelVersionSeparators,
   normalizeTokenDistribution,
   parseModelRevision,
-  tokenizeModelSlugPreservingVersions,
+  matchesModelRevisionBase,
   type ProbeTrack,
 } from '@wireseal/shared';
 import type {
@@ -488,74 +487,7 @@ export const STABILITY_GAP_PAIRS: readonly StabilityGapPair[] = [
   },
 ];
 
-const PARAM_SIZE_TOKEN_REGEX = /\b\d+b\b/g;
 const CLUSTER_ROUTING_PREFIX_REGEX = /^(?:[a-z]\d{1,3}|fw|cf|or|nv)-/;
-const SINGLE_PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
-const HARMLESS_EXTRA_TAG_REGEX =
-  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|00[1-9])$/;
-
-function extractParamSizeTokens(slug: string): string[] {
-  return slug.match(PARAM_SIZE_TOKEN_REGEX) ?? [];
-}
-
-function matchesBenignTokenOrderAndSize(reqBase: string, servedBase: string): boolean {
-  const reqTokens = tokenizeModelSlugPreservingVersions(reqBase);
-  const servedTokens = tokenizeModelSlugPreservingVersions(servedBase);
-  if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
-  if (reqTokens[0] !== servedTokens[0]) return false;
-
-  const servedCounts = new Map<string, number>();
-  for (const tok of servedTokens) {
-    servedCounts.set(tok, (servedCounts.get(tok) ?? 0) + 1);
-  }
-  for (const tok of reqTokens) {
-    const remaining = servedCounts.get(tok) ?? 0;
-    if (remaining <= 0) return false;
-    servedCounts.set(tok, remaining - 1);
-  }
-
-  const reqHasParamSize = reqTokens.some((tok) => SINGLE_PARAM_SIZE_TOKEN_REGEX.test(tok));
-  for (const [extraTok, count] of servedCounts.entries()) {
-    if (count <= 0) continue;
-    if (!HARMLESS_EXTRA_TAG_REGEX.test(extraTok)) return false;
-    if (reqHasParamSize && SINGLE_PARAM_SIZE_TOKEN_REGEX.test(extraTok)) return false;
-  }
-
-  return true;
-}
-
-function matchesWithOptionalHarmlessSuffix(reqBase: string, servedBase: string): boolean {
-  if (reqBase === servedBase) {
-    return true;
-  }
-  if (matchesBenignTokenOrderAndSize(reqBase, servedBase)) {
-    return true;
-  }
-
-  // Allow ONLY explicitly harmless version/checkpoint/instruct/quant/architecture-size
-  // suffix tokens on the exact requested basename — NEVER arbitrary extensions like
-  // `.1` or `-pro` (so `step-5-preview` rejects `step-5.1` and `step-5-pro`)!
-  if (servedBase.startsWith(`${reqBase}-`)) {
-    const suffixRaw = servedBase.slice(reqBase.length + 1);
-    const suffixWithoutDates = suffixRaw.replace(
-      /(?:^|[-_])(?:20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(?=$|[-_])/g,
-      '',
-    );
-    const suffixTokens = suffixWithoutDates.split(/[-_]+/).filter(Boolean);
-    const reqHasParamSize = extractParamSizeTokens(reqBase).length > 0;
-    for (const tok of suffixTokens) {
-      if (!HARMLESS_EXTRA_TAG_REGEX.test(tok) && tok !== 'free') {
-        return false;
-      }
-      if (reqHasParamSize && SINGLE_PARAM_SIZE_TOKEN_REGEX.test(tok)) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  return false;
-}
 
 /**
  * Normalizes upstream model identifiers across providers so legitimate prefix/tag
@@ -592,38 +524,12 @@ export function detectSilentModelFallback(
   // Allow provider namespace prefix differences on exact basename (e.g. `meta-llama/llama-4-scout` vs `meta/llama-4-scout`)
   const reqRawBase = reqNorm.split('/').pop() ?? reqNorm;
   const servedRawBase = servedNorm.split('/').pop() ?? servedNorm;
-  const reqBase = normalizeModelVersionSeparators(reqRawBase);
-  const servedBase = normalizeModelVersionSeparators(servedRawBase);
-  if (matchesWithOptionalHarmlessSuffix(reqBase, servedBase)) {
-    return false;
-  }
+  const requested = parseModelRevision(reqRawBase);
+  const served = parseModelRevision(servedRawBase);
+  if (!areModelDateTagsCompatible(requested.date, served.date)) return true;
+  if (matchesModelRevisionBase(requested.base, served.base)) return false;
 
-  const reqParsed = parseModelRevision(reqRawBase);
-  const servedParsed = parseModelRevision(servedRawBase);
-  if (
-    areModelDateTagsCompatible(reqParsed.date, servedParsed.date) &&
-    matchesWithOptionalHarmlessSuffix(reqParsed.base, servedParsed.base)
-  ) {
-    return false;
-  }
-
-  // Allow benign short alphanumeric GPU/cluster routing prefixes (e.g. `B10-GLM-5.3` -> `glm-5.3`)
-  // ONLY when stripping that prefix matches the exact requested model slug (never strips family names).
-  if (CLUSTER_ROUTING_PREFIX_REGEX.test(servedBase)) {
-    const servedWithoutCluster = servedBase.replace(CLUSTER_ROUTING_PREFIX_REGEX, '');
-    if (servedWithoutCluster.length > 0) {
-      if (matchesWithOptionalHarmlessSuffix(reqBase, servedWithoutCluster)) {
-        return false;
-      }
-      const servedClusterParsed = parseModelRevision(servedWithoutCluster);
-      if (
-        areModelDateTagsCompatible(reqParsed.date, servedClusterParsed.date) &&
-        matchesWithOptionalHarmlessSuffix(reqParsed.base, servedClusterParsed.base)
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  // Strip at most one known host prefix, preserving the already checked snapshot.
+  const unprefixed = served.base.replace(CLUSTER_ROUTING_PREFIX_REGEX, '');
+  return unprefixed === served.base || !matchesModelRevisionBase(requested.base, unprefixed);
 }

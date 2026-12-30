@@ -503,7 +503,7 @@ export async function appendReceiptsBatchToMerkleLog(
   if (options.receipts.length === 0 && committedTreeSize <= checkpointTreeSize) {
     return {
       appendedCount: 0,
-      treeSize: committedTreeSize,
+      treeSize: checkpointTreeSize,
       rootHashBase64: existingCheckpoint?.rootHashBase64 ?? null,
       checkpoint: existingCheckpoint,
       updates: [],

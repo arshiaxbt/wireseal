@@ -3,7 +3,7 @@ import {
   areModelDateTagsCompatible,
   normalizeModelVersionSeparators,
   parseModelRevision,
-  tokenizeModelSlugPreservingVersions,
+  matchesModelRevisionBase,
   type ToolCallSafety,
   type UpstreamProviderId,
   type WiresealErrorContext,
@@ -233,41 +233,6 @@ const KNOWN_UPSTREAM_MODEL_ALIASES: Readonly<Record<string, ReadonlySet<string>>
     'private/nvidia/nemotron-3.5-super-120b-a12b',
   ]),
 };
-const PARAM_SIZE_TOKEN_REGEX = /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b)$/;
-const HARMLESS_EXTRA_TAG_REGEX =
-  /^(?:\d+(?:\.\d+)?b|a\d+(?:\.\d+)?b|e\d+b|instruct|it|fp8|bf16|fp16|latest|preview|20\d{2}-?\d{2}-?\d{2}|(?:2\d|3\d)(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])|00[1-9])$/;
-
-/**
- * Matches benign token reorderings + explicit architecture size suffixes on multi-token slugs
- * (e.g. `nvidia/nemotron-3.5-lightning` vs `FW-Nemotron-Lightning-3.5-30B-A3B`) while strictly
- * requiring the exact same leading model family, 100% inclusion of all requested tokens, zero
- * conflicting size tokens, and zero added tier/downgrade tokens.
- */
-function matchesBenignTokenOrderAndSize(reqSlug: string, servedSlug: string): boolean {
-  const reqTokens = tokenizeModelSlugPreservingVersions(reqSlug);
-  const servedTokens = tokenizeModelSlugPreservingVersions(servedSlug);
-  if (reqTokens.length < 3 || servedTokens.length < reqTokens.length) return false;
-  if (reqTokens[0] !== servedTokens[0]) return false;
-
-  const servedCounts = new Map<string, number>();
-  for (const tok of servedTokens) {
-    servedCounts.set(tok, (servedCounts.get(tok) ?? 0) + 1);
-  }
-  for (const tok of reqTokens) {
-    const remaining = servedCounts.get(tok) ?? 0;
-    if (remaining <= 0) return false;
-    servedCounts.set(tok, remaining - 1);
-  }
-
-  const reqHasParamSize = reqTokens.some((tok) => PARAM_SIZE_TOKEN_REGEX.test(tok));
-  for (const [extraTok, count] of servedCounts.entries()) {
-    if (count <= 0) continue;
-    if (!HARMLESS_EXTRA_TAG_REGEX.test(extraTok)) return false;
-    if (reqHasParamSize && PARAM_SIZE_TOKEN_REGEX.test(extraTok)) return false;
-  }
-
-  return true;
-}
 
 /**
  * Detects genuine upstream silent model substitution ("bait-and-switch") while avoiding
@@ -289,85 +254,29 @@ export function detectSilentModelSwap(
 
   const retSlug = normalizeModelBaseSlug(returnedRawModel);
   if (!retSlug) return false;
-  const retNorm = normalizeModelVersionSeparators(retSlug);
-  const retParsed = parseModelRevision(retSlug);
-  const retClusterRemainder = CLUSTER_ROUTING_PREFIX_REGEX.test(retNorm)
-    ? retNorm.replace(CLUSTER_ROUTING_PREFIX_REGEX, '')
-    : null;
-  const retClusterParsed =
-    retClusterRemainder && retClusterRemainder.length > 0
-      ? parseModelRevision(retClusterRemainder)
-      : null;
+  const reqSlug = normalizeModelBaseSlug(requestedUpstreamModelId);
+  // An exact upstream echo wins even if the catalog uses a different date (e.g. Gonka).
+  if (reqSlug === retSlug ||
+    normalizeModelVersionSeparators(reqSlug) === normalizeModelVersionSeparators(retSlug)) return false;
 
-  const reqRawLower = requestedUpstreamModelId.trim().toLowerCase();
-  const retRawLower = returnedRawModel.trim().toLowerCase();
-  if (KNOWN_UPSTREAM_MODEL_ALIASES[reqRawLower]?.has(retRawLower)) {
-    return false;
-  }
+  const aliases = KNOWN_UPSTREAM_MODEL_ALIASES[requestedUpstreamModelId.trim().toLowerCase()];
+  if (aliases?.has(returnedRawModel.trim().toLowerCase())) return false;
 
-  const reqUpstreamSlug = normalizeModelBaseSlug(requestedUpstreamModelId);
-  if (reqUpstreamSlug) {
-    const reqUpstreamNorm = normalizeModelVersionSeparators(reqUpstreamSlug);
-    const reqUpstreamParsed = parseModelRevision(reqUpstreamSlug);
-    // Exact upstream model echo must never be flagged as a swap simply because the
-    // canonical Wireseal catalog slug carries a different snapshot date tag (e.g. Gonka
-    // faithfully returning `deepseek-ai/DeepSeek-V4-Flash-0731` for canonical `1017`).
-    if (
-      retNorm === reqUpstreamNorm &&
-      areModelDateTagsCompatible(reqUpstreamParsed.date, retParsed.date)
-    ) {
-      return false;
-    }
-  }
+  const served = parseModelRevision(retSlug);
+  const upstream = reqSlug ? parseModelRevision(reqSlug) : null;
+  const canonicalSlug = canonicalModelId ? normalizeModelBaseSlug(canonicalModelId) : '';
+  const canonical = canonicalSlug && canonicalSlug !== reqSlug ? parseModelRevision(canonicalSlug) : null;
 
-  const candidates = [requestedUpstreamModelId];
-  if (canonicalModelId && canonicalModelId !== requestedUpstreamModelId) {
-    candidates.push(canonicalModelId);
-  }
+  // An undated alias cannot override an explicit date on either requested identifier.
+  if ((upstream && !areModelDateTagsCompatible(upstream.date, served.date)) ||
+      (canonical && !areModelDateTagsCompatible(canonical.date, served.date))) return true;
 
-  const parsedCandidates = candidates
-    .map((candidate) => {
-      const reqSlug = normalizeModelBaseSlug(candidate);
-      if (!reqSlug) return null;
-      return {
-        reqNorm: normalizeModelVersionSeparators(reqSlug),
-        reqParsed: parseModelRevision(reqSlug),
-      };
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-
-  // Enforce explicit date constraints from BOTH upstream and canonical identities so an
-  // undated upstream alias (e.g. `deepseek-v4.1-flash:free`) cannot mask a conflicting
-  // checkpoint returned for a dated canonical model (e.g. `deepseek/deepseek-v4.1-flash-1214`).
-  const explicitCandidateDates = parsedCandidates
-    .map((entry) => entry.reqParsed.date)
-    .filter((date): date is NonNullable<typeof date> => date !== null);
-  const satisfiesExplicitDates = (servedDate: typeof retParsed.date): boolean =>
-    explicitCandidateDates.every((reqDate) => areModelDateTagsCompatible(reqDate, servedDate));
-
-  for (const { reqNorm, reqParsed } of parsedCandidates) {
-    if (retNorm === reqNorm && satisfiesExplicitDates(retParsed.date)) return false;
-
-    if (satisfiesExplicitDates(retParsed.date)) {
-      if (retParsed.base === reqParsed.base) return false;
-      if (matchesBenignTokenOrderAndSize(reqParsed.base, retParsed.base)) return false;
-    }
-
-    // Strip benign GPU/host cluster routing prefixes (e.g., `B10-GLM-5.3` -> `glm-5.3`,
-    // `FW-Nemotron-Lightning-3.5-30B-A3B` -> `nemotron-lightning-3.5-30b-a3b`) ONLY when
-    // the stripped remainder matches the requested slug; never strips model family names.
-    if (retClusterRemainder && retClusterParsed) {
-      if (retClusterRemainder === reqNorm && satisfiesExplicitDates(retClusterParsed.date)) {
-        return false;
-      }
-      if (satisfiesExplicitDates(retClusterParsed.date)) {
-        if (retClusterParsed.base === reqParsed.base) return false;
-        if (matchesBenignTokenOrderAndSize(reqParsed.base, retClusterParsed.base)) return false;
-      }
-    }
-  }
-
-  return true;
+  const matches = (base: string) =>
+    (upstream && matchesModelRevisionBase(upstream.base, base)) ||
+    (canonical && matchesModelRevisionBase(canonical.base, base));
+  if (matches(served.base)) return false;
+  const unprefixed = served.base.replace(CLUSTER_ROUTING_PREFIX_REGEX, '');
+  return unprefixed === served.base || !matches(unprefixed);
 }
 
 /**
@@ -676,13 +585,24 @@ export function createSafeEgressOpenAiSseStream(options: {
 
   type Controller = ReadableStreamDefaultController<Uint8Array>;
 
+  // A validated tool can release hundreds of fragments in one pull. Combine
+  // those writes, but never wait for the next upstream read to flush output.
+  let output = '';
+  function flushOutput(controller: Controller) {
+    if (!output) return;
+    controller.enqueue(encoder.encode(output));
+    output = '';
+  }
+
   function emit(controller: Controller, frame: string) {
     emitted = true;
-    controller.enqueue(encoder.encode(frame + '\n\n'));
+    output += frame + '\n\n';
+    if (output.length >= 16_384) flushOutput(controller);
   }
 
   function emitPayload(controller: Controller, fields: string[], payload: OpenAiSsePayload) {
-    emit(controller, [...fields, 'data: ' + JSON.stringify(payload)].join('\n'));
+    const data = 'data: ' + JSON.stringify(payload);
+    emit(controller, fields.length ? fields.join('\n') + '\n' + data : data);
   }
 
   function errorFrame(controller: Controller, error: OpenAiSsePayload['error']) {
@@ -956,6 +876,7 @@ export function createSafeEgressOpenAiSseStream(options: {
 
   function close(controller: Controller, eof = false) {
     terminal = true;
+    flushOutput(controller);
     // Do not wait on cancellation or another pull to resolve signing metadata.
     finalizeReport();
     if (!eof) void reader.cancel().catch(() => {});
@@ -1000,6 +921,7 @@ export function createSafeEgressOpenAiSseStream(options: {
               return;
             }
           }
+          flushOutput(controller);
         }
       } catch (err) {
         if (cancelled) return;

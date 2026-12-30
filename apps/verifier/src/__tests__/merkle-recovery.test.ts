@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { R2ReceiptStore, type R2BucketLike } from '@wireseal/db';
+import { D1ReceiptStore, R2ReceiptStore, type R2BucketLike } from '@wireseal/db';
 import {
   base64ToBytes,
   bytesToHex,
@@ -84,6 +84,50 @@ function recoveryBucket(interrupt: () => boolean = () => false): R2BucketLike {
 }
 
 describe('F-16 C2SP Merkle Crash Recovery & Recursive Level >= 1 Partial Tile Reconstruction', () => {
+  it.each(['d1', 'r2'])('recovers once across consecutive tile, checkpoint and marking failures on %s', async driver => {
+    const bucket = recoveryBucket();
+    const { d1 } = createTestD1ReceiptStore();
+    const open = () => driver === 'd1' ? new D1ReceiptStore(d1) : new R2ReceiptStore(bucket);
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const receipts = await Promise.all([0, 1, 2, 3].map(i => makeSignedTestReceipt(signingKeys, i)));
+    const options = { env: { ENVIRONMENT: 'test' } as const, signingKeys, nowMs: Date.parse(receipts[3]!.issuedAt) };
+    for (const receipt of receipts) await open().putReceipt(receipt);
+
+    for (const phase of ['putTilesBatch', 'putCheckpoint', 'markReceiptsMerklized'] as const) {
+      const store = open();
+      vi.spyOn(store, phase).mockRejectedValueOnce(new Error(phase));
+      await expect(runBatchCompaction({ ...options, store })).rejects.toThrow(phase);
+      expect(await open().getTreeSize()).toBe(receipts.length);
+      expect((await open().getCheckpoint())?.treeSize ?? 0).toBe(phase === 'markReceiptsMerklized' ? receipts.length : 0);
+    }
+
+    const store = open();
+    const read = vi.spyOn(bucket, 'get');
+    expect(await store.listUnmerklizedReceipts(4)).toEqual([]);
+    if (driver === 'r2') expect(read.mock.calls.filter(([key]) => key === 'meta/tree-state.json')).toHaveLength(1);
+    for (const [i, receipt] of receipts.entries()) {
+      expect((await store.getReceipt(receipt.receiptId))?.merkleIndex).toBe(i);
+    }
+    const fresh = await makeSignedTestReceipt(signingKeys, 4);
+    await store.putReceipt(fresh);
+    const result = await runBatchCompaction({ ...options, store: open() });
+    expect(result).toMatchObject({ treeSize: 5, receiptsCompacted: 1 });
+    expect((await verifyCheckpoint(result.checkpoint!.note, signingKeys.publicKey, DEFAULT_TLOG_ORIGIN)).valid).toBe(true);
+    expect((await runBatchCompaction({ ...options, store: open() })).receiptsCompacted).toBe(0);
+  });
+
+  it.each(['batch', 'cron'])('reports the signed tree size when the checkpoint read wins a race in %s', async path => {
+    const { store } = createTestD1ReceiptStore();
+    const signingKeys = { ...(await createTestEd25519Fixture()), ephemeral: false };
+    const receipt = await makeSignedTestReceipt(signingKeys, 1);
+    const { checkpoint } = await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [receipt] });
+    vi.spyOn(store, 'getTreeSize').mockResolvedValueOnce(0);
+    const result = path === 'batch'
+      ? await appendReceiptsBatchToMerkleLog({ store, signingKeys, receipts: [] })
+      : await runBatchCompaction({ store, signingKeys, env: { ENVIRONMENT: 'test' } });
+    expect(result).toMatchObject({ treeSize: 1, checkpoint });
+  });
+
   it('lets a new origin catch up in bounded ticks without moving the latest pointer backwards', async () => {
     const bucket = recoveryBucket();
     const store = new R2ReceiptStore(bucket);

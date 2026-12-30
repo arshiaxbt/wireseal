@@ -89,6 +89,7 @@ import {
 import {
   ClientAbortedError,
   extractCachedReadTokens,
+  isTokenCount,
   quotaTokenCount,
   isToolSearchToolType,
   SecurityPolicyError,
@@ -737,7 +738,7 @@ function openAiCompletionToResponsesPayload(
     usage: {
       input_tokens: inputTokens,
       output_tokens: outputTokens,
-      total_tokens: completion.usage?.total_tokens ?? inputTokens + outputTokens,
+      total_tokens: Math.max(completion.usage?.total_tokens ?? 0, inputTokens + outputTokens),
       ...(cachedTokens > 0 ? { input_tokens_details: { cached_tokens: cachedTokens } } : {}),
     },
   };
@@ -804,6 +805,7 @@ function createOpenAiToResponsesSseStream(
   let fullText = '';
   let inputTokens = 0;
   let outputTokens = 0;
+  let totalTokens = 0;
   let cachedTokens = 0;
   let lastFinishReason: string | null = null;
   const reasoningItemId = `rs_${responseId.slice(5)}`;
@@ -1058,7 +1060,7 @@ function createOpenAiToResponsesSseStream(
         usage: {
           input_tokens: inputTokens,
           output_tokens: outputTokens,
-          total_tokens: inputTokens + outputTokens,
+          total_tokens: Math.max(totalTokens, inputTokens + outputTokens),
           input_tokens_details: { cached_tokens: cachedTokens },
         },
       },
@@ -1082,10 +1084,10 @@ function createOpenAiToResponsesSseStream(
 
     if (chunk.usage) {
       cachedTokens = Math.max(cachedTokens, extractCachedReadTokens(chunk.usage));
-      if (typeof chunk.usage.prompt_tokens === 'number') inputTokens = chunk.usage.prompt_tokens;
-      if (typeof chunk.usage.completion_tokens === 'number') {
-        outputTokens = chunk.usage.completion_tokens;
-      }
+      const { prompt_tokens, completion_tokens, total_tokens } = chunk.usage;
+      if (isTokenCount(prompt_tokens) && prompt_tokens) inputTokens = prompt_tokens;
+      if (isTokenCount(completion_tokens) && completion_tokens) outputTokens = completion_tokens;
+      if (isTokenCount(total_tokens) && total_tokens) totalTokens = total_tokens;
     }
 
     ensureCreated(controller);

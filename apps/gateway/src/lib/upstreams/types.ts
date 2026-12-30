@@ -126,6 +126,10 @@ export interface OpenAiUsage {
   readonly cache_creation_input_tokens?: number;
 }
 
+export function isJsonResponse(response: Response): boolean {
+  return /^application\/(?:[^;\s/]+\+)?json\s*(?:;|$)/i.test(response.headers.get('content-type') ?? '');
+}
+
 export function isTokenCount(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 }
@@ -164,7 +168,9 @@ export function quotaTokenCount(
   requestAndResponseSize: number,
 ): number {
   const split = (prompt ?? 0) + (completion ?? 0);
-  if (isTokenCount(total) && total > 0 && (prompt === null || completion === null || !split)) return total;
+  if (isTokenCount(total) && total > 0 && (!prompt || !completion)) {
+    return isTokenCount(split) ? Math.max(total, split) : total;
+  }
   if (isTokenCount(split) && split > 0) return split;
   return Math.max(1, Math.ceil(requestAndResponseSize / 4));
 }

@@ -1318,6 +1318,19 @@ describe('Gemini reply integrity', () => {
     expect(result.text.match(/\[DONE\]/g)).toHaveLength(1);
   });
 
+  it('preserves ordered Google batches including terminal usage and stops on a batched error', async () => {
+    const result = await streamed(event([candidate('first'), {
+      ...candidate('second', 'STOP'), modelVersion: name, usageMetadata: { candidatesTokenCount: 2 },
+    }]));
+    expect(result.text).toContain('"content":"second"');
+    expect(result.text).toContain('"completion_tokens":2');
+    expect(result.meta.upstreamModelReturned).toBe(name);
+    expect(result.meta.midStreamErrorStatus).toBeUndefined();
+    const error = await streamed(event([candidate('first'), { error: { code: 429 } }, candidate('late', 'STOP')]));
+    expect(error.meta.midStreamErrorStatus).toBe(429);
+    expect(error.text).not.toContain('late');
+  });
+
   it('prefers the observed modelVersion even when only the last event has it', async () => {
     const result = await streamed(event(candidate('start')) + event({
       ...candidate('end', 'STOP'), modelVersion: 'gemini-2.5-pro',

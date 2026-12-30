@@ -86,6 +86,7 @@ import {
   acquireQuotaLease,
   DEFAULT_LEASE_TTL_MS,
   getUserDailyTelemetry,
+  QuotaCoordinatorUnavailableError,
   releaseQuotaAndRecordCall,
   releaseQuotaLease,
 } from '../lib/quota-do.js';
@@ -3133,7 +3134,11 @@ async function dispatchSingleJsonRpc(
   const headerMismatch = validateStatelessMcpRequestHeaders(c, request);
   if (headerMismatch) return headerMismatch;
   const { id, method, params } = request;
-  const res = await dispatchSingleJsonRpcInner(c, { id, method, params }, preAuthenticatedPrincipal);
+  const res = await dispatchSingleJsonRpcInner(c, { id, method, params }, preAuthenticatedPrincipal)
+    .catch(err => {
+      if (!(err instanceof QuotaCoordinatorUnavailableError)) throw err;
+      return mcpToolErrorResult(id, err.message, { code: err.code, status: 503, retry_after: 1 });
+    });
   return attachStatelessMcpResponseHeaders(c, request, res);
 }
 

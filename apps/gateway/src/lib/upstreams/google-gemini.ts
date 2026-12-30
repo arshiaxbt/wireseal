@@ -11,6 +11,7 @@ import {
   ERROR_BODY_READ_TIMEOUT_MS,
   extractUpstreamRequestId,
   fetchUpstreamHeaders,
+  isJsonResponse,
   isNormalizedFunctionTool,
   MAX_UPSTREAM_ERROR_BODY_BYTES,
   MAX_UPSTREAM_RESPONSE_BYTES,
@@ -1618,9 +1619,8 @@ function geminiSseToOpenAiSseStream(
 
   const processPayload = (rawParsed: unknown, controller: Controller): void => {
     try {
-      const unwrapped = Array.isArray(rawParsed) ? rawParsed[0] : rawParsed;
-      if (!isPlainRecord(unwrapped)) return invalid(controller);
-      const parsed = unwrapped as GeminiResponsePayload;
+      if (!isPlainRecord(rawParsed)) return invalid(controller);
+      const parsed = rawParsed as GeminiResponsePayload;
 
       // Surface mid-stream Google error frames cleanly instead of swallowing them
       if (parsed.error && typeof parsed.error === 'object') {
@@ -1756,15 +1756,20 @@ function geminiSseToOpenAiSseStream(
       if (data === '[DONE]') return stop(controller, 'data: [DONE]\n\n');
       if (payload) processPayload(payload, controller);
       else {
-        // Some Google transports wrap each response in an array.
+        // A transport batch can carry several deltas and a final usage event.
         let raw: unknown;
         try { raw = JSON.parse(data); } catch { return invalid(controller); }
-        processPayload(raw, controller);
+        if (!Array.isArray(raw) || !raw.length) return invalid(controller);
+        for (const item of raw) {
+          processPayload(item, controller);
+          if (ended) return;
+        }
       }
     }
   }
 
   const transform = new TransformStream<Uint8Array, Uint8Array>({
+    cancel: settleRawModel,
     transform(chunk, controller) {
       for (const { frame } of splitter.push(decoder.decode(chunk, { stream: true }))) {
         processFrame(frame, controller);
@@ -1994,7 +1999,10 @@ export async function invokeGoogleGemini(
 
   const nowSec = Math.floor(options.nowMs / 1000);
 
-  if (options.request.stream) {
+  // The streaming endpoint can return a JSON error under HTTP 200. Apply
+  // the same classification as a non-streaming response with error limits.
+  const jsonForStream = options.request.stream && isJsonResponse(response);
+  if (options.request.stream && !jsonForStream) {
     if (!response.body) {
       throw new UpstreamHttpError({
         status: 502,
@@ -2038,10 +2046,12 @@ export async function invokeGoogleGemini(
   try {
     const rawText = await readResponseTextWithCap(
       response,
-      MAX_UPSTREAM_RESPONSE_BYTES,
+      jsonForStream ? MAX_UPSTREAM_ERROR_BODY_BYTES : MAX_UPSTREAM_RESPONSE_BYTES,
       'google-ai-studio',
       {
-        timeoutMs: withinUpstreamDeadline(Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs), options),
+        timeoutMs: withinUpstreamDeadline(jsonForStream
+          ? ERROR_BODY_READ_TIMEOUT_MS
+          : Math.max(DEFAULT_UPSTREAM_BODY_READ_TIMEOUT_MS, ttfbTimeoutMs), options),
         signal: options.signal,
       },
     );
@@ -2099,7 +2109,7 @@ export async function invokeGoogleGemini(
     });
   }
 
-  if (!validateGeminiCandidate(json, false)) {
+  if (jsonForStream || !validateGeminiCandidate(json, false)) {
     throw new UpstreamHttpError({
       status: 502,
       provider: 'google-ai-studio',

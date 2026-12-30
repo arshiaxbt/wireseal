@@ -309,6 +309,7 @@ export const de: Messages = {
     subtitleTemplate:
       'Ein kostenloser Key für {models} verifizierte Modelle bei {providers} Anbietern.',
     signOut: 'Abmelden',
+    signOutFailed: 'Abmeldung nicht bestätigt. Bitte erneut versuchen.',
     instantFreeKey: 'Hol dir deinen kostenlosen API-Key',
     activeKeys: 'Aktive Keys',
     createKey: 'Wireseal-Key erstellen',

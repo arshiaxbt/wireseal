@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { IncrementalSseFrameSplitter } from '../lib/sse-frame-splitter.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
+import { createUnmaskingOpenAiSseStream, redactUnknownJsonValue } from '../lib/redact-shield.js';
 import { applyStopSequencesToSseStream } from '../lib/upstreams/stop-sequences.js';
 import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
 import { seededInt } from './seeded.js';
@@ -114,6 +115,61 @@ describe('SSE line endings', () => {
 });
 
 describe('SSE replay and tool safety independent of byte chunking', () => {
+  it('unmasks a burst of parallel tool arguments without generating a write for every fragment', async () => {
+    const config = { password: '冬の街-αβ-一番', client_secret: '冬の街-αβ-二番' };
+    const { value, session } = redactUnknownJsonValue(config);
+    const start = tool('lookup', '{"city":"') + tool('lookup', '{"city":"', 1);
+    const end = tool(undefined, '"}') + tool(undefined, '"}', 1) + done;
+    const fill = tool(undefined, '京').repeat(300);
+    const wire = start + fill + tool(undefined, value.password.slice(0, 7))
+      + tool(undefined, value.client_secret, 1) + tool(undefined, value.password.slice(7)) + end;
+    const reader = createUnmaskingOpenAiSseStream(chunks(wire, -1), session).getReader();
+    const parts: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      parts.push(new TextDecoder().decode(next.value));
+    }
+    expect(parts.join('')).toBe(start + fill + tool(undefined, '') + tool(undefined, config.client_secret, 1)
+      + tool(undefined, config.password) + end);
+    expect(parts.length).toBeLessThan(8);
+    expect(parts.length).toBeGreaterThan(1);
+  });
+
+  it('releases validated tool fragments in bounded batches without changing their order', async () => {
+    const body = tool('lookup', '{"city":"') + tool(undefined, '京').repeat(500) + tool(undefined, '"}') + done;
+    const guard = createSafeEgressOpenAiSseStream({
+      source: chunks(body, -1), declaredTools: new Set(['lookup']), receiptId: 'fixture',
+      upstreamModelRequested: 'test', canonicalModelId: 'test',
+    });
+    const reader = guard.readable.getReader();
+    const parts: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      parts.push(new TextDecoder().decode(next.value));
+    }
+    expect(parts.join('')).toBe(body);
+    expect(parts.length).toBeLessThan(10);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(await guard.reportPromise).toMatchObject({ toolCallSafety: 'schema-valid' });
+  });
+
+  it('hashes a burst without expanding one transport read into hundreds of writes or waiting for signing', async () => {
+    const body = welcome + delta({ content: ' é' }).repeat(180) + data({ usage: { completion_tokens: 180 } });
+    let resume!: () => void;
+    const signing = new Promise<void>(resolve => { resume = resolve; });
+    const { readable, telemetryPromise } = createReceiptHashingStream({
+      source: chunks(body + done + welcome, -1), startedAtMs: 1, now: () => 3,
+      signFinalReceipt: async () => { await signing; return null; },
+    });
+    const reader = readable.getReader();
+    const first = await reader.read();
+    resume();
+    expect(first.value?.length).toBe(encoder.encode(body).length);
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe(done);
+    expect((await reader.read()).done).toBe(true);
+    expect(await telemetryPromise).toMatchObject({
+      responseSha256: await sha256Hex(body + done), completionTokens: 180, ttftMs: 2,
+    });
+  });
+
   it('replays exact UTF-8 bytes and preserves usage and receipt digests across CRLF splits', async () => {
     const input = (welcome + data({ usage: { prompt_tokens: 7, completion_tokens: 3 } }) + done)
       .replaceAll('\n', '\r\n');

@@ -100,6 +100,52 @@ describe(':redact seeded credential corpus', () => {
     expect(unmaskText(redactedText, session.placeholderToSecret)).toBe(text);
   });
 
+  it('masks the entire sensitive field when only part of its value matches a provider rule', () => {
+    const secret = '前置:' + patterns.openai(token(seededInt(33), 36)) + ':پایان';
+    const config = { DB_PASSWORD: secret };
+    const json = JSON.stringify(config);
+    for (const raw of [json, 'Config ' + json, 'log ' + JSON.stringify(json), 'PASSWORD="' + secret + '"']) {
+      const { redactedText, session } = redactTextInMemory(raw);
+      expect(redactedText).not.toMatch(/前置|پایان/);
+      expect(unmaskText(redactedText, session.placeholderToSecret)).toBe(raw);
+    }
+    const { value, session } = redactUnknownJsonValue(config);
+    expect(value.DB_PASSWORD).toBe(session.secretToPlaceholder.get(secret));
+    expect(unmaskUnknownJsonValue(value, session)).toEqual(config);
+  });
+
+  it('keeps the sensitive field name through nested string arrays only', () => {
+    const config = {
+      client_secret: ['東京-αβ-一番', [null, '東京-αβ-二番'], { label: 'visible label' }, '東京-αβ-三番'],
+      notes: ['visible note'],
+    };
+    const raw = JSON.stringify(config).replace('client_secret', 'client\\u005fsecret');
+    const { request, session } = redactNormalizedChatRequest({
+      model: 'fixture', stream: false, messages: [{ role: 'user', content: raw }], response_format: config,
+    });
+    const media = redactUnknownJsonValue(config);
+    for (const result of [JSON.parse(String(request.messages[0]!.content)), request.response_format, media.value]) {
+      expect(JSON.stringify(result)).not.toContain('東京');
+      expect(JSON.stringify(result)).toContain('visible label');
+      expect(JSON.stringify(result)).toContain('visible note');
+    }
+    expect(session.redactedCount).toBe(3);
+    expect(session.replacementCount).toBe(6);
+    expect(JSON.parse(unmaskText(String(request.messages[0]!.content), session.placeholderToSecret))).toEqual(config);
+    expect(unmaskUnknownJsonValue(media.value, media.session)).toEqual(config);
+  });
+
+  it('keeps escaped quotes and trailing Unicode inside a JSON log value', () => {
+    for (const joiner of ['"', '\\"', '\\\\', '\n', '🙂']) {
+      const value = '左側abc123' + joiner + '右側xyz456';
+      const log = '設定 ' + JSON.stringify(JSON.stringify({ client_secret: value, label: 'سلام' }));
+      const { redactedText, session } = redactTextInMemory(log);
+      expect(redactedText).not.toMatch(/左側|右側/);
+      expect(redactedText).toContain('سلام');
+      expect(unmaskText(redactedText, session.placeholderToSecret)).toBe(log);
+    }
+  });
+
   it('preserves escaped JSON in chat content, tool arguments, tool results and schemas', () => {
     const pick = seededInt(42);
     for (let i = 0; i < 32; i++) {
@@ -137,6 +183,38 @@ describe(':redact seeded credential corpus', () => {
       expect(JSON.parse(echo.tool_calls![0]!.function.arguments)).toEqual(args);
       expect(JSON.parse(echo.content!)).toEqual(args);
     }
+  });
+
+  it('restores independent refusal, text and JSON tool fields through every byte boundary', async () => {
+    const secret = 'می\u200cدانم"東京\n🧭';
+    const { value, session } = redactUnknownJsonValue({ password: secret });
+    const deltas = Array.from(value.password, (char, i) => ({
+      content: (i ? '' : 'é ') + char,
+      refusal: (i ? '' : 'لا ') + char,
+      tool_calls: [{ index: 0, function: {
+        arguments: (i ? '' : '{"city":"') + char + (i + 1 === value.password.length ? '"}' : ''),
+      } }],
+    }));
+    const bytes = new TextEncoder().encode(deltas.map(delta =>
+      'data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\r\n\r\n',
+    ).join('') + 'data: [DONE]\r\n\r\n');
+    let pos = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(c) { if (pos === bytes.length) c.close(); else c.enqueue(bytes.subarray(pos, ++pos)); },
+    });
+    const wire = await new Response(createUnmaskingOpenAiSseStream(stream, session)).text();
+    const out = wire.split('\n').filter(line => line.startsWith('data: {'))
+      .map(line => JSON.parse(line.slice(6)).choices[0].delta);
+    expect(out.map(d => d.content).join('')).toBe('é ' + secret);
+    expect(JSON.parse(out.map(d => d.tool_calls?.[0].function.arguments).join(''))).toEqual({ city: secret });
+    expect(out.map(d => d.refusal).join('')).toBe('لا ' + secret);
+    const echo = unmaskOpenAiCompletion({
+      id: 'echo', model: 'fixture', object: 'chat.completion', created: 0,
+      choices: [{ index: 0, finish_reason: 'stop', message: {
+        role: 'assistant', content: null, refusal: value.password,
+      } }],
+    }, session);
+    expect(echo.choices[0]!.message.refusal).toBe(secret);
   });
 
   it('finishes bounded long near-misses without swallowing a final valid key', () => {

@@ -198,6 +198,7 @@ export interface StreamTrailerReceiptContext {
 /**
  * Strips the Wireseal SSE receipt comment trailer line (`: wireseal-receipt {...}\n\n`)
  * so verifiers can reproduce the exact SHA-256 response digest over emitted SSE bytes.
+ * @internal Receipt replay helper for stream fixtures.
  */
 export function stripWiresealReceiptTrailer(sseText: string): string {
   return sseText.replace(/: wireseal-receipt \{[^\n]*\}\r?\n\r?\n/g, '');

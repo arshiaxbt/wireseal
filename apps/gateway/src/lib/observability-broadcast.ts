@@ -79,6 +79,7 @@ const isolateObsCache = new Map<
 // Keep counters only while a read can still populate a cache.
 const activeObsReads = new Map<string, { generation: number; readers: number }>();
 
+/** @internal Clears isolate state between delivery tests. */
 export function invalidateObservabilityIsolateCache(userId?: string): void {
   if (userId) {
     const active = activeObsReads.get(userId);

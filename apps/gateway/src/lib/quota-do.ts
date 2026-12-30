@@ -3,7 +3,6 @@ import { DurableObject } from 'cloudflare:workers';
 import {
   diagnosticErrorType,
   estimateListPriceSavingsUsd,
-  PROVIDER_RATE_WINDOW_DEFAULTS,
   type ProviderRateLimitSnapshot,
   type ProviderRateWindowDefault,
   type QuotaSource,
@@ -11,10 +10,9 @@ import {
 import { flushDurableApiKeyUsage } from './auth.js';
 import { parsePositiveInt, type GatewayBindings } from '../env.js';
 
-export {
-  PROVIDER_RATE_WINDOW_DEFAULTS,
-  type ProviderRateLimitSnapshot,
-};
+/** @internal Compatibility re-export of the shared quota defaults. */
+export { PROVIDER_RATE_WINDOW_DEFAULTS } from '@wireseal/shared';
+export type { ProviderRateLimitSnapshot };
 
 export const DEFAULT_LEASE_TTL_MS = 60_000;
 export const DO_FLUSH_ALARM_INTERVAL_MS = 30_000;
@@ -4854,6 +4852,7 @@ function admissionFallback(env: GatewayBindings, input: AcquireQuotaInput) {
   return defaultFallbackLimiter;
 }
 
+/** @internal */
 export function resetFallbackQuotaLimiterForTests(): void {
   defaultFallbackLimiter.reset();
 }

@@ -476,10 +476,12 @@ interface SessionAffinityEntry {
 
 const sessionAffinityMap = new Map<string, SessionAffinityEntry>();
 
+/** @internal */
 export function resetSessionAffinityCacheForTests(): void {
   sessionAffinityMap.clear();
 }
 
+/** @internal */
 export function resetModelStatusCacheForTests(): void {
   modelStatusIsolateCache.clear();
   sessionAffinityMap.clear();

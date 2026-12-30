@@ -14,6 +14,7 @@ interface PiggybackIsolateState {
 
 const isolateStateByScope = new Map<string, PiggybackIsolateState>();
 
+/** @internal */
 export function resetPiggybackCompactorForTests(): void {
   isolateStateByScope.clear();
 }

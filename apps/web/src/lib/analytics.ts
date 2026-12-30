@@ -185,6 +185,7 @@ export function getEphemeralDistinctId(): string {
 
 /**
  * Test-only helper to clear the in-memory session identifier between test cases.
+ * @internal
  */
 export function resetAnalyticsStateForTests(): void {
   ephemeralDistinctId = null;

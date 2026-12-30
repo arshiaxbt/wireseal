@@ -1022,6 +1022,7 @@ export class StreamingSecretUnmasker {
 
 /**
  * Raw UTF-8 text TransformStream applying streaming lookahead unmasking across byte chunk boundaries.
+ * @internal Raw text adapter for chunk boundary tests.
  */
 export function createUnmaskingTextStream(
   source: ReadableStream<Uint8Array>,

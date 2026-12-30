@@ -859,6 +859,7 @@ export function isModelUsableForAccount(
 /**
  * Filters a list of LLM or Multimodal/Decision models down to those usable for the
  * current account quota snapshot.
+ * @internal Batch adapter for quota fixtures.
  */
 export function filterUsableModels<T extends QuotaRoutableModel>(
   models: readonly T[],
@@ -868,6 +869,7 @@ export function filterUsableModels<T extends QuotaRoutableModel>(
   return models.filter((model) => isModelUsableForAccount(model, snapshot, options));
 }
 
+/** @internal Boolean adapter for router quota fixtures. */
 export function isVirtualRouterUsableForAccount(
   routerId: string,
   liveModels: readonly WiresealModel[],
@@ -1052,6 +1054,7 @@ export interface QuotaCopyLabels {
  * Formats an ultra-compact hairline quota label for pills and catalog rows.
  * - `compact: true` -> picker/table rows (`47/50`, `Free Cloud`, `429 · 18s`, `0 left`, `Needs Groq`)
  * - `compact: false` -> `/chat` header pill (`47/50 req`, `Free Cloud`, `429 · 18s`, `0/50 · 00:00 UTC`, `Needs Groq`)
+ * @internal Reference formatter for compact quota fixtures.
  */
 export function formatModelQuotaBadge(
   status: ModelQuotaStatus,
@@ -1115,6 +1118,7 @@ export function formatModelQuotaBadge(
   return labels.quotaChecking ?? 'Checking...';
 }
 
+/** @internal Reference formatter for virtual router quota fixtures. */
 export function formatVirtualRouterQuotaBadge(
   status: VirtualRouterQuotaStatus,
   labels: QuotaCopyLabels,

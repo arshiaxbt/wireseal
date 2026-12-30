@@ -102,6 +102,7 @@ const GEMINI_THOUGHT_SIGNATURE_BYPASS_SENTINEL = 'skip_thought_signature_validat
 const THOUGHT_SIGNATURE_CACHE_MAX_ENTRIES = 500;
 const thoughtSignatureByToolCallId = new Map<string, string>();
 
+/** @internal */
 export function resetGeminiThoughtSignatureCacheForTests(): void {
   thoughtSignatureByToolCallId.clear();
 }

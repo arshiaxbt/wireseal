@@ -164,6 +164,7 @@ const memorySingleProviderCaches = new Map<
   LegacyCachedCatalogRecord & { readonly idSet: ReadonlySet<string>; readonly offlineReason?: string }
 >();
 
+/** @internal */
 export function resetCatalogSyncCacheForTests(): void {
   memoryConsolidatedEntry = null;
   inFlightMultiRefresh = null;
@@ -1239,6 +1240,7 @@ function scheduleBackgroundMultiRefresh(options: FetchLiveCatalogOptions, nowMs:
  * Fetches a single provider's live catalog IDs.
  * Reads from the consolidated `catalog:live:v2` cache first (with graceful read fallback to legacy key),
  * and writes ONLY to `catalog:live:v2` on live refresh (<= 144 KV writes/day).
+ * @internal Single-provider compatibility path. The Worker refreshes the consolidated catalog.
  */
 export async function fetchLiveProviderCatalogIds(
   provider: SyncedCatalogProviderId,

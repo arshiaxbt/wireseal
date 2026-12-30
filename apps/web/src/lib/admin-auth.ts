@@ -23,6 +23,7 @@ const ADMIN_MUTATION_RATE_MAX = 60;
 const ADMIN_MUTATION_MAX_ACTORS = 256;
 const adminMutationHits = new Map<string, number[]>();
 
+/** @internal */
 export function resetAdminMutationRateLimitForTests(): void {
   adminMutationHits.clear();
 }

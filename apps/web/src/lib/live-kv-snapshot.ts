@@ -57,6 +57,7 @@ export async function readCachedLiveKvSnapshot(): Promise<LiveKvSnapshot> {
   }
 }
 
+/** @internal */
 export function resetLiveKvSnapshotCacheForTests(): void {
   cachedSnapshot = null;
 }

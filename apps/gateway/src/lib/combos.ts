@@ -33,6 +33,7 @@ export function invalidateUserCombosIsolateCache(userId?: string): void {
   }
 }
 
+/** @internal */
 export function resetUserCombosCacheForTests(): void {
   userCombosIsolateCache.clear();
 }

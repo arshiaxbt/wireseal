@@ -86,6 +86,7 @@ let pausedUsersCacheGeneration = 0;
 let cachedPausedUsers: { readonly value: ReadonlySet<string>; readonly expiresAt: number } | null = null;
 let lastValidatedPausedUsers: ReadonlySet<string> | null = null;
 
+/** @internal */
 export function resetAdminControlsCacheForTests(): void {
   controlsCacheGeneration += 1;
   cachedControls = null;

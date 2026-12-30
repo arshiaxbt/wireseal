@@ -136,7 +136,7 @@ export async function getGatewayJwks(env: GatewayBindings): Promise<WiresealJwks
     env.WIRESEAL_ED25519_ADDITIONAL_PUBLIC_JWKS);
 }
 
-/** Clears cached signing keys (intended strictly for unit tests). */
+/** Clears cached signing keys (intended strictly for unit tests). @internal */
 export function resetSigningKeyCacheForTests(): void {
   configuredKeyCache.clear();
   ephemeralKeyCache.clear();

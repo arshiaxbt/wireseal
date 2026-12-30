@@ -505,6 +505,7 @@ const CLIENT_JWKS_CACHE_TTL_MS = 5 * 60_000;
 let cachedClientJwks: { readonly keys: readonly Ed25519PublicJwk[]; readonly fetchedAt: number } | null = null;
 let inFlightClientJwks: Promise<readonly Ed25519PublicJwk[]> | null = null;
 
+/** @internal */
 export function resetClientJwksCacheForTests(): void {
   cachedClientJwks = null;
   inFlightClientJwks = null;

@@ -429,6 +429,7 @@ const LIVE_CACHE_TTL_MS = 60_000;
 let cachedLiveDirectory: WiresealDirectoryPayload | null = null;
 let cachedLiveDirectoryAt = 0;
 
+/** @internal */
 export function resetLiveDirectoryCacheForTests(): void {
   cachedLiveDirectory = null;
   cachedLiveDirectoryAt = 0;

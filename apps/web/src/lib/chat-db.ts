@@ -392,6 +392,7 @@ export async function getAttachment(id: string): Promise<ChatAttachment | null> 
     : null;
 }
 
+/** @internal */
 export function getMemoryAttachmentCountForTests(): number {
   return memoryAttachments.size;
 }
@@ -405,6 +406,7 @@ function clearMemory(): void {
   deletedAttachments.clear();
 }
 
+/** @internal */
 export function resetChatDbConnectionForTests(): void {
   dbPromise = null;
   cleared = false;

@@ -178,6 +178,7 @@ function canReadWindow(nowMs: number): boolean {
   return !cachedSnapshot || cachedSnapshot.payload.windowStartMs <= nowMs;
 }
 
+/** @internal */
 export function resetLiveTelemetryForTests(): void {
   pending = { providers: {}, modelProviders: {} };
   inFlight = null;
@@ -187,6 +188,7 @@ export function resetLiveTelemetryForTests(): void {
   cachedSpeedMap = null;
 }
 
+/** @internal */
 export function getLiveTelemetrySnapshotForTests(): LiveTelemetryStorePayload | null {
   return cachedSnapshot?.payload ?? null;
 }

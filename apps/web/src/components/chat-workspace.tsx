@@ -2606,7 +2606,7 @@ export function ChatWorkspace() {
                         type="button"
                         disabled={restoringKey}
                         onClick={() => handleStarterPrompt(item.text, item.online)}
-                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-wait disabled:opacity-60 instrument-press"
+                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors enabled:hover:border-border-strong enabled:hover:bg-surface-hover enabled:hover:text-foreground disabled:cursor-wait disabled:text-muted-foreground instrument-press"
                       >
                         <Icon
                           className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"

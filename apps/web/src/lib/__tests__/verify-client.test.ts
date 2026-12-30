@@ -456,6 +456,36 @@ describe('Browser Ed25519 receipt & C2SP Merkle verification (verify-client)', (
     }
   });
 
+  it.each(['inline', 'remote', 'unpublished'])('refreshes a missing checkpoint signer once for an older receipt (%s)', async mode => {
+    const key = await generateEd25519KeyPair();
+    const jwk = await exportPublicJwk(key.publicKey, 'next-signer');
+    const { signature: _sig, merkleIndex: _index, merkleRoot: _root, ...core } = PROD_RECEIPT_ASTRA;
+    const leaf = await hashLeaf(canonicalReceiptPayload(core));
+    const cp = await signCheckpoint({
+      origin: 'wireseal.dev/transparency/v1', treeSize: 1, rootHash: leaf,
+    }, key.privateKey, jwk.kid, jwk);
+    const reads: (string | null)[] = [];
+    let checkpointRequests = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url === '/api/jwks') {
+        reads.push(new Headers(init?.headers).get('cache-control'));
+        return Response.json(reads.length === 1 || mode === 'unpublished' ? PROD_JWKS : { keys: [jwk, PROD_JWK] });
+      }
+      checkpointRequests++;
+      return new Response(cp.note);
+    });
+    const check = () => verifyReceiptMerkleInclusionInBrowser(
+      { ...PROD_RECEIPT_ASTRA, merkleIndex: 0 }, PROD_JWKS, undefined, 'https://gateway.test',
+      mode === 'remote' ? undefined : { merkleProof: {
+        index: 0, treeSize: 1, hashesBase64: [], checkpointNote: cp.note, origin: cp.origin,
+        leafHashHex: Buffer.from(leaf).toString('hex'), rootHashBase64: cp.rootHashBase64,
+      } },
+    );
+    expect((await check()).status).toBe(mode === 'unpublished' ? 'failed' : 'verified');
+    expect(checkpointRequests).toBe(mode === 'inline' ? 0 : 1);
+    expect(reads).toEqual([null, 'no-cache']);
+  });
+
   it('coalesces cold-cache key rotation retries for a combined signature and inclusion check', async () => {
     const reads: (string | null)[] = [];
     const old = await exportPublicJwk((await generateEd25519KeyPair()).publicKey, 'older');

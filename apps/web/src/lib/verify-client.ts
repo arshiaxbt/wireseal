@@ -913,24 +913,36 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     // 1. Verify inline supplied signed checkpoint + inclusion proof first (avoids false failure
     //    when the public /v1/transparency/checkpoint edge cache lags behind a freshly minted proof).
     const origin = getPublicTransparencyOrigin();
-    const suppliedProof = supplied?.merkleProof;
-    if (suppliedProof && suppliedProof.checkpointNote && candidates.length > 0) {
-      let verifiedSuppliedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
-      for (const jwk of candidates) {
-        try {
-          const res = await verifyCheckpoint(suppliedProof.checkpointNote, jwk, origin);
-          if (res.valid) {
-            verifiedSuppliedCp = res;
-            break;
-          }
-        } catch {
-          // Try next candidate JWK
+    // A checkpoint can rotate to a newer signer while the receipt's key is still cached.
+    // The note only hints when to refresh. Always verify against the trusted key set.
+    let canRefresh = candidates.some(key => key.kid === receiptToVerify.keyId);
+    async function checkCheckpoint(note: string) {
+      async function tryKeys(keys: readonly Ed25519PublicJwk[]) {
+        for (const key of keys) {
+          const result = await verifyCheckpoint(note, key, origin);
+          if (result.valid) return result;
         }
       }
-
+      const verified = await tryKeys(candidates);
+      if (verified || !canRefresh || !note.startsWith(origin + '\n')) return verified;
+      const signer = /\n\n— (\S+) /.exec(note)?.[1];
+      if (!signer || candidates.some(key => key.kid === signer)) return;
+      canRefresh = false;
+      signal?.throwIfAborted();
+      transport?.signal.throwIfAborted();
+      const fresh = await fetchClientJwksMemoized(true);
+      signal?.throwIfAborted();
+      transport?.signal.throwIfAborted();
+      const known = new Set(candidates.map(key => key.x));
+      const added = dedupeAndOrderJwks(fresh, signer).filter(key => !known.has(key.x));
+      candidates.push(...added);
+      return tryKeys(added);
+    }
+    const suppliedProof = supplied?.merkleProof;
+    if (suppliedProof?.checkpointNote && candidates.length > 0) {
+      const verifiedSuppliedCp = await checkCheckpoint(suppliedProof.checkpointNote);
       if (
         verifiedSuppliedCp &&
-        verifiedSuppliedCp.valid &&
         verifiedSuppliedCp.treeSize !== undefined &&
         suppliedProof.treeSize === verifiedSuppliedCp.treeSize &&
         (!suppliedProof.origin || suppliedProof.origin === verifiedSuppliedCp.origin) &&
@@ -1024,26 +1036,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       };
     }
 
-    let verifiedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
-    for (const jwk of candidates) {
-      try {
-        const res = await verifyCheckpoint(
-          checkpointNote,
-          jwk,
-          origin,
-        );
-        if (res.valid) {
-          verifiedCp = res;
-          break;
-        }
-      } catch {
-        // Try next candidate JWK
-      }
-    }
-
+    const verifiedCp = await checkCheckpoint(checkpointNote);
     if (
       !verifiedCp ||
-      !verifiedCp.valid ||
       verifiedCp.treeSize === undefined ||
       !verifiedCp.rootHash ||
       !verifiedCp.origin

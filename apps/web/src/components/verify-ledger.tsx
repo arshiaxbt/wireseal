@@ -3,6 +3,8 @@
 
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
+import { ActivationWait } from './activation-evidence';
 import { useDirectory } from './directory-provider';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
 import { incidentBadge, workspaceLayout, workspaceAction, pageSubtitle } from '@/lib/page-layout';
@@ -419,17 +421,35 @@ export function VerifyLedger({
     }>;
   } | null>(null);
 
-  const runPoolTrustChallenge = React.useCallback(async () => {
+  const poolRequest = React.useRef<AbortController | null>(null);
+  const [probePolicy, setProbePolicy] = React.useState(zdrOnly);
+  if (probePolicy !== zdrOnly) {
+    setProbePolicy(zdrOnly);
+    setPoolProbeRunning(false);
+    setPoolProbeOutcome(null);
+  }
+  React.useLayoutEffect(() => () => {
+    poolRequest.current?.abort();
+    poolRequest.current = null;
+  }, [zdrOnly]);
+
+  async function runPoolTrustChallenge() {
+    if (poolRequest.current) return;
+    const controller = new AbortController();
+    poolRequest.current = controller;
+    const { signal } = controller;
     setPoolProbeRunning(true);
     setPoolProbeOutcome(null);
     try {
-      const res = await fetch('/api/verify/live/batch', {
+      // Allow three sequential 22 s probes plus time for credential resolution.
+      const { response: res, rawResponseBody } = await fetchBoundedText(fetch, '/api/verify/live/batch', {
         method: 'POST',
-        redirect: 'manual',
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ maxModels: 3, zdrOnly }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
+      }, { timeoutMs: 75_000, maxBytes: 64 * 1024, readErrorBody: true });
+      if (signal.aborted) return;
+      const json = (rawResponseBody ? JSON.parse(rawResponseBody) : {}) as {
         error?: string;
         code?: string;
         results?: NonNullable<typeof poolProbeOutcome>['results'];
@@ -443,12 +463,21 @@ export function VerifyLedger({
       } else {
         setPoolProbeOutcome({ results: json.results ?? [] });
       }
-    } catch {
-      setPoolProbeOutcome({ error: 'Network error running BYOK pool challenge.' });
+    } catch (error) {
+      if (!signal.aborted) {
+        setPoolProbeOutcome({
+          error: error instanceof Error && error.name === 'TimeoutError'
+            ? t.extras.connect.testTimeout
+            : t.extras.connect.networkError,
+        });
+      }
     } finally {
-      setPoolProbeRunning(false);
+      if (poolRequest.current === controller) {
+        poolRequest.current = null;
+        setPoolProbeRunning(false);
+      }
     }
-  }, [zdrOnly]);
+  }
 
   const filteredModels = React.useMemo(() => {
     const q = deferredSearchQuery.trim().toLowerCase();
@@ -759,6 +788,7 @@ export function VerifyLedger({
         </p>
       </div>
 
+      {poolProbeRunning && <ActivationWait onCancel={() => poolRequest.current?.abort()} />}
       <LogPublication />
 
       {poolProbeOutcome && (

@@ -3,12 +3,14 @@ import { act } from 'react';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VerifyLedger } from '@/components/verify-ledger';
+import { ActivationWait } from '@/components/activation-evidence';
 import { getDefaultMessages } from '@/lib/i18n';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   base: 'https://gateway.test',
+  strict: true,
   verify: vi.fn(),
   event: vi.fn(),
   directory: {
@@ -19,7 +21,7 @@ const state = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/components/directory-provider', () => ({ useDirectory: () => ({ incidentsLoaded: true }) }));
 vi.mock('@/components/app-providers', () => ({
-  useWireseal: () => ({ directory: state.directory, apiBaseUrl: state.base, zdrOnly: true }),
+  useWireseal: () => ({ directory: state.directory, apiBaseUrl: state.base, zdrOnly: state.strict }),
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
 vi.mock('@/lib/verify-client', () => ({ verifyReceiptProofInBrowser: state.verify }));
@@ -39,6 +41,7 @@ beforeEach(() => {
   state.directory.recentReceipts = [];
   state.directory.models = [];
   state.base = 'https://gateway.test';
+  state.strict = true;
   state.params = new URLSearchParams();
   state.verify.mockResolvedValue(proof);
   lookup.mockImplementation(async () => Response.json(original));
@@ -253,6 +256,59 @@ it('offers a retry instead of a verdict when the browser check throws', async ()
   expect(seal()).toBeUndefined();
   await checkRow();
   expect(seal()).toBeDefined();
+});
+
+const liveButton = () => probe.find('aria-label', getDefaultMessages().proofDrawer.runLive);
+const startChallenge = () => act(async () => { liveButton()!.props.onClick!(); });
+
+it('dispatches only one opt-in batch and ignores a late reply after cancellation', async () => {
+  const request = Promise.withResolvers<Response>();
+  lookup.mockReturnValue(request.promise);
+  await probe.render();
+  await act(async () => {
+    const run = liveButton()!.props.onClick!;
+    run();
+    run();
+  });
+  expect(lookup).toHaveBeenCalledTimes(1);
+  const wait = probe.all().find(el => el.type === ActivationWait);
+  await act(async () => { (wait!.props.onCancel as () => void)(); });
+  expect(lookup.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(liveButton()?.props.disabled).toBe(false);
+  await act(async () => { request.resolve(Response.json({ error: 'obsolete' }, { status: 503 })); });
+  expect(probe.find('children', 'obsolete')).toBeUndefined();
+  expect(probe.find('children', getDefaultMessages().extras.verify.optInChallenge)).toBeUndefined();
+});
+
+it('stops the batch if the active policy changes without scheduling another call', async () => {
+  lookup.mockReturnValue(new Promise(() => {}));
+  await probe.render();
+  await startChallenge();
+  state.strict = false;
+  await probe.render();
+  expect(lookup.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(liveButton()?.props.disabled).toBe(false);
+  expect(lookup).toHaveBeenCalledTimes(1);
+});
+
+it('cancels the live batch transport when leaving Verify', async () => {
+  lookup.mockReturnValue(new Promise(() => {}));
+  await probe.render();
+  await startChallenge();
+  await probe.unmount();
+  expect(lookup.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+});
+
+it('bounds a live challenge that stalls after returning its headers', async () => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  lookup.mockResolvedValue(new Response(new ReadableStream({ cancel })));
+  await probe.render();
+  await startChallenge();
+  await act(async () => { await vi.advanceTimersByTimeAsync(80_000); });
+  expect(liveButton()?.props.disabled).toBe(false);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
 });
 
 it('sends the portal ZDR preference on opt-in pool challenges', async () => {

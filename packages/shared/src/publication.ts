@@ -12,6 +12,17 @@ export interface PublicationSnapshot {
 const TWO_COMPACTION_CYCLES = 30 * 60_000;
 const OBSERVATION_TTL = 120_000;
 
+/** Earliest time a validated observation needs to be re-evaluated, independent of polling. */
+export function nextPublicationChange(sample: PublicationSnapshot, nowMs: number): number {
+  let next = Date.parse(sample.observedAt) + OBSERVATION_TTL;
+  for (const time of [sample.checkpoint?.storedAt, sample.oldestPendingAt]) {
+    if (!time) continue;
+    const threshold = Date.parse(time) + TWO_COMPACTION_CYCLES;
+    if (threshold > nowMs) next = Math.min(next, threshold);
+  }
+  return next;
+}
+
 function utc(value: unknown): value is string {
   if (typeof value !== 'string' || value.length !== 24) return false;
   const time = Date.parse(value);

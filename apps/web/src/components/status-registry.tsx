@@ -37,6 +37,7 @@ import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { Sparkline24h } from './sparkline-24h';
 import { EASE_DRAWER, EASE_OUT, SPRING_CONTROL, fadeMotion } from '@/lib/motion';
 import { formatMessage } from '@/lib/i18n';
+import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { cn, formatContextLength, formatModelMaker } from '@/lib/utils';
@@ -415,6 +416,8 @@ export function StatusRegistry() {
           </div>
         </div>
       </section>
+
+      <LogPublication />
 
       {/* Borderless Flush Filter Tabs + Inline Search */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border">

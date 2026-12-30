@@ -619,6 +619,18 @@ export const es: Messages = {
     ch4Subtitle: 'Cambia una sola URL base. Cada respuesta viene firmada.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Último punto de control firmado',
+      stored: 'Guardado el',
+      oldest: 'Recibo pendiente más antiguo',
+      status: 'Estado de publicación',
+      current: 'Al día',
+      pending: 'Pendiente',
+      overdue: 'Con retraso',
+      stale: 'Desactualizado',
+      unknown: 'Desconocido',
+      none: 'Ninguno',
+    },
     recovery: {
       zdr: 'No hay ruta ZDR. Conecta un proveedor ZDR en Claves o vuelve a intentarlo más tarde.',
       credential: 'Faltan credenciales válidas. Conecta el proveedor del modelo en Claves.',

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from 'vitest';
-import { readPublicationStatus } from '../publication.js';
+import { nextPublicationChange, readPublicationStatus } from '../publication.js';
 
 const now = Date.UTC(2025, 0, 1);
 const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
@@ -29,6 +29,14 @@ it.each([
   { ...sample, pendingKnown: 'true' }, { ...sample, observedAt: ago(-1) },
 ])('rejects unreliable storage metadata', data => {
   expect(readPublicationStatus(data, now)).toBeNull();
+});
+
+it('schedules changes at the exact age thresholds even between refreshes', () => {
+  const edge = { ...sample, checkpoint: { ...head, storedAt: ago(29.5) }, oldestPendingAt: ago(29) };
+  expect(nextPublicationChange(readPublicationStatus(edge, now)!, now)).toBe(now + 30_000);
+  expect(nextPublicationChange(readPublicationStatus(edge, now + 30_000)!, now + 30_000)).toBe(now + 60_000);
+  expect(nextPublicationChange(readPublicationStatus(edge, now + 60_000)!, now + 60_000)).toBe(now + 120_000);
+  expect(nextPublicationChange(readPublicationStatus(sample, now)!, now)).toBe(now + 120_000);
 });
 
 it('withdraws a previously current observation even if no refresh arrives', () => {

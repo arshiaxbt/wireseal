@@ -608,6 +608,18 @@ export const zh: Messages = {
     ch4Subtitle: '替换一个基础地址，每条回复均带密码学签名。',
   },
   extras: {
+    publication: {
+      checkpoint: '最新已签名检查点',
+      stored: '存储时间',
+      oldest: '最早的待发布回执',
+      status: '发布状态',
+      current: '已更新',
+      pending: '待发布',
+      overdue: '已逾期',
+      stale: '已过时',
+      unknown: '未知',
+      none: '无',
+    },
     recovery: {
       zdr: '没有可用的 ZDR 路由。请在“密钥”中连接 ZDR 提供商或稍后重试。',
       credential: '没有匹配的凭据。请在“密钥”中连接该模型的提供商。',

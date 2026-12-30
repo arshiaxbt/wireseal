@@ -616,6 +616,18 @@ export const tr: Messages = {
     ch4Subtitle: 'Tek bir Base URL değiştirin. Her yanıt kriptografik olarak imzalanır.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Son imzalı kontrol noktası',
+      stored: 'Kayıt zamanı',
+      oldest: 'Bekleyen en eski makbuz',
+      status: 'Yayın durumu',
+      current: 'Güncel',
+      pending: 'Bekliyor',
+      overdue: 'Gecikti',
+      stale: 'Eski',
+      unknown: 'Bilinmiyor',
+      none: 'Yok',
+    },
     recovery: {
       zdr: 'ZDR rotası yok. Anahtarlar’da bir ZDR sağlayıcısı bağlayın veya sonra tekrar deneyin.',
       credential: 'Uygun kimlik bilgisi yok. Anahtarlar’da bu modelin sağlayıcısını bağlayın.',

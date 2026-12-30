@@ -617,6 +617,18 @@ export const fr: Messages = {
     ch4Subtitle: 'Changez une URL de base. Chaque réponse est signée cryptographiquement.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Dernier point de contrôle signé',
+      stored: 'Enregistré le',
+      oldest: 'Plus ancien reçu en attente',
+      status: 'État de publication',
+      current: 'À jour',
+      pending: 'En attente',
+      overdue: 'En retard',
+      stale: 'Obsolète',
+      unknown: 'Inconnu',
+      none: 'Aucun',
+    },
     recovery: {
       zdr: 'Aucune route ZDR. Connectez un fournisseur ZDR dans Clés ou réessayez plus tard.',
       credential: 'Aucun identifiant compatible. Connectez le fournisseur du modèle dans Clés.',

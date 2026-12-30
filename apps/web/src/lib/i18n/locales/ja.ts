@@ -617,6 +617,18 @@ export const ja: Messages = {
     ch4Subtitle: 'Base URLを1つ差し替えるだけ。すべての応答に暗号学的署名が付きます。',
   },
   extras: {
+    publication: {
+      checkpoint: '最新の署名済みチェックポイント',
+      stored: '保存日時',
+      oldest: '最も古い未公開のレシート',
+      status: '公開状況',
+      current: '最新',
+      pending: '公開待ち',
+      overdue: '遅延',
+      stale: '更新なし',
+      unknown: '不明',
+      none: 'なし',
+    },
     recovery: {
       zdr: 'ZDR 経路がありません。「キー」で ZDR 対応プロバイダーを接続するか、後で再試行してください。',
       credential: '使える認証情報がありません。「キー」でこのモデルのプロバイダーを接続してください。',

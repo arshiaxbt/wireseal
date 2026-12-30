@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { formatMessage } from '@/lib/i18n';
+import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { getModelPageHref } from '@/lib/model-href';
@@ -422,6 +423,8 @@ export function ObservatoryView({
         </code>{' '}
         {t.observatory.subtitleSuffix}
       </p>
+
+      <LogPublication />
 
       {error && rows.length > 0 && (
         <p role="alert" className="text-xs text-degraded">{error}</p>

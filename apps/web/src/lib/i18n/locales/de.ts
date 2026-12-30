@@ -617,6 +617,18 @@ export const de: Messages = {
     ch4Subtitle: 'Eine Base-URL tauschen. Jede Antwort ist kryptografisch signiert.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Letzter signierter Prüfpunkt',
+      stored: 'Gespeichert am',
+      oldest: 'Ältester ausstehender Beleg',
+      status: 'Veröffentlichungsstatus',
+      current: 'Aktuell',
+      pending: 'Ausstehend',
+      overdue: 'Überfällig',
+      stale: 'Veraltet',
+      unknown: 'Unbekannt',
+      none: 'Keine',
+    },
     recovery: {
       zdr: 'Keine ZDR-Route. Unter „Schlüssel“ einen ZDR-Anbieter verbinden oder später erneut versuchen.',
       credential: 'Keine passenden Zugangsdaten. Unter „Schlüssel“ den Anbieter dieses Modells verbinden.',

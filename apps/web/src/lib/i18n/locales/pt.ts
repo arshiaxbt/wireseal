@@ -617,6 +617,18 @@ export const pt: Messages = {
     ch4Subtitle: 'Troque uma única URL base. Cada resposta é assinada criptograficamente.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Último ponto de controle assinado',
+      stored: 'Salvo em',
+      oldest: 'Recibo pendente mais antigo',
+      status: 'Estado da publicação',
+      current: 'Em dia',
+      pending: 'Pendente',
+      overdue: 'Em atraso',
+      stale: 'Desatualizado',
+      unknown: 'Desconhecido',
+      none: 'Nenhum',
+    },
     recovery: {
       zdr: 'Sem rota ZDR. Conecte um provedor ZDR em Chaves ou tente mais tarde.',
       credential: 'Sem credencial compatível. Conecte o provedor deste modelo em Chaves.',

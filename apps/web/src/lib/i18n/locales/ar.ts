@@ -615,6 +615,18 @@ export const ar: Messages = {
     ch4Subtitle: 'بدّل عنوان Base URL واحداً فقط. كل رد موقَّع تشفيرياً.',
   },
   extras: {
+    publication: {
+      checkpoint: 'أحدث نقطة تحقق موقّعة',
+      stored: 'وقت التخزين',
+      oldest: 'أقدم إيصال قيد الانتظار',
+      status: 'حالة النشر',
+      current: 'محدّث',
+      pending: 'قيد الانتظار',
+      overdue: 'تجاوز الموعد',
+      stale: 'قديم',
+      unknown: 'غير معروفة',
+      none: 'لا يوجد',
+    },
     recovery: {
       zdr: 'لا يوجد مسار ZDR. اربط مزوّد ZDR في المفاتيح أو أعد المحاولة لاحقًا.',
       credential: 'لا توجد بيانات اعتماد مناسبة. اربط مزوّد هذا النموذج في المفاتيح.',

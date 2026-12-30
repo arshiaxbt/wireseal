@@ -617,6 +617,18 @@ export const en: Messages = {
     ch4Subtitle: 'Swap one base URL. Every reply is cryptographically signed.',
   },
   extras: {
+    publication: {
+      checkpoint: 'Latest signed checkpoint',
+      stored: 'Stored at',
+      oldest: 'Oldest pending receipt',
+      status: 'Publication status',
+      current: 'Current',
+      pending: 'Pending',
+      overdue: 'Overdue',
+      stale: 'Stale',
+      unknown: 'Unknown',
+      none: 'None',
+    },
     recovery: {
       zdr: 'No ZDR route. Connect a ZDR provider in Keys or retry later.',
       credential: 'No eligible credential. Connect this model’s provider in Keys.',

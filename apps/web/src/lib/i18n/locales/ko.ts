@@ -617,6 +617,18 @@ export const ko: Messages = {
     ch4Subtitle: 'Base URL 하나만 교체하세요. 모든 응답에 암호화 서명이 포함됩니다.',
   },
   extras: {
+    publication: {
+      checkpoint: '최근 서명된 체크포인트',
+      stored: '저장 시각',
+      oldest: '가장 오래된 대기 영수증',
+      status: '게시 상태',
+      current: '최신',
+      pending: '대기 중',
+      overdue: '지연됨',
+      stale: '오래됨',
+      unknown: '알 수 없음',
+      none: '없음',
+    },
     recovery: {
       zdr: 'ZDR 경로가 없습니다. 키에서 ZDR 제공업체를 연결하거나 나중에 다시 시도하세요.',
       credential: '사용 가능한 인증 정보가 없습니다. 키에서 이 모델의 제공업체를 연결하세요.',

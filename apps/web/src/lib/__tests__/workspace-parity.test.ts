@@ -93,6 +93,20 @@ describe('Server workspace parity', () => {
     },
   );
 
+  it('prerenders the public log observation as unknown on all three workspaces', () => {
+    for (const component of [
+      React.createElement(VerifyLedger),
+      React.createElement(ServerDirectoryProvider, null, React.createElement(StatusRegistry)),
+      React.createElement(ObservatoryView, { initialData: null }),
+    ]) {
+      const html = render(component);
+      expect(html.includes('data-publication="unknown"')).toBe(true);
+      for (const label of ['Latest signed checkpoint', 'Oldest pending receipt', 'Publication status']) {
+        expect(html.includes(label)).toBe(true);
+      }
+    }
+  });
+
   it('keeps the silk background, heading and action in one accessible header', () => {
     const html = render(
       React.createElement(

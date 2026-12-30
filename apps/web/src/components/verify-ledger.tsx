@@ -46,6 +46,7 @@ import { ViewModeTabs } from './view-mode-tabs';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { EASE_OUT, SPRING_CONTROL, accordionMotion, fadeMotion } from '@/lib/motion';
 import { formatMessage, type Locale } from '@/lib/i18n';
+import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { getReceiptPermalinkCopy } from '@/lib/receipt-permalink-i18n';
@@ -741,6 +742,8 @@ export function VerifyLedger({
           })}
         </p>
       </div>
+
+      <LogPublication />
 
       <AnimatePresence initial={false}>
         {poolProbeOutcome && (

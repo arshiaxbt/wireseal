@@ -663,6 +663,18 @@ export interface Messages {
 }
 
 export interface MessagesExtras {
+  readonly publication: {
+    readonly checkpoint: string;
+    readonly stored: string;
+    readonly oldest: string;
+    readonly status: string;
+    readonly current: string;
+    readonly pending: string;
+    readonly overdue: string;
+    readonly stale: string;
+    readonly unknown: string;
+    readonly none: string;
+  };
   readonly recovery: {
     readonly zdr: string;
     readonly credential: string;

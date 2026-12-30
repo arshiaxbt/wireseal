@@ -431,6 +431,26 @@ describe('QuotaCoordinatorDO Short-RPC TTL-Lease limiter', () => {
     expect(rows).toEqual([{ requests: 1 }]);
   });
 
+  it.each([true, false])('keeps cold settlement retryable when the key cannot be read (capped=%s)', async capped => {
+    const { state, sqlite } = createSqliteDoState();
+    const restart = () => new QuotaCoordinatorDO(state, createBaseTestEnv());
+    const input = {
+      userId: 'owner', apiKeyId: 'limited', modelId: 'model', quotaSource: 'byok' as const,
+      estimatedTokens: 70, nowMs: Date.UTC(2026, 11, 19, 13), limits: { tpd: 100 },
+    };
+    const grant = await restart().acquire(capped ? input : { ...input, limits: undefined });
+    if (!grant.allowed) throw new Error('expected grant');
+    const call = { ...input, leaseId: grant.leaseId, actualTokens: 25 };
+    const cold = restart();
+    await cold.getDailyTelemetry(input);
+    sqlite.exec('ALTER TABLE quota_key_day RENAME TO unavailable');
+    await expect(cold.release(call)).rejects.toThrow('quota_key_day');
+    sqlite.exec('ALTER TABLE unavailable RENAME TO quota_key_day');
+    if (capped) expect(await cold.acquire(input)).toMatchObject({ allowed: false, reason: 'user_tpd_exceeded' });
+    expect(await cold.release(call)).toMatchObject({ userDayTokens: 25, reconciledTokens: 25 });
+    expect(await restart().acquire(input)).toMatchObject({ allowed: true, remaining: { tpd: 5 } });
+  });
+
   it.each(['alarm', 'retry'])('retains the exact per-key delta after a failed settlement for %s', async mode => {
     const { state, sqlite } = createSqliteDoState();
     const env = createBaseTestEnv();

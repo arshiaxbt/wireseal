@@ -2453,83 +2453,29 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         )
       : null;
 
-    if (!lease) {
-      // Reconcile tokens and/or upstream rate-limit snapshots even when long-running (>60s)
-      // streams outlive their in-memory lease TTL or abort mid-stream
-      if (effectiveUserId && (actualTokens > 0 || normalizedRateLimit !== null)) {
-        const dayBucket = utcDayBucket(nowMs);
-        let userDayTokens = 0;
-        try {
-          if (actualTokens > 0) {
-            const userDayState = this.getOrHydrateUserDay(effectiveUserId, dayBucket);
-            userDayState.tokens += actualTokens;
-            userDayTokens = userDayState.tokens;
-            this.addDirtyUserDay(effectiveUserId, dayBucket, 0, actualTokens);
-            if (input.apiKeyId) {
-              const keyDayState = this.getOrHydrateKeyDay(
-                effectiveUserId,
-                input.apiKeyId,
-                dayBucket,
-              );
-              keyDayState.tokens += actualTokens;
-              this.addDirtyKeyDay(effectiveUserId, input.apiKeyId, dayBucket, 0, actualTokens);
-              this.flushSettledKey(input.leaseId, effectiveUserId, input.apiKeyId, dayBucket);
-            }
-          }
-          if (normalizedRateLimit) {
-            if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
-              this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
-            }
-            if (nowMs > this.latestEventTimestampMs) {
-              this.latestEventTimestampMs = nowMs;
-            }
-            this.recordUpstreamRateLimitInRam(effectiveUserId, normalizedRateLimit);
-          }
-        } finally {
-          if (this.hasDirtyState()) {
-            this.scheduleFlushAlarmIfNeeded();
-          }
-        }
-        return {
-          released: false,
-          reconciledTokens: actualTokens,
-          userDayTokens,
-          globalDayTokens: 0,
-        };
-      }
-      return {
-        released: false,
-        reconciledTokens: 0,
-        userDayTokens: 0,
-        globalDayTokens: 0,
-      };
+    if (!effectiveUserId || (!lease && actualTokens === 0 && !normalizedRateLimit)) {
+      return { released: false, reconciledTokens: 0, userDayTokens: 0, globalDayTokens: 0 };
     }
 
+    // Only an ordinary, RAM-only stream can outlive all lease attribution.
+    // Finish cold reads before consuming a reservation or advancing any counter.
+    const day = lease?.dayBucket ?? utcDayBucket(nowMs);
+    const keyId = lease?.apiKeyId ?? input.apiKeyId;
+    const userDayState = lease || actualTokens > 0 ? this.getOrHydrateUserDay(effectiveUserId, day) : null;
+    const keyDayState = actualTokens > 0 && keyId ? this.getOrHydrateKeyDay(effectiveUserId, keyId, day) : null;
+    const globalDayState = lease?.quotaSource === 'sandbox' ? this.getOrHydrateGlobalDay(day) : null;
     this.inMemLeases.delete(input.leaseId);
     this.expiredLeases.delete(input.leaseId);
 
-    const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
-    const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
-    let globalDayTokens = 0;
-
     try {
-      if (actualTokens > 0) {
+      if (actualTokens > 0 && userDayState) {
         userDayState.tokens += actualTokens;
-        this.addDirtyUserDay(lease.userId, lease.dayBucket, 0, actualTokens);
-        if (keyIdForRelease) {
-          const keyDayState = this.getOrHydrateKeyDay(lease.userId, keyIdForRelease, lease.dayBucket);
-          keyDayState.tokens += actualTokens;
-          if (!capped) this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens);
-        }
-      }
-
-      if (lease.quotaSource === 'sandbox') {
-        const globalDayState = this.getOrHydrateGlobalDay(lease.dayBucket);
-        if (actualTokens > 0) {
+        this.addDirtyUserDay(effectiveUserId, day, 0, actualTokens);
+        if (keyDayState) keyDayState.tokens += actualTokens;
+        if (globalDayState) {
           globalDayState.tokens += actualTokens;
-          this.addDirtyGlobalDay(lease.dayBucket, 0, actualTokens);
+          this.addDirtyGlobalDay(day, 0, actualTokens);
         }
-        globalDayTokens = globalDayState.tokens;
       }
 
       if (normalizedRateLimit) {
@@ -2539,12 +2485,12 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         if (nowMs > this.latestEventTimestampMs) {
           this.latestEventTimestampMs = nowMs;
         }
-        this.recordUpstreamRateLimitInRam(lease.userId, normalizedRateLimit);
+        this.recordUpstreamRateLimitInRam(effectiveUserId, normalizedRateLimit);
       }
 
-      if (capped && keyIdForRelease) {
-        this.addDirtyKeyDay(lease.userId, keyIdForRelease, lease.dayBucket, 0, actualTokens, input.leaseId);
-        this.flushSettledKey(input.leaseId, lease.userId, keyIdForRelease, lease.dayBucket);
+      if (keyId && (capped || actualTokens > 0)) {
+        this.addDirtyKeyDay(effectiveUserId, keyId, day, 0, actualTokens, capped ? input.leaseId : undefined);
+        if (capped || !lease) this.flushSettledKey(input.leaseId, effectiveUserId, keyId, day);
       }
     } finally {
       if ((capped || actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
@@ -2555,8 +2501,8 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     return {
       released: active !== undefined,
       reconciledTokens: actualTokens,
-      userDayTokens: userDayState.tokens,
-      globalDayTokens,
+      userDayTokens: userDayState?.tokens ?? 0,
+      globalDayTokens: globalDayState?.tokens ?? 0,
     };
   }
 

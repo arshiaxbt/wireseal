@@ -831,6 +831,8 @@ export function ChatWorkspace() {
     };
   }, [zdrOnly, initialModelParam]);
 
+  const restoringKey = keyOwner === undefined && !effectiveApiKey;
+
   // Clear opt-in tab-scoped API key whenever signed-in user signs out or changes identity
   const switchingAccount = !sessionPending && keyOwner !== undefined && keyOwner !== owner;
   React.useLayoutEffect(() => {
@@ -2602,8 +2604,9 @@ export function ChatWorkspace() {
                       <button
                         key={idx}
                         type="button"
+                        disabled={restoringKey}
                         onClick={() => handleStarterPrompt(item.text, item.online)}
-                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground disabled:cursor-wait disabled:opacity-60 instrument-press"
                       >
                         <Icon
                           className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"
@@ -2709,7 +2712,7 @@ export function ChatWorkspace() {
         )}
         <ChatComposer
           key={generation}
-          disabled={loadingHistory}
+          disabled={loadingHistory || restoringKey}
           value={input}
           history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
           onChange={setInput}

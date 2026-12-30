@@ -743,6 +743,13 @@ export interface MessagesExtras {
     readonly getApiKey: string;
   };
   readonly verify: {
+    readonly receiptGuide: string;
+    readonly catalogAvailability: string;
+    readonly catalogDescription: string;
+    readonly signedResponse: string;
+    readonly signedDescription: string;
+    readonly savedReceipt: string;
+    readonly savedDescription: string;
     readonly optInChallenge: string;
     readonly sampleNotice: string;
     readonly pendingSync: string;

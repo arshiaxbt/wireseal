@@ -101,6 +101,21 @@ describe('Server workspace parity', () => {
     expect(html.includes('<span>ZDR</span>')).toBe(false);
   });
 
+  it.each(SUPPORTED_LOCALES)('describes receipt evidence without making a live claim in %s', locale => {
+    const t = getServerMessages(locale);
+    const html = render(React.createElement(I18nProvider, { initialLocale: locale, initialMessages: t },
+      React.createElement(VerifyLedger)));
+    const guide = html.split('data-receipt-lifecycle="true"')[1]!.split('</details>')[0]!;
+    expect(guide).not.toMatch(/100[%％]|%100|۱۰۰٪|١٠٠٪/);
+    const [summary, explanation] = guide.split('</summary>');
+    expect(summary).toContain(renderToStaticMarkup(t.extras.verify.receiptGuide));
+    expect(summary).not.toContain('Catalog Live');
+    for (const point of ['Ed25519', 'SSE', 'X-Wireseal-Persist-Receipt: true']) {
+      expect(explanation).toContain(point);
+    }
+    expect(t.proofDrawer.noSavedBody).not.toContain('Ed25519');
+  });
+
   it('prerenders the public log observation as unknown on all three workspaces', () => {
     for (const component of [
       React.createElement(VerifyLedger),

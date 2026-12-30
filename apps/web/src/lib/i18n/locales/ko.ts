@@ -196,8 +196,7 @@ export const ko: Messages = {
     oneCall: '호출 1회 (24h)',
     signed: '{time} 서명됨',
     noSavedSubtitle: '저장된 영수증이 아직 없습니다',
-    noSavedBody:
-      '모든 API 응답은 Ed25519로 서명됩니다. 아래에서 실시간 검증을 실행해 영수증을 생성하고 검증해 보세요.',
+    noSavedBody: '이 경로에 저장된 영수증이 없습니다. 제공업체에서 실시간 검사를 실행해 영수증을 요청하세요.',
     receipt: 'Ed25519 영수증',
     copyJson: 'JSON 복사',
     verifyLocal: '로컬 검증',
@@ -697,6 +696,13 @@ export const ko: Messages = {
       getApiKey: 'API 키 받기',
     },
     verify: {
+      receiptGuide: '영수증 작동 방식',
+      catalogAvailability: '카탈로그의 경로 가용성',
+      catalogDescription: '카탈로그는 경로 목록을 보여 줍니다. 영수증에는 요청을 실제로 처리한 경로가 기록됩니다.',
+      signedResponse: '서명된 응답',
+      signedDescription: '응답 헤더 또는 스트림 끝의 SSE 주석에서 Ed25519 서명을 확인하세요.',
+      savedReceipt: '저장된 영수증(7일)',
+      savedDescription: '문제가 발생하거나 샘플링 대상(기본 1%)이 되거나 아래 헤더를 보내면 저장을 요청합니다. 로그 포함 여부는 별도로 검증합니다.',
       optInChallenge: '옵트인 BYOK TrustScore 챌린지',
       sampleNotice: '429 복구 영수증 샘플 (예시 데모 — 아직 저장된 실시간 영수증이 없습니다)',
       pendingSync: '로그 동기화 대기',

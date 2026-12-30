@@ -196,8 +196,7 @@ export const tr: Messages = {
     oneCall: '1 çağrı (24s)',
     signed: 'İmzalandı: {time}',
     noSavedSubtitle: 'Henüz kayıtlı makbuz yok',
-    noSavedBody:
-      'Her API yanıtı Ed25519 ile imzalanır. Makbuz üretip doğrulamak için aşağıdan canlı bir kontrol çalıştırın.',
+    noSavedBody: 'Bu rota için kayıtlı makbuz yok. Makbuz istemek için sağlayıcınızla canlı kontrol çalıştırın.',
     receipt: 'Ed25519 Makbuzu',
     copyJson: 'JSON Kopyala',
     verifyLocal: 'Yerelde doğrula',
@@ -696,6 +695,13 @@ export const tr: Messages = {
       getApiKey: 'API Anahtarı Al',
     },
     verify: {
+      receiptGuide: 'Makbuzlar nasıl çalışır?',
+      catalogAvailability: 'Katalogdaki kullanılabilirlik',
+      catalogDescription: 'Katalog rotaları listeler. Makbuz, isteği hangi rotanın işlediğini kaydeder.',
+      signedResponse: 'İmzalı yanıt',
+      signedDescription: 'Ed25519 imzasını yanıt başlıklarında veya akışın sonundaki SSE yorumunda arayın.',
+      savedReceipt: 'Kayıtlı makbuz (7 gün)',
+      savedDescription: 'Olaylarda, örnekleme sırasında (varsayılan %1) veya aşağıdaki başlıkla kayıt istenir. Günlüğe eklenme ayrıca doğrulanır.',
       optInChallenge: 'İsteğe Bağlı BYOK TrustScore Testi',
       sampleNotice: 'Örnek 429 kurtarma makbuzu (örnek demo — henüz kayıtlı canlı makbuz yok)',
       pendingSync: 'Günlük eşitlemesi bekleniyor',

@@ -196,8 +196,7 @@ export const fr: Messages = {
     oneCall: '1 appel (24h)',
     signed: 'Signé {time}',
     noSavedSubtitle: 'Aucun reçu enregistré pour l’instant',
-    noSavedBody:
-      'Chaque réponse API est signée avec Ed25519. Lancez une vérification en direct ci-dessous pour générer et contrôler un reçu.',
+    noSavedBody: 'Aucun reçu enregistré pour cette route. Lancez une vérification en direct avec votre fournisseur pour en demander un.',
     receipt: 'Reçu Ed25519',
     copyJson: 'Copier le JSON',
     verifyLocal: 'Vérifier localement',
@@ -697,6 +696,13 @@ export const fr: Messages = {
       getApiKey: 'Obtenir une clé API',
     },
     verify: {
+      receiptGuide: 'Comment fonctionnent les reçus',
+      catalogAvailability: 'Disponibilité au catalogue',
+      catalogDescription: 'Le catalogue répertorie les routes. Le reçu indique celle qui a traité la requête.',
+      signedResponse: 'Réponse signée',
+      signedDescription: 'La signature Ed25519 figure dans les en-têtes de réponse ou dans un commentaire SSE en fin de flux.',
+      savedReceipt: 'Reçu conservé (7 jours)',
+      savedDescription: 'Un incident, un échantillonnage (1 % par défaut) ou l’en-tête ci-dessous déclenche une demande de conservation. L’inclusion dans le journal se vérifie séparément.',
       optInChallenge: 'Défi BYOK TrustScore optionnel',
       sampleNotice: 'Exemple de reçu de reprise 429 (démo — aucun reçu en direct enregistré)',
       pendingSync: 'Synchro journal en attente',

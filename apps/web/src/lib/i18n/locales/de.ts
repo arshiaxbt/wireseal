@@ -196,8 +196,7 @@ export const de: Messages = {
     oneCall: '1 Aufruf (24h)',
     signed: 'Signiert {time}',
     noSavedSubtitle: 'Noch kein gespeicherter Beleg',
-    noSavedBody:
-      'Jede API-Antwort ist Ed25519-signiert. Starte unten eine Live-Prüfung, um einen Beleg zu erzeugen und zu verifizieren.',
+    noSavedBody: 'Für diese Route liegt kein Beleg vor. Fordere mit einer Live-Prüfung bei deinem Anbieter einen an.',
     receipt: 'Ed25519-Beleg',
     copyJson: 'JSON kopieren',
     verifyLocal: 'Lokal verifizieren',
@@ -697,6 +696,13 @@ export const de: Messages = {
       getApiKey: 'API-Key holen',
     },
     verify: {
+      receiptGuide: 'So funktionieren Belege',
+      catalogAvailability: 'Verfügbarkeit im Katalog',
+      catalogDescription: 'Der Katalog listet Routen auf. Der Beleg zeigt, welche Route die Anfrage verarbeitet hat.',
+      signedResponse: 'Signierte Antwort',
+      signedDescription: 'Die Ed25519-Signatur steht in den Antwort-Headern oder in einem SSE-Kommentar am Ende des Streams.',
+      savedReceipt: 'Gespeicherter Beleg (7 Tage)',
+      savedDescription: 'Vorfälle, Stichproben (standardmäßig 1 %) oder der folgende Header lösen eine Speicheranfrage aus. Der Logeintrag wird separat geprüft.',
       optInChallenge: 'Optionale BYOK-TrustScore-Challenge',
       sampleNotice: 'Beispiel-Beleg für 429-Wiederherstellung (Demo — noch kein Live-Beleg gespeichert)',
       pendingSync: 'Log-Sync ausstehend',

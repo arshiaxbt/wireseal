@@ -196,8 +196,7 @@ export const en: Messages = {
     oneCall: '1 call (24h)',
     signed: 'Signed {time}',
     noSavedSubtitle: 'No saved receipt yet',
-    noSavedBody:
-      'Every API response is Ed25519-signed. Run a live check below to generate and verify a receipt.',
+    noSavedBody: 'No saved receipt for this route. Run a live check with your provider to request one.',
     receipt: 'Ed25519 Receipt',
     copyJson: 'Copy JSON',
     verifyLocal: 'Verify locally',
@@ -697,6 +696,13 @@ export const en: Messages = {
       getApiKey: 'Get API Key',
     },
     verify: {
+      receiptGuide: 'How receipts work',
+      catalogAvailability: 'Catalog availability',
+      catalogDescription: 'The catalog lists routes. A receipt records which route served a request.',
+      signedResponse: 'Signed response',
+      signedDescription: 'Look for the Ed25519 signature in the response headers or in an SSE comment at the end of a stream.',
+      savedReceipt: 'Saved receipt (7 days)',
+      savedDescription: 'The gateway requests storage for incidents, a sample (1% by default) or requests with the header below. Check log inclusion separately.',
       optInChallenge: 'Opt-In BYOK TrustScore Challenge',
       sampleNotice: 'Sample 429 recovery receipt (illustrative demo — no live receipt saved yet)',
       pendingSync: 'Pending log sync',

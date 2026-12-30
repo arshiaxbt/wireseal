@@ -197,8 +197,7 @@ export const es: Messages = {
     oneCall: '1 llamada en 24 h',
     signed: 'Firmado {time}',
     noSavedSubtitle: 'Aún sin recibo guardado',
-    noSavedBody:
-      'Cada respuesta de la API se firma con Ed25519. Ejecuta una comprobación en vivo para generar y verificar un recibo.',
+    noSavedBody: 'No hay un recibo guardado para esta ruta. Haz una comprobación en vivo con tu proveedor para solicitar uno.',
     receipt: 'Recibo Ed25519',
     copyJson: 'Copiar JSON',
     verifyLocal: 'Verificar localmente',
@@ -699,6 +698,13 @@ export const es: Messages = {
       getApiKey: 'Obtener clave API',
     },
     verify: {
+      receiptGuide: 'Cómo funcionan los recibos',
+      catalogAvailability: 'Disponibilidad en el catálogo',
+      catalogDescription: 'El catálogo muestra las rutas. El recibo registra cuál atendió la solicitud.',
+      signedResponse: 'Respuesta firmada',
+      signedDescription: 'Busca la firma Ed25519 en las cabeceras de la respuesta o en un comentario SSE al final del flujo.',
+      savedReceipt: 'Recibo guardado (7 días)',
+      savedDescription: 'Se solicita el guardado en caso de incidente, por muestreo (1 % por defecto) o con la siguiente cabecera. La inclusión en el registro se comprueba por separado.',
       optInChallenge: 'Reto BYOK TrustScore opcional',
       sampleNotice: 'Recibo de ejemplo de recuperación 429 (demo ilustrativa — aún sin recibo en vivo)',
       pendingSync: 'Sincronización de registro pendiente',

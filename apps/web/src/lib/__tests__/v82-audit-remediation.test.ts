@@ -905,14 +905,16 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(readme).toContain('remain open source forever');
     });
 
-    it('distinguishes Catalog Live vs Signed response vs Saved receipt in verify-ledger and proof-drawer', () => {
-      const verifySrc = readFileSync(
-        resolve(WEB_ROOT, 'src/components/verify-ledger.tsx'),
-        'utf8',
-      );
-      expect(verifySrc).toContain('Catalog Live');
-      expect(verifySrc).toContain('Signed response (100%)');
-      expect(verifySrc).toContain('Saved receipt (7 days)');
+    it('separates route availability, signature delivery and receipt retention in the guide', () => {
+      const copy = enMessages.extras.verify;
+      expect(copy.catalogAvailability).toBe('Catalog availability');
+      expect(copy.signedResponse).toBe('Signed response');
+      expect(copy.signedDescription).toContain('headers');
+      expect(copy.signedDescription).toContain('SSE comment');
+      expect(copy.savedReceipt).toBe('Saved receipt (7 days)');
+      expect(copy.savedDescription).toContain('1%');
+      expect(copy.savedDescription).toContain('inclusion');
+      expect(enMessages.proofDrawer.noSavedBody).not.toContain('Every API response');
     });
   });
 

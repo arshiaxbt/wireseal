@@ -3,6 +3,7 @@
 
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { ActivationWait } from './activation-evidence';
 import { activationRecovery } from '@/lib/activation-recovery';
@@ -46,7 +47,7 @@ import { CopyButton } from './copy-button';
 import { RoutingSimulator } from './routing-simulator';
 import { ViewModeTabs } from './view-mode-tabs';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
-import { formatMessage, type Locale } from '@/lib/i18n';
+import { formatMessage } from '@/lib/i18n';
 import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
@@ -160,132 +161,6 @@ function buildQuantizationMap(
   return out;
 }
 
-const RECEIPT_LIFECYCLE_COPY: Readonly<
-  Record<
-    Locale,
-    {
-      readonly catalogLiveTitle: string;
-      readonly catalogLiveDesc: string;
-      readonly signedResponseTitle: string;
-      readonly signedResponseDesc: string;
-      readonly savedReceiptTitle: string;
-      readonly savedReceiptDesc: string;
-    }
-  >
-> = {
-  en: {
-    catalogLiveTitle: 'Catalog Live',
-    catalogLiveDesc: 'Route is online in the catalog — not proof of a past call.',
-    signedResponseTitle: 'Signed response (100%)',
-    signedResponseDesc: 'Every response includes Ed25519 signature and SHA-256 digest headers.',
-    savedReceiptTitle: 'Saved receipt (7 days)',
-    savedReceiptDesc:
-      'Stored 7 days for rcpt_ lookup on incidents, 1% sampling, or X-Wireseal-Persist-Receipt: true.',
-  },
-  es: {
-    catalogLiveTitle: 'Catalog Live',
-    catalogLiveDesc: 'Ruta disponible en el catálogo — no prueba una llamada previa.',
-    signedResponseTitle: 'Respuesta firmada (100%)',
-    signedResponseDesc: 'Cada respuesta incluye firma Ed25519 y resúmenes SHA-256 en cabeceras.',
-    savedReceiptTitle: 'Recibo guardado (7 días)',
-    savedReceiptDesc:
-      'Guardado 7 días para consulta rcpt_ en incidentes, muestreo del 1% o X-Wireseal-Persist-Receipt: true.',
-  },
-  zh: {
-    catalogLiveTitle: 'Catalog Live（目录在线）',
-    catalogLiveDesc: '仅表示路由在线，不作为历史调用证明。',
-    signedResponseTitle: '签名响应（100%）',
-    signedResponseDesc: '每次响应均附带 Ed25519 签名与 SHA-256 摘要响应头。',
-    savedReceiptTitle: '已保存回执（7 天）',
-    savedReceiptDesc:
-      '在异常事件、默认 1% 采样或传入 X-Wireseal-Persist-Receipt: true 时保留 7 天供 rcpt_ 查询。',
-  },
-  fa: {
-    catalogLiveTitle: 'Catalog Live (در دسترس)',
-    catalogLiveDesc: 'فقط نشان‌دهنده آنلاین بودن مسیر در کاتالوگ است، نه گواهی فراخوانی گذشته.',
-    signedResponseTitle: 'پاسخ امضاشده (۱۰۰٪)',
-    signedResponseDesc: 'همه پاسخ‌ها دارای هدر امضای Ed25519 و چکیده SHA-256 هستند.',
-    savedReceiptTitle: 'رسید ذخیره‌شده (۷ روز)',
-    savedReceiptDesc:
-      'در رخدادها، نمونه‌برداری ۱٪ یا با X-Wireseal-Persist-Receipt: true به مدت ۷ روز برای جستجوی rcpt_ نگهداری می‌شود.',
-  },
-  ja: {
-    catalogLiveTitle: 'Catalog Live（稼働中）',
-    catalogLiveDesc: 'カタログ上のルート稼働を示し、過去の呼び出し証明ではありません。',
-    signedResponseTitle: '署名付き応答（100%）',
-    signedResponseDesc:
-      'すべての応答に Ed25519 署名と SHA-256 ダイジェストヘッダーが付与されます。',
-    savedReceiptTitle: '保存済みレシート（7日間）',
-    savedReceiptDesc:
-      'インシデント、1% サンプリング、または X-Wireseal-Persist-Receipt: true で rcpt_ 照会用に7日間保存されます。',
-  },
-  ko: {
-    catalogLiveTitle: 'Catalog Live (온라인)',
-    catalogLiveDesc: '카탈로그상 경로 온라인 여부만 나타내며 과거 호출 증명은 아닙니다.',
-    signedResponseTitle: '서명된 응답 (100%)',
-    signedResponseDesc: '모든 응답에 Ed25519 서명과 SHA-256 다이제스트 헤더가 포함됩니다.',
-    savedReceiptTitle: '저장된 영수증 (7일)',
-    savedReceiptDesc:
-      '인시던트, 1% 샘플링 또는 X-Wireseal-Persist-Receipt: true 시 rcpt_ 조회용으로 7일간 보관됩니다.',
-  },
-  de: {
-    catalogLiveTitle: 'Catalog Live (Online)',
-    catalogLiveDesc: 'Route ist im Katalog online — kein Nachweis für frühere Aufrufe.',
-    signedResponseTitle: 'Signierte Antwort (100 %)',
-    signedResponseDesc: 'Jede Antwort enthält Ed25519-Signatur- und SHA-256-Digest-Header.',
-    savedReceiptTitle: 'Gespeicherter Beleg (7 Tage)',
-    savedReceiptDesc:
-      '7 Tage für rcpt_-Abfragen bei Vorfällen, 1-%-Sampling oder X-Wireseal-Persist-Receipt: true gespeichert.',
-  },
-  fr: {
-    catalogLiveTitle: 'Catalog Live (En ligne)',
-    catalogLiveDesc: 'Route en ligne dans le catalogue — ne prouve pas un appel passé.',
-    signedResponseTitle: 'Réponse signée (100 %)',
-    signedResponseDesc:
-      'Chaque réponse inclut les en-têtes de signature Ed25519 et d’empreinte SHA-256.',
-    savedReceiptTitle: 'Reçu enregistré (7 jours)',
-    savedReceiptDesc:
-      'Conservé 7 jours pour recherche rcpt_ en cas d’incident, échantillonnage 1 % ou X-Wireseal-Persist-Receipt: true.',
-  },
-  pt: {
-    catalogLiveTitle: 'Catalog Live (Online)',
-    catalogLiveDesc: 'Rota online no catálogo — não comprova uma chamada anterior.',
-    signedResponseTitle: 'Resposta assinada (100%)',
-    signedResponseDesc: 'Toda resposta inclui cabeçalhos de assinatura Ed25519 e resumo SHA-256.',
-    savedReceiptTitle: 'Recibo salvo (7 dias)',
-    savedReceiptDesc:
-      'Salvo por 7 dias para consulta rcpt_ em incidentes, amostragem de 1% ou X-Wireseal-Persist-Receipt: true.',
-  },
-  ru: {
-    catalogLiveTitle: 'Catalog Live (Онлайн)',
-    catalogLiveDesc: 'Маршрут доступен в каталоге — это не доказательство прошлых вызовов.',
-    signedResponseTitle: 'Подписанный ответ (100%)',
-    signedResponseDesc: 'Каждый ответ содержит заголовки подписи Ed25519 и дайджеста SHA-256.',
-    savedReceiptTitle: 'Сохранённая квитанция (7 дней)',
-    savedReceiptDesc:
-      'Хранится 7 дней для поиска rcpt_ при инцидентах, выборке 1% или X-Wireseal-Persist-Receipt: true.',
-  },
-  ar: {
-    catalogLiveTitle: 'Catalog Live (متاح)',
-    catalogLiveDesc: 'يشير إلى توفر المسار في الكتالوج — وليس إثباتاً لطلب سابق.',
-    signedResponseTitle: 'استجابة موقّعة (100%)',
-    signedResponseDesc: 'تتضمن كل استجابة ترويسات توقيع Ed25519 وبصمة SHA-256.',
-    savedReceiptTitle: 'إيصال محفوظ (7 أيام)',
-    savedReceiptDesc:
-      'يُحفظ 7 أيام للبحث عبر rcpt_ عند الحوادث أو العيّنة 1% أو X-Wireseal-Persist-Receipt: true.',
-  },
-  tr: {
-    catalogLiveTitle: 'Catalog Live (Çevrimiçi)',
-    catalogLiveDesc:
-      'Rotanın katalogda çevrimiçi olduğunu gösterir — geçmiş çağrı kanıtı değildir.',
-    signedResponseTitle: 'İmzalı yanıt (%100)',
-    signedResponseDesc: 'Her yanıt Ed25519 imza ve SHA-256 özet üstbilgilerini içerir.',
-    savedReceiptTitle: 'Kayıtlı makbuz (7 gün)',
-    savedReceiptDesc:
-      'Olaylarda, %1 örneklemede veya X-Wireseal-Persist-Receipt: true ile rcpt_ sorgusu için 7 gün saklanır.',
-  },
-};
-
 export function VerifyLedger({
   initialRecentReceipts,
 }: {
@@ -294,7 +169,7 @@ export function VerifyLedger({
   const searchParams = useSearchParams();
   const { directory, apiBaseUrl, openProofForModel, zdrOnly } = useWireseal();
   const { t, locale } = useI18n();
-  const lifecycleCopy = RECEIPT_LIFECYCLE_COPY[locale];
+  const lifecycleCopy = t.extras.verify;
   const permalinkCopy = getReceiptPermalinkCopy(locale);
   const reduceMotion = useReducedMotion();
   const [accessFilter, setAccessFilter] = React.useState<AccessFilter>('all');
@@ -915,39 +790,33 @@ export function VerifyLedger({
           data-receipt-lifecycle="true"
           className="group pt-0.5 text-[11px] text-muted-foreground"
           summaryClassName="inline-flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
-          title={
-            <>
-              <span>
-                {lifecycleCopy.catalogLiveTitle} · {lifecycleCopy.signedResponseTitle} ·{' '}
-                {lifecycleCopy.savedReceiptTitle}
-              </span>
-            </>
-          }
+          title={lifecycleCopy.receiptGuide}
         >
           <div className="mt-2 grid gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-3">
             <div>
               <div className="font-mono font-medium text-foreground">
-                {lifecycleCopy.catalogLiveTitle}
+                {lifecycleCopy.catalogAvailability}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
-                {lifecycleCopy.catalogLiveDesc}
+                {lifecycleCopy.catalogDescription}
               </p>
             </div>
             <div>
               <div className="font-mono font-medium text-foreground">
-                {lifecycleCopy.signedResponseTitle}
+                {lifecycleCopy.signedResponse}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
-                {lifecycleCopy.signedResponseDesc}
+                {lifecycleCopy.signedDescription}
               </p>
             </div>
             <div>
-              <div className="font-mono font-medium text-verified">
-                {lifecycleCopy.savedReceiptTitle}
+              <div className="font-mono font-medium text-foreground">
+                {lifecycleCopy.savedReceipt}
               </div>
               <p className="mt-0.5 leading-relaxed text-muted-foreground">
-                {lifecycleCopy.savedReceiptDesc}
+                {lifecycleCopy.savedDescription}
               </p>
+              <code dir="ltr" className="mt-1 block break-all">{WIRESEAL_HEADERS.PERSIST_RECEIPT}: true</code>
             </div>
           </div>
         </MinimalDisclosure>

@@ -196,8 +196,7 @@ export const ar: Messages = {
     oneCall: 'طلب واحد (24 ساعة)',
     signed: 'موقَّع {time}',
     noSavedSubtitle: 'لا يوجد إيصال محفوظ بعد',
-    noSavedBody:
-      'كل استجابة API موقَّعة بـ Ed25519. نفّذ فحصاً حياً أدناه لتوليد إيصال والتحقق منه.',
+    noSavedBody: 'لا يوجد إيصال محفوظ لهذا المسار. لطلب إيصال، شغّل فحصًا مباشرًا لدى مزوّدك.',
     receipt: 'إيصال Ed25519',
     copyJson: 'نسخ JSON',
     verifyLocal: 'تحقق محلياً',
@@ -695,6 +694,13 @@ export const ar: Messages = {
       getApiKey: 'احصل على مفتاح API',
     },
     verify: {
+      receiptGuide: 'كيف تعمل الإيصالات؟',
+      catalogAvailability: 'التوفر في الدليل',
+      catalogDescription: 'يعرض الدليل المسارات المتاحة. يسجّل الإيصال المسار الذي عالج الطلب.',
+      signedResponse: 'استجابة موقّعة',
+      signedDescription: 'ابحث عن توقيع Ed25519 في ترويسات الاستجابة أو في تعليق SSE في نهاية البث.',
+      savedReceipt: 'إيصال محفوظ (7 أيام)',
+      savedDescription: 'يُطلب الحفظ عند وقوع حادثة أو اختيار عيّنة (1% افتراضيًا) أو إرسال الترويسة أدناه. يُتحقق من الإدراج في السجل بشكل مستقل.',
       optInChallenge: 'تحدي BYOK TrustScore الاختياري',
       sampleNotice: 'إيصال عينة لتجاوز 429 (مثال توضيحي — لا يوجد إيصال حي محفوظ بعد)',
       pendingSync: 'بانتظار مزامنة السجل',

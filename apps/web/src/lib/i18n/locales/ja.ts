@@ -196,8 +196,7 @@ export const ja: Messages = {
     oneCall: '1回呼び出し (24h)',
     signed: '{time} に署名',
     noSavedSubtitle: '保存済みレシートはまだありません',
-    noSavedBody:
-      'すべてのAPI応答はEd25519で署名されます。下のライブ検証を実行するとレシートを生成・検証できます。',
+    noSavedBody: 'この経路には保存済みレシートがありません。プロバイダーでライブチェックを実行するとレシートを要求できます。',
     receipt: 'Ed25519レシート',
     copyJson: 'JSONをコピー',
     verifyLocal: 'ローカルで検証',
@@ -697,6 +696,13 @@ export const ja: Messages = {
       getApiKey: 'APIキーを取得',
     },
     verify: {
+      receiptGuide: 'レシートの仕組み',
+      catalogAvailability: 'カタログの提供状況',
+      catalogDescription: 'カタログには経路の一覧が表示されます。実際にリクエストを処理した経路はレシートに記録されます。',
+      signedResponse: '署名付き応答',
+      signedDescription: 'Ed25519 署名は応答ヘッダーか、ストリーム末尾の SSE コメントで確認できます。',
+      savedReceipt: '保存済みレシート（7 日間）',
+      savedDescription: 'インシデント発生時、サンプリング時（既定は 1%）、または下記のヘッダーを送信したときに保存を要求します。ログへの収録は別途検証します。',
       optInChallenge: 'オプトインBYOK TrustScoreチャレンジ',
       sampleNotice: '429復旧レシートのサンプル（デモ表示 — ライブレシートはまだ保存されていません）',
       pendingSync: 'ログ同期待ち',

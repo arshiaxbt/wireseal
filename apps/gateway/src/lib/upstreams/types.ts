@@ -126,6 +126,10 @@ export interface OpenAiUsage {
   readonly cache_creation_input_tokens?: number;
 }
 
+export function isJsonResponse(response: Response): boolean {
+  return /^application\/(?:[^;\s/]+\+)?json\s*(?:;|$)/i.test(response.headers.get('content-type') ?? '');
+}
+
 export function isTokenCount(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 }

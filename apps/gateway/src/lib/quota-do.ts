@@ -750,6 +750,7 @@ function isActiveRateLimitSnapshot(
 export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
   private schemaReady = false;
   private alarmScheduled = false;
+  private pendingAlarm?: Promise<void>;
   private lastPrunedMinute = -1;
   private lastPrunedRetentionDay: string | null = null;
   private lastPrunedHourlyRetentionHour: string | null = null;
@@ -808,27 +809,18 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     );
   }
 
-  private scheduleFlushAlarmIfNeeded(wasClean: boolean): void {
-    if (!wasClean && this.alarmScheduled) {
-      return;
-    }
+  private scheduleFlushAlarmIfNeeded(): void {
+    if (this.alarmScheduled || this.pendingAlarm) return;
+    // RAM-only traffic never waits for storage. A concurrent durable enqueue
+    // must distinguish an in-flight scheduling attempt from a confirmed alarm.
+    this.pendingAlarm = this.scheduleAlarm().catch(() => {
+      // Retry on the next write, or immediately from a waiting durable enqueue.
+    }).finally(() => { this.pendingAlarm = undefined; });
+  }
+
+  private async scheduleAlarm(): Promise<void> {
+    await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
     this.alarmScheduled = true;
-    const storage = this.ctx?.storage as
-      | { setAlarm?: (scheduledTime: number | Date) => Promise<void> | void }
-      | undefined;
-    if (typeof storage?.setAlarm !== 'function') {
-      return;
-    }
-    try {
-      const result = storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-      if (result && typeof (result as Promise<unknown>).catch === 'function') {
-        void (result as Promise<unknown>).catch(() => {
-          this.alarmScheduled = false;
-        });
-      }
-    } catch {
-      this.alarmScheduled = false;
-    }
   }
 
   private getOrHydrateUserDay(userId: string, day: string): CachedUserDayCounter {
@@ -1864,7 +1856,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     } finally {
       this.alarmScheduled = false;
       if (this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(true);
+        this.scheduleFlushAlarmIfNeeded();
       }
     }
   }
@@ -1888,12 +1880,11 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
   private async enqueueApiKeyUsage(apiKeyId: string, userId: string, nowMs: number) {
     this.ensureApiKeyUsageTable();
+    if (this.pendingAlarm) await this.pendingAlarm;
     if (!this.alarmScheduled) {
       // Preserve an alarm that was scheduled by a previous instance.
-      if (!(await this.ctx.storage.getAlarm?.())) {
-        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-      }
-      this.alarmScheduled = true;
+      if (await this.ctx.storage.getAlarm?.()) this.alarmScheduled = true;
+      else await this.scheduleAlarm();
     }
     this.sql.exec(`INSERT INTO pending_api_key_usage (batch_id, key_id, user_id, delta, last_ms)
       VALUES (?, ?, ?, 1, ?)
@@ -1919,8 +1910,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     } finally {
       if (this.sql.exec('SELECT 1 FROM pending_api_key_usage LIMIT 1').toArray().length) {
-        await this.ctx.storage.setAlarm(Date.now() + DO_FLUSH_ALARM_INTERVAL_MS);
-        this.alarmScheduled = true;
+        await this.scheduleAlarm();
       }
     }
   }
@@ -2395,7 +2385,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     }
 
-    const wasClean = !this.hasDirtyState();
     try {
       userDayState.requests += 1;
       this.addDirtyUserDay(input.userId, day, 1, 0);
@@ -2410,7 +2399,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     } finally {
       if (this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(wasClean);
+        this.scheduleFlushAlarmIfNeeded();
       }
     }
 
@@ -2468,7 +2457,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       if (effectiveUserId && (actualTokens > 0 || normalizedRateLimit !== null)) {
         const dayBucket = utcDayBucket(nowMs);
         let userDayTokens = 0;
-        const wasClean = !this.hasDirtyState();
         try {
           if (actualTokens > 0) {
             const userDayState = this.getOrHydrateUserDay(effectiveUserId, dayBucket);
@@ -2497,7 +2485,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
           }
         } finally {
           if (this.hasDirtyState()) {
-            this.scheduleFlushAlarmIfNeeded(wasClean);
+            this.scheduleFlushAlarmIfNeeded();
           }
         }
         return {
@@ -2520,7 +2508,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
 
     const userDayState = this.getOrHydrateUserDay(lease.userId, lease.dayBucket);
     const keyIdForRelease = lease.apiKeyId ?? input.apiKeyId ?? null;
-    const wasClean = !this.hasDirtyState();
     let globalDayTokens = 0;
 
     try {
@@ -2559,7 +2546,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       }
     } finally {
       if ((capped || actualTokens > 0 || normalizedRateLimit !== null) && this.hasDirtyState()) {
-        this.scheduleFlushAlarmIfNeeded(wasClean);
+        this.scheduleFlushAlarmIfNeeded();
       }
     }
 
@@ -2682,7 +2669,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       nowMs,
     );
     if (normalizedRateLimit) {
-      const wasClean = !this.hasDirtyState();
       if (normalizedRateLimit.observedAtMs > this.latestEventTimestampMs) {
         this.latestEventTimestampMs = normalizedRateLimit.observedAtMs;
       }
@@ -2690,7 +2676,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
         this.latestEventTimestampMs = nowMs;
       }
       this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
-      this.scheduleFlushAlarmIfNeeded(wasClean);
+      this.scheduleFlushAlarmIfNeeded();
     }
 
     return {
@@ -2828,7 +2814,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const apiKeyId = input.apiKeyId?.trim() || null;
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
-    const wasClean = !this.hasDirtyState();
 
     state.requestsToday += 1;
     state.promptTokensToday += promptTokens;
@@ -2887,7 +2872,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     if (normalizedRateLimit) {
       this.recordUpstreamRateLimitInRam(input.userId, normalizedRateLimit);
     }
-    this.scheduleFlushAlarmIfNeeded(wasClean);
+    this.scheduleFlushAlarmIfNeeded();
 
     return { day, nowMs };
   }
@@ -2904,7 +2889,6 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
     const count = Math.max(1, Math.round(input.count ?? 1));
 
     const state = this.getOrHydrateTelemetry(input.userId, day);
-    const wasClean = !this.hasDirtyState();
 
     state.failoversDodgedToday += count;
     this.addDirtyTelemetry(input.userId, day, {
@@ -2930,7 +2914,7 @@ export class QuotaCoordinatorDO extends DurableObject<GatewayBindings> {
       estimatedUsdSaved: 0,
       timestampMs: nowMs,
     });
-    this.scheduleFlushAlarmIfNeeded(wasClean);
+    this.scheduleFlushAlarmIfNeeded();
 
     return this.getDailyTelemetry({ userId: input.userId, day, nowMs });
   }

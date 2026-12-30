@@ -228,6 +228,7 @@ function renderAboutMarkdown(): string {
 - GitHub Repository: https://github.com/arshiaxbt/wireseal
 - X (Twitter): ${WIRESEAL_X_URL}
 - LinkedIn: ${WIRESEAL_LINKEDIN_URL}
+- Visual Regression Testing Sponsor: [Argos](https://argos-ci.com)
 - Contact: support@wireseal.dev (${APP_URL}/contact)`;
 }
 

@@ -80,6 +80,23 @@ export function AboutPageContent({ locale = 'en' }: { readonly locale?: Locale }
             .
           </p>
         </section>
+
+        <section className="space-y-1.5 py-5">
+          <h2 className="text-sm font-semibold text-foreground">Open-source supporters</h2>
+          <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
+            Playwright visual regression testing across locales and themes is sponsored by{' '}
+            <a
+              dir="ltr"
+              href="https://argos-ci.com"
+              target="_blank"
+              rel="noopener"
+              className="text-foreground underline underline-offset-4"
+            >
+              Argos
+            </a>
+            .
+          </p>
+        </section>
       </article>
 
       <div className="flex flex-wrap gap-4 border-t border-border pt-5 text-xs">

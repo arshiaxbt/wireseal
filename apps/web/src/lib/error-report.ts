@@ -58,13 +58,28 @@ function isClientAbortedRscFlightNoise(
   return false;
 }
 
+function isStaleDeployChunkError(
+  name: string,
+  message: string,
+  stack: string | undefined,
+): boolean {
+  if (stack && DB_OR_SERVER_STACK_RE.test(stack)) return false;
+  if (name === 'ChunkLoadError') return true;
+  return (
+    /Loading (?:CSS )?chunk [^\s]+ failed/i.test(message) ||
+    /Failed to fetch dynamically imported module/i.test(message) ||
+    /Importing a module script failed/i.test(message)
+  );
+}
+
 /** Apply before browser dispatch and again when accepting reports from older clients. */
 export function boundaryReport(input: Record<string, unknown>) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const message = typeof input.message === 'string' ? input.message.slice(0, 1_024).trim() : '';
   const stack = typeof input.stack === 'string' ? input.stack.slice(0, 16_384) : undefined;
   if ((!name && !message) || isExternalDomTranslationNoise(name, message) ||
-      isClientAbortedRscFlightNoise(name || 'Error', message, stack, input)) return null;
+      isClientAbortedRscFlightNoise(name || 'Error', message, stack, input) ||
+      isStaleDeployChunkError(name, message, stack)) return null;
 
   const source = input.source === 'route-error-boundary' || input.source === 'global-error-boundary'
     ? input.source : 'error-boundary';

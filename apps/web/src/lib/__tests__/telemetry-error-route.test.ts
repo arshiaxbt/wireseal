@@ -97,6 +97,50 @@ describe('minimal browser diagnostics', () => {
     expect(mockCaptureSentryException).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { name: 'ChunkLoadError', message: 'Chunk failed' },
+    { name: 'Error', message: 'Loading chunk 482 failed. (timeout: https://wireseal.dev/_next/static/chunks/482.js)' },
+    { name: 'Error', message: 'Loading CSS chunk styles-abc failed.' },
+    { name: 'TypeError', message: 'Failed to fetch dynamically imported module: https://wireseal.dev/_next/static/chunks/3auahouvu2m67.js' },
+    { name: 'TypeError', message: 'Importing a module script failed.' },
+  ])('suppresses stale-deploy chunk skew noise: $name / $message', async (input) => {
+    const res = await report({ ...input, route: '/models' }, '198.51.100.6');
+    expect(res.status).toBe(204);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(mockCaptureSentryException).not.toHaveBeenCalled();
+  });
+
+  it('keeps DB/server-stack ChunkLoadError and real Turbopack runtime TypeError frames', async () => {
+    const serverRes = await report(
+      { name: 'ChunkLoadError', message: 'Loading chunk 12 failed', stack: 'at @wireseal/db/client.js:12:4' },
+      '198.51.100.7',
+    );
+    expect(serverRes.status).toBe(204);
+    expect(mockCaptureSentryException).toHaveBeenCalledTimes(1);
+
+    mockCaptureSentryException.mockClear();
+    const runtimeRes = await report(
+      {
+        name: 'TypeError',
+        message: 'Cannot read properties of undefined',
+        route: '/models',
+        stack: 'at render (https://wireseal.dev/_next/static/chunks/3auahouvu2m67.js:1:42)',
+      },
+      '198.51.100.8',
+    );
+    expect(runtimeRes.status).toBe(204);
+    expect(mockCaptureSentryException).toHaveBeenCalledTimes(1);
+    expect(mockCaptureSentryException).toHaveBeenCalledWith(
+      'https://public@o1.ingest.sentry.io/1',
+      expect.objectContaining({
+        name: 'TypeError',
+        message: '',
+        stack: 'at /_next/static/chunks/3auahouvu2m67.js:1:42',
+      }),
+      expect.objectContaining({ service: 'wireseal-web', route: '/models', omitExceptionDetails: true }),
+    );
+  });
+
   it.each(['abort', 'timeout', 'oversize'] as const)('ends %s with a released reader even when cancel stalls', async (reason) => {
     vi.useFakeTimers();
     try {

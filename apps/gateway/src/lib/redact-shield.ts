@@ -67,6 +67,7 @@ export function parseRedactMode(headers: Headers): RedactMode {
 
 interface SecretDetectionRule {
   readonly regex: RegExp;
+  readonly requires?: string;
   readonly mode: 'whole' | 'value' | 'url-trim' | 'env-value' | 'json-env-value' | 'escaped-json-env-value';
 }
 
@@ -161,11 +162,13 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /(?:postgres|postgresql|mysql|mongodb(?:\+srv)?|redis|amqp):\\?\/\\?\/(?:\\\/|[^\s"'`<>\\])+/gi,
+    requires: ':',
     mode: 'url-trim',
   },
   {
     regex:
       /https?:\\?\/\\?\/(?=(?:[^\s"'\x60<>\\/?#@]|\\(?!["'\\/]))+@)(?:\\\/|[^\s"'\x60<>\\])+/gi,
+    requires: '@',
     mode: 'url-trim',
   },
   // Capture entire values before matching provider-specific substrings inside them.
@@ -176,12 +179,14 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /((?:\\?["']?(?:Proxy-)?Authorization\\?["']?[ \t]*:[ \t]*\\?["']?)Basic[ \t]+)[A-Za-z0-9+/=_-]{8,}/gi,
+    requires: ':',
     mode: 'value',
   },
   { regex: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, mode: 'value' },
   // Start only once per token, including on long runs of repeated JWT prefixes.
   {
     regex: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    requires: '.',
     mode: 'whole',
   },
   // Provider & platform API keys
@@ -218,6 +223,7 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /(["'])(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\1[ \t]*:[ \t]*(?:"((?:[^"\\\r\n]|\\.){6,1024})"|'((?:[^'\\\r\n]|\\.){6,1024})')/gi,
+    requires: ':',
     mode: 'json-env-value',
   },
   // Consume each escaped JSON quote or backslash as one unit so a quote
@@ -226,10 +232,11 @@ const SECRET_RULES: readonly SecretDetectionRule[] = [
   {
     regex:
       /\\"(?:[A-Za-z0-9_-]{0,64}[_-])?(PASSWORD|PASSWD|PASS|SECRET[_-]?KEY|SECRET|TOKEN|API[_-]?KEY|PRIVATE[_-]?KEY|ACCESS[_-]?KEY|AUTH[_-]?KEY|CLIENT[_-]?SECRET|DATABASE_URL|DB_URL)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\(?!["\\])|\\\\(?:\\["\\]|[^"\\\r\n])){6,1024})\\"/gi,
+    requires: ':',
     mode: 'escaped-json-env-value',
   },
   // A word boundary would retry the entire remaining local part after every dot.
-  { regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
+  { requires: '@', regex: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, mode: 'whole' },
 ];
 
 // Match across invisible formatting marks, but replace the original span so
@@ -307,9 +314,13 @@ class SecretScrubberState {
   private scrubCredentials(current: string, stripMarks: boolean): string {
     let view = visibleText(current, stripMarks);
     for (const rule of SECRET_RULES) {
+      if (rule.requires && !view.text.includes(rule.requires)) continue;
       let out = '';
       let cursor = 0;
-      for (const match of view.text.matchAll(rule.regex)) {
+      // This synchronous pass never yields. Reset the global pattern here
+      // instead of cloning every RegExp and iterator for each message.
+      rule.regex.lastIndex = 0;
+      for (let match = rule.regex.exec(view.text); match; match = rule.regex.exec(view.text)) {
         let start = match.index;
         let end = match.index + match[0].length;
         if (rule.mode === 'value') {

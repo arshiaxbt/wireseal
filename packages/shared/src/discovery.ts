@@ -52,6 +52,7 @@ export const GUIDE_SLUGS = [
   'deploy-on-railway',
   'claude-code-gateway',
   'litellm-to-wireseal',
+  'helicone-to-wireseal',
 ] as const;
 
 export const CATALOG = {

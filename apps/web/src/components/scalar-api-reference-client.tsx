@@ -222,7 +222,7 @@ export function buildOpenApiCurl(baseUrl: string, op: OpenApiOperation, spec: Op
     lines.push('  -H "Content-Type: application/json"');
     const firstMediaExample =
       jsonBody.examples && isPlainObject(jsonBody.examples)
-        ? Object.values(jsonBody.examples).find((entry) => entry && 'value' in entry)?.value
+        ? Object.values(jsonBody.examples).find((entry) => isPlainObject(entry) && 'value' in entry)?.value
         : undefined;
     const sample =
       jsonBody.example !== undefined
@@ -266,9 +266,10 @@ export function parseOpenApiSpec(spec: OpenApiSpec | null): {
         description: typeof rawOp.description === 'string' ? rawOp.description : undefined,
         tags: opTags,
         parameters: parameters.length > 0 ? parameters : undefined,
-        requestBody: isPlainObject(rawOp.requestBody)
-          ? (rawOp.requestBody as OpenApiOperation['requestBody'])
-          : undefined,
+        requestBody:
+          isPlainObject(rawOp.requestBody) && isPlainObject(rawOp.requestBody.content)
+            ? (rawOp.requestBody as OpenApiOperation['requestBody'])
+            : undefined,
         responses: isPlainObject(rawOp.responses)
           ? (rawOp.responses as OpenApiOperation['responses'])
           : undefined,

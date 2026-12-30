@@ -87,7 +87,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'How do I stack DeepSeek free quotas across multiple providers?',
         answer:
-          'Connect Munito, TokenRouter, Vaaya, Kado (1,000 RPD), DL.new (10M tok/wk), and OrcaRouter in /keys, then call deepseek/deepseek-v4.1-flash-1214:never-stop — Wireseal rotates automatically on HTTP 429.',
+          'Connect Munito, TokenRouter, Vaaya, Kado (1,000 RPD), DL.new (10M tok/wk), OrcaRouter, and Inferaft (Non-ZDR; 10M tok/day launch promo through Jan 8 UTC, transitioning to standard recurring free daily limits on Jan 9 UTC) in /keys, then call deepseek/deepseek-v4.1-flash-1214:never-stop — Wireseal rotates automatically on HTTP 429. Use :zdr to exclude Non-ZDR pools like Inferaft.',
       },
       {
         question: 'Does DeepSeek V4.1 Flash work with Claude Code and Cursor?',

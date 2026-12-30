@@ -128,4 +128,36 @@ describe('Native OpenAPI 3.1 Explorer helpers', () => {
       baseUrl: 'https://api.wireseal.dev',
     });
   });
+
+  it('skips malformed non-object path items, operations, and requestBody examples', () => {
+    const malformed = {
+      servers: [{ url: 'https://api.wireseal.dev' }],
+      paths: {
+        '/bad-path': 'not-an-object',
+        '/mixed': {
+          get: null,
+          post: {
+            tags: ['Test'],
+            requestBody: {
+              content: {
+                'application/json': {
+                  examples: {
+                    bad: 'primitive',
+                    good: { value: { ok: true } },
+                  },
+                },
+              },
+            },
+            responses: { '200': { description: 'OK' } },
+          },
+        },
+      },
+    } as unknown as OpenApiSpec;
+
+    const parsed = parseOpenApiSpec(malformed);
+    expect(parsed.operations).toHaveLength(1);
+    expect(parsed.operations[0]?.path).toBe('/mixed');
+    const curl = buildOpenApiCurl(parsed.baseUrl, parsed.operations[0]!, malformed);
+    expect(curl).toContain('"ok": true');
+  });
 });

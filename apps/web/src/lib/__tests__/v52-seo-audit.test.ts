@@ -123,6 +123,7 @@ const ENGINEERING_GUIDE_PATHS = [
   '/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem',
   '/guides/claude-code-gateway',
   '/guides/litellm-to-wireseal',
+  '/guides/helicone-to-wireseal',
 ] as const;
 
 const EXPECTED_GUIDE_PATHS = [

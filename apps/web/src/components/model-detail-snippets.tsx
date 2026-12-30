@@ -678,8 +678,8 @@ export function ModelDetailSnippets({
                     {tab.label}
                     {active && (
                       <motion.span
-                        layoutId={id}
-                        transition={SPRING_CONTROL}
+                        layoutId={reduced ? undefined : id}
+                        transition={reduced ? { duration: 0 } : SPRING_CONTROL}
                         aria-hidden="true"
                         className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] rounded-full bg-verified shadow-[0_0_10px_rgba(16,185,129,0.55)]"
                       />

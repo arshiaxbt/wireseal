@@ -788,8 +788,8 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
             >
               {active && (
                 <motion.span
-                  layoutId="admin-tab"
-                  transition={SPRING_CONTROL}
+                  layoutId={reduced ? undefined : 'admin-tab'}
+                  transition={reduced ? { duration: 0 } : SPRING_CONTROL}
                   className="absolute inset-x-0 -bottom-0.5 h-0.5 bg-foreground"
                 />
               )}

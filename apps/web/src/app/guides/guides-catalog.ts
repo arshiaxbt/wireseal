@@ -105,6 +105,10 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
     command: 'npx @wireseal/cli migrate --from litellm --dry-run',
     note: 'Previews config rewrites to api.wireseal.dev/v1 without touching disk or printing secret values. Add --apply to write changes with automatic backups.',
   },
+  'helicone-to-wireseal': {
+    command: 'npx @wireseal/cli init --zdr',
+    note: 'Configures your coding client for api.wireseal.dev/v1 with Authorization: Bearer $WIRESEAL_API_KEY and strict :zdr routing.',
+  },
 };
 
 export interface GuideEntry extends Omit<GuidePageData, 'slug'> {
@@ -4647,6 +4651,128 @@ curl -iS ${SEO_API_URL}/v1/chat/completions \\
         question: 'How does Wireseal differ from self-hosting LiteLLM?',
         answer:
           'LiteLLM requires you to operate your own proxy server and bring paid or free keys. Wireseal offers a hosted zero-card gateway with 0% BYOK markup, built-in Ed25519 receipts, fail-closed :zdr routing, and an AGPL-3.0 self-hostable Docker image if you still want your own node.',
+      },
+    ] satisfies readonly SeoFaqItem[],
+  },
+  {
+    slug: 'helicone-to-wireseal',
+    group: 'setup',
+    shortTitle: 'Helicone to Wireseal',
+    categoryBadge: 'Migration',
+    title: 'Migrate from Helicone to Wireseal',
+    metaDescription:
+      'Replace oai.helicone.ai and Helicone-Auth with api.wireseal.dev/v1, 0% BYOK markup, fail-closed :zdr routing, and Ed25519 receipts without prompt logs.',
+    headline: 'Switch from Helicone proxy headers to Wireseal in minutes',
+    targetKeywords: [
+      'helicone alternative',
+      'helicone to wireseal',
+      'replace oai.helicone.ai',
+      'open source AI gateway no prompt logging',
+    ],
+    tldr: `Swap Helicone’s proxy URL (oai.helicone.ai/v1 or gateway.helicone.ai) and Helicone-Auth header for ${SEO_API_URL}/v1 and Authorization: Bearer $WIRESEAL_API_KEY — or bootstrap client configs with npx @wireseal/cli init --zdr. Wireseal keeps 0% BYOK markup, verifies routing with Ed25519 receipts without logging prompts, and fails closed on :zdr.`,
+    matrixEndpoint: `${SEO_API_URL}/v1`,
+    matrixSlug: 'deepseek/deepseek-v4.1-flash-1214:zdr',
+    matrixAdvantage: '0% BYOK markup · Ed25519 receipts without prompt logs · Fail-closed :zdr',
+    quickSpecs: [
+      {
+        label: 'Replace Base URL',
+        value: 'api.wireseal.dev/v1',
+        detail: 'Replaces oai.helicone.ai/v1 and gateway.helicone.ai',
+        mono: true,
+      },
+      {
+        label: 'Auth Header',
+        value: 'Authorization: Bearer',
+        detail: 'Replaces Helicone-Auth with a scoped wsl_live_ key',
+        mono: true,
+      },
+      {
+        label: 'BYOK Markup',
+        value: '0%',
+        detail: 'Zero markup on your upstream provider keys',
+        mono: true,
+      },
+      {
+        label: 'Prompt Privacy',
+        value: 'No prompt logging',
+        detail: 'Ed25519 receipts verify route & model without storing bodies',
+        mono: true,
+      },
+    ],
+    steps: [
+      {
+        stepNumber: 1,
+        title: 'Generate a scoped key or run the CLI setup',
+        description:
+          'Create a $0.00 virtual key in /keys (and connect your existing zero-card BYOK or OAuth providers with 0% markup), or let npx @wireseal/cli init --zdr update your local client config automatically.',
+        codeTitle: 'Bootstrap with @wireseal/cli',
+        code: `npx @wireseal/cli init --zdr`,
+      },
+      {
+        stepNumber: 2,
+        title: 'Replace Helicone’s base URL and headers',
+        description:
+          'Point OpenAI-compatible SDKs to https://api.wireseal.dev/v1 (or Anthropic clients to https://api.wireseal.dev/v1/messages). Remove Helicone-Auth, Helicone-Property-*, and proxy-only headers; Wireseal uses standard Bearer auth and model slug modifiers (:zdr, :redact, :never-stop) instead of custom headers.',
+        codeTitle: 'OpenAI SDK diff (TypeScript)',
+        code: `// Before (Helicone proxy)
+- baseURL: "https://oai.helicone.ai/v1", // or https://gateway.helicone.ai/v1
+- defaultHeaders: { "Helicone-Auth": \`Bearer \${process.env.HELICONE_API_KEY}\` },
+- apiKey: process.env.OPENAI_API_KEY,
+
+// After (Wireseal gateway)
++ baseURL: "${SEO_API_URL}/v1",
++ apiKey: process.env.WIRESEAL_API_KEY, // scoped Wireseal virtual key`,
+      },
+      {
+        stepNumber: 3,
+        title: 'Verify routing and Ed25519 receipts without prompt logs',
+        description:
+          'Send a single request and inspect the X-Wireseal-Receipt-* headers. Receipts prove which upstream provider and model answered without saving prompt text. Append :zdr whenever requests must fail closed with HTTP 422 instead of hitting non-ZDR pools.',
+        codeTitle: 'Verify migration with curl',
+        code: `curl -iS ${SEO_API_URL}/v1/chat/completions \\
+  -H "Authorization: Bearer $WIRESEAL_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "wireseal/never-stop:zdr:redact",
+    "messages": [{"role":"user","content":"Reply with OK."}],
+    "max_tokens": 32
+  }'`,
+      },
+    ],
+    recommendedModelIds: [
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3.8-27b',
+      'z-ai/glm-5.3:free',
+    ],
+    safetyTips: [
+      {
+        modifier: ':zdr',
+        title: 'Fail-closed privacy instead of passive headers',
+        detail:
+          'Append :zdr to enforce zero-data-retention upstream routing. If no ZDR route is live, Wireseal returns HTTP 422 rather than silently falling back to a logging pool.',
+      },
+      {
+        modifier: ':redact',
+        title: 'Scrub secrets before upstream dispatch',
+        detail:
+          'Add :redact to strip API keys, tokens, and PII locally before forwarding requests upstream. Original values stay out of provider payloads and Wireseal does not log prompt bodies.',
+      },
+    ] satisfies readonly GuideSafetyTip[],
+    faqs: [
+      {
+        question: 'Why are teams moving from Helicone to Wireseal?',
+        answer:
+          'With Helicone US sign-in disabling new signups, teams need an actively maintained open-source gateway they can onboard to immediately. Wireseal accepts GitHub, Google, X OAuth, or email magic links, routes across recurring zero-card providers with 0% BYOK markup, and supports AGPL-3.0 self-hosting.',
+      },
+      {
+        question: 'Do I still get observability without prompt logging?',
+        answer:
+          'Yes. Instead of archiving prompt/response bodies, Wireseal emits Ed25519 cryptographic receipts backed by an RFC 6962 C2SP Merkle transparency log, plus per-key request counts, latency, and token metrics in /keys.',
+      },
+      {
+        question: 'Can I replace Helicone gateway failover and Anthropic proxying?',
+        answer:
+          'Yes. Replace gateway.helicone.ai failover rules with :never-stop or custom ordered combos in /keys, and send Claude Code or Anthropic SDK traffic directly to https://api.wireseal.dev/v1/messages.',
       },
     ] satisfies readonly SeoFaqItem[],
   },

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ActivationEvidence } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { GetKeyModal } from '@/components/get-key-modal';
@@ -80,6 +82,33 @@ it('carries a strict handoff through creation and blocks it when the live pool d
   expect(posts()[0]?.[1]?.redirect).toBe('manual');
   expect(reveal()).toBe(true);
   expect(state.event.mock.calls.length).toBe(1);
+});
+
+it('lets the user run an explicit model-scoped first call from a new key without leaving the dialog', async () => {
+  state.strict = true;
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({
+    connected: true, latencyMs: 736, receiptId: 'fixture', zdrEnforced: true,
+  }));
+  await probe.render();
+  await click();
+  expect(posts()).toHaveLength(1);
+  const run = probe.button(en.extras.activation.run)!;
+  await act(async () => { run.props.onClick!(); run.props.onClick!(); });
+  expect(posts()).toHaveLength(2);
+  const request = JSON.parse(String(posts()[1]![1]?.body));
+  expect(request.action).toBe('ping');
+  expect(request.model).toBe(model.id + ':zdr');
+  expect(request.firstRequest).toBe(true);
+  expect(request.zdrOnly).toBe(true);
+  expect(request.apiKey === state.save.mock.calls[0]?.[0]).toBe(true);
+  const evidence = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
+  expect(evidence).toContain('736ms');
+  expect(evidence).toContain(en.extras.activation.pending);
+  expect(probe.find('href', '/verify?receipt=fixture')).toBeDefined();
+  expect(probe.find('children', en.extras.activation.connect)).toBeDefined();
+  state.owner = crypto.randomUUID();
+  await probe.render();
+  expect(probe.find('href', '/verify?receipt=fixture')).toBeUndefined();
 });
 
 it('prevents a repeated submit even before the next render', async () => {

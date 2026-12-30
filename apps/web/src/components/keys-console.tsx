@@ -53,9 +53,8 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { ActivationEvidence } from './activation-evidence';
-import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { useKeyPing } from '@/hooks/use-key-ping';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
@@ -236,23 +235,6 @@ interface VaultAction {
 interface ProviderTestFeedback {
   readonly status: 'testing' | 'valid' | 'warning' | 'error';
   readonly message: string;
-}
-
-interface GatewayPingState {
-  readonly connected: boolean;
-  readonly latencyMs?: number;
-  readonly upstreamProvider?: string | null;
-  readonly modelServed?: string | null;
-  readonly toolCallSafety?: string | null;
-  readonly zdrEnforced?: boolean;
-  readonly receiptId?: string | null;
-  readonly receipt?: WiresealReceipt;
-  readonly proof?: ActivationProof;
-  readonly signature?: string | null;
-  readonly requestSha256?: string;
-  readonly responseSha256?: string;
-  readonly modelRequested?: string;
-  readonly error?: string;
 }
 
 export interface KeysConsoleProps {
@@ -803,8 +785,6 @@ export function KeysConsole({
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   // Real Gateway Verification Ping state
-  const [pinging, setPinging] = React.useState(false);
-  const [pingState, setPingState] = React.useState<GatewayPingState>({ connected: false });
 
   // Provider Vault, OAuth Availability, Remote Cloud Pools & Collapsible Grouped BYOK
   const [oauthAvailability, setOauthAvailability] = React.useState<OAuthAvailability>(
@@ -1005,30 +985,14 @@ export function KeysConsole({
 
   const refreshRef = React.useRef<AbortController | null>(null);
   const keyRevision = React.useRef(0);
-  const pingRef = React.useRef<AbortController | null>(null);
   const activeAccount = React.useRef<string | null>(null);
   const vaultActions = React.useRef(new Map<string, VaultAction>());
   const [viewOwner, setViewOwner] = React.useState(effectiveQuotaUserId);
-  const resetPing = React.useCallback(() => {
-    pingRef.current?.abort();
-    pingRef.current = null;
-    setPinging(false);
-    setPingState({ connected: false });
-  }, []);
-
-  // A test only describes the credential and privacy policy that the user chose.
-  const testPolicyId = currentKey ? undefined : currentKeyPolicy?.id;
-  const pingContextKey = `${currentKey ?? ''}|${testPolicyId ?? ''}|${strictTest}|${firstModel ?? ''}`;
-  const [prevPingContextKey, setPrevPingContextKey] = React.useState(pingContextKey);
-  if (prevPingContextKey !== pingContextKey) {
-    setPrevPingContextKey(pingContextKey);
-    setPingState({ connected: false });
-    setPinging(false);
-  }
-  React.useEffect(() => {
-    pingRef.current?.abort();
-    pingRef.current = null;
-  }, [currentKey, testPolicyId, strictTest, firstModel]);
+  const { pingState, pinging, resetPing, runPing } = useKeyPing({
+    currentKey, keyId: currentKeyPolicy?.id, owner: effectiveQuotaUserId,
+    strictTest, firstModel, jwks: directory.jwks, apiBaseUrl,
+    errPingFailed: ui.errPingFailed, errPingNetwork: ui.errPingNetwork,
+  });
 
   const resetKeyRules = React.useCallback(() => {
     setNewKeyExpiryDays(null);
@@ -1101,7 +1065,6 @@ export function KeysConsole({
       for (const { controller } of actions.values()) controller.abort();
       actions.clear();
       refreshRef.current?.abort();
-      pingRef.current?.abort();
     };
   }, [effectiveQuotaUserId]);
 
@@ -1690,87 +1653,13 @@ export function KeysConsole({
     : currentKeyPolicy || loadingKeys ? ui.usageEmptyRunPingBtn : ui.testAccountRouting;
 
   async function handleTestPing(options?: { readonly firstRequest?: boolean }) {
-    if (pingDisabled || pingRef.current || !effectiveQuotaUserId ||
+    if (pingDisabled || !effectiveQuotaUserId ||
         activeAccount.current !== effectiveQuotaUserId || pendingMint.current) return;
     if (retryListing) return loadConsoleData();
-    const isFirstRequest = options?.firstRequest === true;
-    const controller = new AbortController();
-    pingRef.current = controller;
-    setPinging(true);
-    setPingState({ connected: false });
-    if (isFirstRequest) {
-      void trackFunnelEvent('wireseal_first_test_started', { zdrEnforced: strictTest });
-    }
-    try {
-      const { response: res, rawResponseBody } = await fetchBoundedText(fetch, '/api/keys', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          action: 'ping',
-          ...(isFirstRequest ? { firstRequest: true, model: firstModel || undefined } : {}),
-          ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
-          ...(strictTest ? { zdrOnly: true } : {}),
-        }),
-      }, { timeoutMs: isFirstRequest ? 25_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
-      if (controller.signal.aborted) return;
-      const data = rawResponseBody ? JSON.parse(rawResponseBody) as GatewayPingState : null;
-      if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
-          [data.upstreamProvider, data.modelServed, data.receiptId].some(v => v != null && typeof v !== 'string') ||
-          (data.latencyMs !== undefined && (!Number.isFinite(data.latencyMs) || data.latencyMs < 0))) {
-        setPingState({
-          connected: false,
-          error: typeof data?.error === 'string' && data.error.trim()
-            ? data.error : formatMessage(ui.errPingFailed, { status: res.ok ? 502 : res.status }),
-        });
-        return;
-      }
-      const received = {
-        connected: true,
-        latencyMs: data.latencyMs,
-        upstreamProvider: data.upstreamProvider,
-        modelServed: data.modelServed,
-        toolCallSafety: data.toolCallSafety,
-        zdrEnforced: data.zdrEnforced,
-        receiptId: data.receiptId,
-      };
-      setPingState(received);
-      let proof: ActivationProof | undefined;
-      if (data.receiptId && data.modelRequested && data.requestSha256 && data.responseSha256) {
-        proof = await inspectActivation({
-          receiptId: data.receiptId,
-          signature: data.signature ?? null,
-          modelRequested: (isFirstRequest && firstModel) || data.modelRequested,
-          modelServed: data.modelServed,
-          upstreamProvider: data.upstreamProvider,
-          requireZdr: strictTest || data.zdrEnforced === true,
-          requestSha256: data.requestSha256,
-          responseSha256: data.responseSha256,
-        }, directory.jwks, apiBaseUrl, controller.signal, data.receipt);
-        if (controller.signal.aborted) return;
-        setPingState({ ...received, proof, receipt: proof.state === 'verified' ? proof.receipt : undefined });
-      }
-      if (isFirstRequest) {
-        void trackFunnelEvent('wireseal_first_gateway_completed', {
-          zdrEnforced: Boolean(data.zdrEnforced),
-          receiptVerified: proof?.state === 'verified',
-          ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
-        });
-      }
+    if (await runPing(options?.firstRequest === true, authHeaders())) {
       void loadConsoleData();
       void invalidateAccountQuotas();
       setUsageRefreshSignal((n) => n + 1);
-    } catch {
-      if (controller.signal.aborted) return;
-      setPingState({
-        connected: false,
-        error: ui.errPingNetwork,
-      });
-    } finally {
-      if (pingRef.current === controller) {
-        pingRef.current = null;
-        setPinging(false);
-      }
     }
   }
 

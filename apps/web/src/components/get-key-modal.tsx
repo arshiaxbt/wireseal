@@ -18,6 +18,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
+import { useKeyPing } from '@/hooks/use-key-ping';
+import { ActivationEvidence } from './activation-evidence';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -217,6 +219,11 @@ function GetKeyModalDialog({
     `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
     locale,
   );
+  const { pingState, pinging, runPing } = useKeyPing({
+    currentKey: mintedKey, owner, strictTest: zdrOnly, firstModel: effectiveModelId,
+    jwks: directory.jwks, apiBaseUrl, errPingFailed: t.proofDrawer.liveFailed,
+    errPingNetwork: t.extras.connect.networkError,
+  });
 
   const [mountNowMs] = React.useState<number>(() => Date.now());
   const activeVaultProviders = React.useMemo(() => {
@@ -581,15 +588,42 @@ function GetKeyModalDialog({
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {copy.shownOnceBeforeLink}{' '}
-                        <Link
-                          href={connectHref}
-                          onClick={onClose}
-                          className="text-foreground underline underline-offset-4"
-                        >
-                          <span dir="ltr">/connect</span>
-                        </Link>
+                        <span dir="ltr">/connect</span>
                         {copy.shownOnceAfterLink}
                       </p>
+                      <div className="space-y-2 border-t border-border pt-2" data-first-verified-request="true">
+                        {pingState.connected ? (
+                          <ActivationEvidence
+                            latencyMs={pingState.latencyMs}
+                            receiptId={pingState.receiptId}
+                            proof={pingState.proof}
+                            jwks={directory.jwks}
+                            apiBaseUrl={apiBaseUrl}
+                          />
+                        ) : pingState.error ? (
+                          <p role="alert" className="text-xs text-failed">{pingState.error}</p>
+                        ) : null}
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          {!pingState.connected ? (
+                            <button
+                              type="button"
+                              disabled={pinging || creating || sessionPending || zdrBlockedOnModel}
+                              onClick={() => runPing(true)}
+                              className="instrument-press inline-flex min-h-8 items-center gap-1.5 rounded-full bg-primary px-3 font-medium text-primary-foreground disabled:opacity-50"
+                            >
+                              {pinging ? t.connect.callingGateway : t.extras.activation.run}
+                            </button>
+                          ) : pingState.receiptId ? (
+                            <Link prefetch={false} onClick={onClose} className="font-medium text-foreground hover:underline"
+                              href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}>
+                              {t.extras.activation.inspect}
+                            </Link>
+                          ) : null}
+                          <Link href={connectHref} onClick={onClose} prefetch={false} className="font-medium hover:underline">
+                            {t.extras.activation.connect}
+                          </Link>
+                        </div>
+                      </div>
                     </div>
                   ) : (
                     <div className="min-w-0 font-mono text-xs text-secondary-foreground">
@@ -809,13 +843,13 @@ function GetKeyModalDialog({
                 <Download className="size-3" aria-hidden="true" />
                 <span dir="ltr">.env</span>
               </button>
-              <Link
+              {!mintedKey && <Link
                 href={connectHref}
                 onClick={onClose}
                 className="whitespace-nowrap font-medium text-foreground hover:underline underline-offset-4"
               >
                 {copy.openConnectLink}
-              </Link>
+              </Link>}
             </div>
           </div>
         </div>

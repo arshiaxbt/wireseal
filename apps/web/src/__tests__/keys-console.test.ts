@@ -1017,6 +1017,7 @@ describe('First key and test request', () => {
     [422, 'no_connected_providers', 'No ZDR route. Connect a ZDR provider in Keys or retry later.'],
     [429, 'user_rpm_exceeded', 'Rate limit reached. Retry in 9 s.'],
     [503, 'quota_coordinator_unavailable', 'Quota check unavailable. Retry shortly.'],
+    [502, 'silent_swap', 'The provider returned a different model. Retry the selected route.'],
     [504, '', 'The test timed out. Try again.'],
   ] as const)('maps a %s in the first-request panel and keeps the selected route', async (status, code, message) => {
     const model = 'wireseal/auto-code:redact:zdr';

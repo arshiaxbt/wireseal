@@ -621,6 +621,7 @@ export const zh: Messages = {
       none: '无',
     },
     recovery: {
+      swap: '提供商返回了其他模型。请使用所选路由重试。',
       zdr: '没有可用的 ZDR 路由。请在“密钥”中连接 ZDR 提供商或稍后重试。',
       credential: '没有匹配的凭据。请在“密钥”中连接该模型的提供商。',
       delay: '已达到请求上限。请在 {seconds} 秒后重试。',

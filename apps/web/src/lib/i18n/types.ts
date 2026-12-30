@@ -676,6 +676,7 @@ export interface MessagesExtras {
     readonly none: string;
   };
   readonly recovery: {
+    readonly swap: string;
     readonly zdr: string;
     readonly credential: string;
     readonly delay: string;

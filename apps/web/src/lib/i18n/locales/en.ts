@@ -630,6 +630,7 @@ export const en: Messages = {
       none: 'None',
     },
     recovery: {
+      swap: 'The provider returned a different model. Retry the selected route.',
       zdr: 'No ZDR route. Connect a ZDR provider in Keys or retry later.',
       credential: 'No eligible credential. Connect this model’s provider in Keys.',
       delay: 'Rate limit reached. Retry in {seconds} s.',

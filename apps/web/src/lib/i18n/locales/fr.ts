@@ -630,6 +630,7 @@ export const fr: Messages = {
       none: 'Aucun',
     },
     recovery: {
+      swap: 'Le fournisseur a utilisé un autre modèle. Réessayez avec la route sélectionnée.',
       zdr: 'Aucune route ZDR. Connectez un fournisseur ZDR dans Clés ou réessayez plus tard.',
       credential: 'Aucun identifiant compatible. Connectez le fournisseur du modèle dans Clés.',
       delay: 'Limite de requêtes atteinte. Réessayez dans {seconds} s.',

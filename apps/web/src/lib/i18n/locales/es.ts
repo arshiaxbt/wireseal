@@ -632,6 +632,7 @@ export const es: Messages = {
       none: 'Ninguno',
     },
     recovery: {
+      swap: 'El proveedor usó otro modelo. Vuelve a probar la ruta seleccionada.',
       zdr: 'No hay ruta ZDR. Conecta un proveedor ZDR en Claves o vuelve a intentarlo más tarde.',
       credential: 'Faltan credenciales válidas. Conecta el proveedor del modelo en Claves.',
       delay: 'Límite de solicitudes alcanzado. Reintenta en {seconds} s.',

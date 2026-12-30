@@ -107,14 +107,17 @@ describe('First Verified Request empty-completion regression', () => {
     expect((await response.json()).code).toBe(known);
   });
 
-  it('does not retry or report a connection for a malformed tool call even with a text reply', async () => {
+  it.each([
+    [WIRESEAL_HEADERS.TOOL_SAFETY, 'malformed-json', 'invalid_tool_arguments'],
+    [WIRESEAL_HEADERS.SILENT_SWAP, 'true', 'silent_swap'],
+  ])('does not retry or report a connection for a text reply with %s=%s', async (header, value, code) => {
     const gateway = vi.fn(async () => Response.json({ choices: [{ message: { content: 'Connected.' } }] }, {
-      headers: { [WIRESEAL_HEADERS.TOOL_SAFETY]: 'malformed-json' },
+      headers: { [header]: value },
     }));
     vi.stubGlobal('fetch', gateway);
     const response = await firstCall();
     expect(response.status).toBe(502);
-    expect(await response.json()).toMatchObject({ connected: false, code: 'invalid_tool_arguments' });
+    expect(await response.json()).toMatchObject({ connected: false, code });
     expect(gateway).toHaveBeenCalledOnce();
   });
 

@@ -24,6 +24,8 @@ export function activationRecovery(
       return { message: copy.credential, needsProvider: true };
     case 'quota_coordinator_unavailable':
       return { message: copy.quota };
+    case 'silent_swap':
+      return { message: copy.swap };
     case 'invalid_tool_arguments':
       return { message: copy.tools };
     default:

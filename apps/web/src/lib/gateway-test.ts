@@ -21,6 +21,7 @@ function setupCode(code: unknown) {
     case 'user_credential_required':
     case 'missing_provider_credential':
     case 'zdr_route_unavailable':
+    case 'silent_swap':
     case 'invalid_tool_arguments':
       return code;
     case 'parallel_tool_calls_not_allowed':
@@ -39,8 +40,9 @@ export function parseGatewayTestReply(value: unknown, headers?: Headers) {
   const rawError = body.error;
   const message = typeof rawError === 'string' ? rawError
     : record(rawError) && typeof rawError.message === 'string' ? rawError.message : undefined;
-  const code = toolSafety === 'malformed-json' || toolSafety === 'blocked-undeclared'
-    ? 'invalid_tool_arguments' : setupCode(record(rawError) ? rawError.code : undefined);
+  const code = headers?.get(WIRESEAL_HEADERS.SILENT_SWAP)?.toLowerCase() === 'true' ? 'silent_swap'
+    : toolSafety === 'malformed-json' || toolSafety === 'blocked-undeclared' ? 'invalid_tool_arguments'
+    : setupCode(record(rawError) ? rawError.code : undefined);
   const retryAfter = record(rawError) ? rawError.retry_after : undefined;
   const failed = !!code || body.type === 'error' || body.type === 'response.failed' ||
     (record(rawError) ? Object.values(rawError).some(Boolean) : Boolean(rawError));

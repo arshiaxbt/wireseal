@@ -629,6 +629,7 @@ export const tr: Messages = {
       none: 'Yok',
     },
     recovery: {
+      swap: 'Sağlayıcı farklı bir model döndürdü. Seçtiğiniz rotayı yeniden deneyin.',
       zdr: 'ZDR rotası yok. Anahtarlar’da bir ZDR sağlayıcısı bağlayın veya sonra tekrar deneyin.',
       credential: 'Uygun kimlik bilgisi yok. Anahtarlar’da bu modelin sağlayıcısını bağlayın.',
       delay: 'İstek sınırına ulaşıldı. {seconds} sn sonra tekrar deneyin.',

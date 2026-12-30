@@ -630,6 +630,7 @@ export const pt: Messages = {
       none: 'Nenhum',
     },
     recovery: {
+      swap: 'O provedor usou outro modelo. Tente a rota selecionada novamente.',
       zdr: 'Sem rota ZDR. Conecte um provedor ZDR em Chaves ou tente mais tarde.',
       credential: 'Sem credencial compatível. Conecte o provedor deste modelo em Chaves.',
       delay: 'Limite de solicitações atingido. Tente em {seconds} s.',

@@ -309,11 +309,14 @@ it('respects a date-based Retry-After over the body and never silently replays',
   expect(gateway).toHaveBeenCalledOnce();
 });
 
-it('treats a malformed tool response as a failed text test', async () => {
-  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.TOOL_SAFETY]: 'malformed-json' } }));
+it.each([
+  [WIRESEAL_HEADERS.TOOL_SAFETY, 'malformed-json', 'tools'],
+  [WIRESEAL_HEADERS.SILENT_SWAP, 'true', 'swap'],
+] as const)('rejects a text test with %s=%s', async (header, value, name) => {
+  gateway.mockResolvedValue(new Response(completion, { headers: { [header]: value } }));
   await submit();
   expect(successful()).toBe(false);
-  expect(probe.find('children', getDefaultMessages().extras.recovery.tools)).toBeDefined();
+  expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
 });
 
 it('discloses a chat-only media test and carries the selected privacy flags into it', async () => {

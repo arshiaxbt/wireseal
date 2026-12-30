@@ -78,6 +78,26 @@ it.each([
   expect(status()).toBe('Unknown');
 });
 
+it('does not turn a regressing checkpoint or cached observation green across refreshes', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...sample, oldestPendingAt: ago(20) }))
+    .mockResolvedValueOnce(Response.json({ ...sample, observedAt: ago(1) }))
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(Response.json({ ...sample, observedAt: ago(-180), checkpoint: { treeSize: 40, storedAt: ago(60) } }))
+    .mockResolvedValueOnce(Response.json({ ...sample, observedAt: ago(-240), checkpoint: { treeSize: 42, storedAt: ago(-200) } }));
+  vi.stubGlobal('fetch', fetcher);
+  await probe.render();
+  expect(status()).toBe('Pending');
+  for (let i = 0; i < 3; i++) {
+    await tick(60_000);
+    expect.soft(status()).toBe('Unknown');
+    expect.soft(shown('None')).toBe(false);
+  }
+  await tick(60_000);
+  expect(status()).toBe('Current');
+  expect(shown('#42')).toBe(true);
+});
+
 it('does not carry a fresh head across gateway changes and stops polling while hidden', async () => {
   let signal: AbortSignal | undefined;
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json(sample))

@@ -13,15 +13,21 @@ function usePublication(apiBaseUrl: string) {
     let controller: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout>;
     let refresh: ReturnType<typeof setInterval>;
+    let latest: PublicationSnapshot | null = null;
 
     function observe(data: unknown) {
       clearTimeout(timer);
       const now = Date.now();
       const sample = readPublicationStatus(data, now);
-      setLast(sample ? { source: apiBaseUrl, sample } : null);
-      if (sample) {
-        timer = setTimeout(() => observe(sample), nextPublicationChange(sample, now) - now);
+      // A different edge can still have an older cached view of this append-only log.
+      if (!sample || (latest && (sample.observedAt < latest.observedAt ||
+          (sample.checkpoint?.treeSize ?? -1) < (latest.checkpoint?.treeSize ?? -1)))) {
+        setLast(null);
+        return;
       }
+      latest = sample;
+      setLast({ source: apiBaseUrl, sample });
+      timer = setTimeout(() => observe(sample), nextPublicationChange(sample, now) - now);
     }
 
     async function read() {

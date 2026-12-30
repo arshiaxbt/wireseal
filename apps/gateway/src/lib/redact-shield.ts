@@ -492,42 +492,21 @@ function scrubJsonStringLeaf(
   return state.scrubString(value);
 }
 
-function scrubAllJsonStringLeaves(
-  value: unknown,
-  state: SecretScrubberState,
-  parentKey?: string,
-): unknown {
-  if (typeof value === 'string') {
-    return scrubJsonStringLeaf(value, parentKey, state);
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => scrubAllJsonStringLeaves(item, state));
-  }
-  if (value !== null && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, scrubAllJsonStringLeaves(v, state, k)]),
-    );
-  }
-  return value;
-}
-
 // Transform string values in-place so JSON numbers and whitespace never round-trip through JS.
 function mapJsonStrings(
   raw: string,
   transform: (value: string, key?: string) => string,
 ): string {
   JSON.parse(raw);
+  const arrayKeys: (string | undefined)[] = [];
   let pendingKey: string | undefined;
   return raw.replace(
     /"(?:[^"\\]|\\.)*"(\s*:)?|[{}[\],]/g,
     (token, colon: string | undefined) => {
-      if (
-        token === '{' ||
-        token === '[' ||
-        token === '}' ||
-        token === ']' ||
-        token === ','
-      ) {
+      if (!token.startsWith('"')) {
+        // String array elements inherit the field. Object members always have their own key.
+        if (token === '[') arrayKeys.push(pendingKey ?? arrayKeys.at(-1));
+        if (token === ']') arrayKeys.pop();
         pendingKey = undefined;
         return token;
       }
@@ -536,7 +515,7 @@ function mapJsonStrings(
         return token;
       }
       const value = JSON.parse(token) as string;
-      const key = pendingKey;
+      const key = pendingKey ?? arrayKeys.at(-1);
       pendingKey = undefined;
       const mapped = transform(value, key);
       return mapped === value ? token : JSON.stringify(mapped);
@@ -618,7 +597,7 @@ export function redactNormalizedChatRequest(
               : {}),
             ...(tool.parameters !== undefined
               ? {
-                  parameters: scrubAllJsonStringLeaves(tool.parameters, state) as Record<
+                  parameters: scrubJsonValueRecursive(tool.parameters, state) as Record<
                     string,
                     unknown
                   >,
@@ -635,7 +614,7 @@ export function redactNormalizedChatRequest(
               : {}),
             ...(tool.function.parameters !== undefined
               ? {
-                  parameters: scrubAllJsonStringLeaves(tool.function.parameters, state) as Record<
+                  parameters: scrubJsonValueRecursive(tool.function.parameters, state) as Record<
                     string,
                     unknown
                   >,
@@ -647,7 +626,7 @@ export function redactNormalizedChatRequest(
     : undefined;
   const scrubbedResponseFormat =
     request.response_format !== undefined
-      ? (scrubAllJsonStringLeaves(request.response_format, state) as Record<string, unknown>)
+      ? (scrubJsonValueRecursive(request.response_format, state) as Record<string, unknown>)
       : undefined;
 
   return {
@@ -773,20 +752,20 @@ function shouldSkipJsonField(
 function scrubJsonValueRecursive(
   value: unknown,
   state: SecretScrubberState,
-  skipKeys: ReadonlySet<string>,
+  skipKeys?: ReadonlySet<string>,
   parentKey?: string,
 ): unknown {
   if (typeof value === 'string') {
     return scrubJsonStringLeaf(value, parentKey, state);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys));
+    return value.map((item) => scrubJsonValueRecursive(item, state, skipKeys, parentKey));
   }
   if (value && typeof value === 'object') {
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
         k,
-        shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys, k),
+        skipKeys && shouldSkipJsonField(k, v, skipKeys) ? v : scrubJsonValueRecursive(v, state, skipKeys, k),
       ]),
     );
   }

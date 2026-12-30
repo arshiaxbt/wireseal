@@ -114,6 +114,27 @@ describe(':redact seeded credential corpus', () => {
     expect(unmaskUnknownJsonValue(value, session)).toEqual(config);
   });
 
+  it('keeps the sensitive field name through nested string arrays only', () => {
+    const config = {
+      client_secret: ['東京-αβ-一番', [null, '東京-αβ-二番'], { label: 'visible label' }, '東京-αβ-三番'],
+      notes: ['visible note'],
+    };
+    const raw = JSON.stringify(config).replace('client_secret', 'client\\u005fsecret');
+    const { request, session } = redactNormalizedChatRequest({
+      model: 'fixture', stream: false, messages: [{ role: 'user', content: raw }], response_format: config,
+    });
+    const media = redactUnknownJsonValue(config);
+    for (const result of [JSON.parse(String(request.messages[0]!.content)), request.response_format, media.value]) {
+      expect(JSON.stringify(result)).not.toContain('東京');
+      expect(JSON.stringify(result)).toContain('visible label');
+      expect(JSON.stringify(result)).toContain('visible note');
+    }
+    expect(session.redactedCount).toBe(3);
+    expect(session.replacementCount).toBe(6);
+    expect(JSON.parse(unmaskText(String(request.messages[0]!.content), session.placeholderToSecret))).toEqual(config);
+    expect(unmaskUnknownJsonValue(media.value, media.session)).toEqual(config);
+  });
+
   it('keeps escaped quotes and trailing Unicode inside a JSON log value', () => {
     for (const joiner of ['"', '\\"', '\\\\', '\n', '🙂']) {
       const value = '左側abc123' + joiner + '右側xyz456';

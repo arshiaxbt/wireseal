@@ -124,9 +124,15 @@ export function useKeyPing(options: {
         receiptId: data.receiptId,
       };
       setPingState(received);
-      let proof: ActivationProof | undefined;
+      // Opening Connect can cancel receipt lookup after the reply is already visible.
+      if (isFirstRequest) {
+        void trackFunnelEvent('wireseal_first_gateway_completed', {
+          zdrEnforced: data.zdrEnforced === true,
+          ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
+        });
+      }
       if (data.receiptId && data.modelRequested && data.requestSha256 && data.responseSha256) {
-        proof = await inspectActivation({
+        const proof = await inspectActivation({
           receiptId: data.receiptId,
           signature: data.signature ?? null,
           modelRequested: (isFirstRequest && testModel) || data.modelRequested,
@@ -139,13 +145,6 @@ export function useKeyPing(options: {
         }, jwks, apiBaseUrl, controller.signal, data.receipt);
         if (controller.signal.aborted) return;
         setPingState({ ...received, proof, receipt: proof.state === 'verified' ? proof.receipt : undefined });
-      }
-      if (isFirstRequest) {
-        void trackFunnelEvent('wireseal_first_gateway_completed', {
-          zdrEnforced: Boolean(data.zdrEnforced),
-          receiptVerified: proof?.state === 'verified',
-          ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
-        });
       }
       return true;
     } catch (error) {

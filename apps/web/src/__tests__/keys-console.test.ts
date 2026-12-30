@@ -3,6 +3,7 @@ import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
+import { trackFunnelEvent } from '@/lib/analytics';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
 import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 import { invalidateAccountQuotas, resetAccountQuotasStoreForTests } from '@/hooks/use-account-quotas';
@@ -1128,7 +1129,11 @@ describe('First key and test request', () => {
     await act(async () => { task = probe.button('Run my first request')!.props.onClick!(); });
     expect(evidence()).toContain('First response received');
     expect(evidence()).toContain('Receipt pending');
+    const completions = () => vi.mocked(trackFunnelEvent).mock.calls
+      .filter(([name]) => name === 'wireseal_first_gateway_completed').map(([, props]) => props);
+    expect.soft(completions()).toEqual([{ latencyMs: 123, zdrEnforced: true }]);
     await act(async () => { lookup.resolve(Response.json(receipt)); await task; });
+    expect(completions()).toHaveLength(1);
     expect(evidence().includes('Receipt signature verified')).toBe(mode === 'valid');
     expect(evidence().includes('Requested route confirmed')).toBe(mode === 'valid');
     expect(evidence()).toContain('First response received');

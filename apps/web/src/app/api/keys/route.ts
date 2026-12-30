@@ -41,7 +41,8 @@ import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
 import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
-import { parseGatewayTestReply, selectCompatiblePingModel } from '@/lib/gateway-test';
+import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { selectCompatiblePingModel } from '@/lib/gateway-ping-model';
 import {
   API_KEY_SCOPE_PRESETS,
   apikey,

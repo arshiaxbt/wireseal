@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALL_MODELS, type WiresealModel } from '@wireseal/shared/models';
-import {
-  isNonReasoningPingModel,
-  parseGatewayTestReply,
-  selectCompatiblePingModel,
-} from '@/lib/gateway-test';
+import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { isNonReasoningPingModel, selectCompatiblePingModel } from '@/lib/gateway-ping-model';
 
 const { mockHeaders, mockActor, mockCreds } = vi.hoisted(() => ({
   mockHeaders: new Headers(),

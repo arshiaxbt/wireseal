@@ -1847,6 +1847,7 @@ async function readTestReceipt(apiBase: string, id: string, signal: AbortSignal)
 
 // The outer provider can restore a local preference while this Suspense boundary is hydrating.
 const subscribeToHydration = () => () => {};
+const DEFAULT_TEST_PROMPT = 'Reply with "OK" and your model name.';
 
 export function ConnectGuide() {
   const searchParams = useSearchParams();
@@ -1963,7 +1964,7 @@ export function ConnectGuide() {
   const [flight, setFlight] = React.useState<ConnectTarget | null>(null);
   const [panel, setPanel] = React.useState<'mcp' | 'tester' | null>(null);
   const [requestedOnlineConflict, setZdrOnlineConflict] = React.useState(false);
-  const { data: authSession } = useSession();
+  const { data: authSession, isPending: sessionPending } = useSession();
   const signedInUserId = authSession?.user?.id ?? null;
   const [userCombos, setUserCombos] = React.useState<UserRoutingPreset[]>([]);
   const visibleUserCombos = React.useMemo(
@@ -2106,10 +2107,23 @@ export function ConnectGuide() {
   const [userApiKey, setUserApiKey] = React.useState<string>(lastMintedKey ?? '');
   const providerKeyMistake = Boolean(detectProviderFromKeyPrefix(userApiKey));
   const [statelessProviderKey, setStatelessProviderKey] = React.useState('');
-  const [testPrompt, setTestPrompt] = React.useState('Reply with "OK" and your model name.');
+  const [testPrompt, setTestPrompt] = React.useState(DEFAULT_TEST_PROMPT);
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
   const testController = React.useRef<AbortController | null>(null);
+  const [viewOwner, setViewOwner] = React.useState(sessionPending ? undefined : signedInUserId);
+  if (!sessionPending && viewOwner !== signedInUserId) {
+    setViewOwner(signedInUserId);
+    if (viewOwner !== undefined) {
+      setUserCombos([]);
+      setUserApiKey('');
+      setStatelessProviderKey('');
+      setTestPrompt(DEFAULT_TEST_PROMPT);
+      setHeadersOpen(false);
+      setTestResult(null);
+      setTestingCall(false);
+    }
+  }
 
   const syncedMintedKeyRef = React.useRef<string | null>(lastMintedKey ?? null);
 
@@ -2368,12 +2382,12 @@ export function ConnectGuide() {
     setTestResult(null);
     setTestingCall(false);
   }
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     return () => {
       testController.current?.abort();
       testController.current = null;
     };
-  }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey]);
+  }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner]);
 
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();

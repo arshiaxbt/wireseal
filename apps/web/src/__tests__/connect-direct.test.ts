@@ -11,6 +11,7 @@ import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
+  owner: 'a' as string | null,
   context: {
     directory: {
       models: [] as { model: WiresealModel; offlineRouteKeys: string[] }[],
@@ -23,6 +24,9 @@ const state = vi.hoisted(() => ({
   },
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
+vi.mock('@/lib/auth-client', () => ({
+  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: false }),
+}));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
 
@@ -36,10 +40,14 @@ const successful = () => probe.all().some(({ props }) =>
   props.children === 'HTTP 200' && String(props.className).includes('text-verified'));
 
 beforeEach(async () => {
+  state.owner = 'a';
   resetClientJwksCacheForTests();
   state.context.lastMintedKey = crypto.randomUUID();
   state.params = new URLSearchParams('model=wireseal%2Fauto-code');
   vi.stubGlobal('fetch', (input: string, init?: RequestInit) => {
+    if (input === '/api/combos' && state.owner === 'a') {
+      return Promise.resolve(Response.json({ combos: [{ id: 'one', slug: 'choice', name: 'First combo' }] }));
+    }
     if (input.endsWith('/v1/chat/completions')) return gateway(init!);
     if (input.includes('/receipts/')) return receipts(input);
     if (input === '/api/jwks') return keys();
@@ -205,6 +213,40 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
     expect(gateway.mock.calls[0]![0].redirect).toBe('manual');
   },
 );
+
+it('drops the previous account’s combos even if the next list is unavailable', async () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1);
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  await act(async () => { probe.find('aria-haspopup', 'listbox')!.props.onClick!(); });
+  expect(probe.find('children', 'First combo')).toBeDefined();
+  state.owner = 'b';
+  await probe.render();
+  expect(Boolean(probe.find('children', 'First combo'))).toBe(false);
+});
+
+it.each(['b', null])('clears direct tester fields and cancels in-flight calls on a transition to %s', async owner => {
+  const pending = Promise.withResolvers<Response>();
+  gateway.mockReturnValue(pending.promise);
+  const fields = () => probe.all().filter(el => el.props.type === 'password');
+  const draft = crypto.randomUUID();
+  let request: unknown;
+  await act(async () => {
+    for (const field of fields()) field.props.onChange!({ target: { value: crypto.randomUUID() } });
+    probe.find('type', 'text')!.props.onChange!({ target: { value: draft } });
+  });
+  await act(async () => {
+    request = probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} });
+  });
+  state.owner = owner;
+  state.context.lastMintedKey = null;
+  await probe.render();
+  const aborted = gateway.mock.calls[0]![0].signal?.aborted;
+  await act(async () => { pending.resolve(new Response(completion)); await request; });
+  expect(aborted).toBe(true);
+  expect(fields().some(el => Boolean(el.props.value))).toBe(false);
+  expect(probe.find('value', draft)).toBeUndefined();
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+});
 
 it('discards late results after the user edits the request', async () => {
   const pending = Promise.withResolvers<Response>();

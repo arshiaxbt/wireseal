@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { IncrementalSseFrameSplitter } from '../lib/sse-frame-splitter.js';
 import { createReceiptHashingStream } from '../lib/receipt-stream.js';
 import { createSafeEgressOpenAiSseStream } from '../lib/tool-safety.js';
+import { createUnmaskingOpenAiSseStream, redactUnknownJsonValue } from '../lib/redact-shield.js';
 import { applyStopSequencesToSseStream } from '../lib/upstreams/stop-sequences.js';
 import { peekFirstSseEvent } from '../lib/upstreams/openai-compat.js';
 import { seededInt } from './seeded.js';
@@ -114,6 +115,25 @@ describe('SSE line endings', () => {
 });
 
 describe('SSE replay and tool safety independent of byte chunking', () => {
+  it('unmasks a burst of parallel tool arguments without generating a write for every fragment', async () => {
+    const config = { password: '冬の街-αβ-一番', client_secret: '冬の街-αβ-二番' };
+    const { value, session } = redactUnknownJsonValue(config);
+    const start = tool('lookup', '{"city":"') + tool('lookup', '{"city":"', 1);
+    const end = tool(undefined, '"}') + tool(undefined, '"}', 1) + done;
+    const fill = tool(undefined, '京').repeat(300);
+    const wire = start + fill + tool(undefined, value.password.slice(0, 7))
+      + tool(undefined, value.client_secret, 1) + tool(undefined, value.password.slice(7)) + end;
+    const reader = createUnmaskingOpenAiSseStream(chunks(wire, -1), session).getReader();
+    const parts: string[] = [];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      parts.push(new TextDecoder().decode(next.value));
+    }
+    expect(parts.join('')).toBe(start + fill + tool(undefined, '') + tool(undefined, config.client_secret, 1)
+      + tool(undefined, config.password) + end);
+    expect(parts.length).toBeLessThan(8);
+    expect(parts.length).toBeGreaterThan(1);
+  });
+
   it('releases validated tool fragments in bounded batches without changing their order', async () => {
     const body = tool('lookup', '{"city":"') + tool(undefined, '京').repeat(500) + tool(undefined, '"}') + done;
     const guard = createSafeEgressOpenAiSseStream({

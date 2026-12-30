@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createReceiptHashingStream } from '../src/lib/receipt-stream.ts';
-import { redactNormalizedChatRequest } from '../src/lib/redact-shield.ts';
+import { createUnmaskingOpenAiSseStream, redactNormalizedChatRequest, redactUnknownJsonValue } from '../src/lib/redact-shield.ts';
 import { planRouteExecution } from '../src/lib/router.ts';
 import { createSafeEgressOpenAiSseStream } from '../src/lib/tool-safety.ts';
 
@@ -50,6 +50,10 @@ export default {
     run('router.auto', async () => (await plan('wireseal/auto:never-stop:fast')).candidates.length);
     run('redact.code', () => redactNormalizedChatRequest({ model, messages: [{ role: 'user', content: code }] }).request.messages[0].content.length);
     run('redact.chat', () => redactNormalizedChatRequest({ model, messages }).session.redactedCount);
+    const { value, session } = redactUnknownJsonValue({ password: 'fixture value' });
+    const masked = chunks(frame({ content: value.password.slice(0, 8) }) + frame({ content: value.password.slice(8) }));
+    const reply = [...masked, ...text];
+    run('redact.reply', () => drain(createUnmaskingOpenAiSseStream(source(reply), session)));
     run('egress.text', () => drain(safe(text).readable));
     run('egress.tools', async () => {
       const handle = safe(tools);

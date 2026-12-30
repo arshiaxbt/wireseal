@@ -924,7 +924,8 @@ export function unmaskOpenAiCompletion(
  */
 export function findPartialPlaceholderTailLength(text: string, expectedNonce?: string): number {
   if (!text) return 0;
-  const startMin = Math.max(0, text.length - MAX_PARTIAL_TAIL_LEN);
+  const startMin = text.indexOf('_', Math.max(0, text.length - MAX_PARTIAL_TAIL_LEN));
+  if (startMin === -1) return 0;
   if (expectedNonce && expectedNonce.length === NONCE_HEX_LEN) {
     const scopedPrefix = `${PLACEHOLDER_PREFIX}${expectedNonce}_`;
     for (let i = startMin; i < text.length; i++) {
@@ -1112,6 +1113,13 @@ export function createUnmaskingOpenAiSseStream(
   }
 
   const frameSplitter = new IncrementalSseFrameSplitter('normalize');
+  // Batch only complete frames already received in this read.
+  let output = '';
+  function flushOutput(controller: TransformStreamDefaultController<Uint8Array>) {
+    if (!output) return;
+    controller.enqueue(encoder.encode(output));
+    output = '';
+  }
   let lastMeta: { id: string; created: number; model: string } = {
     id: 'chatcmpl_unmask',
     created: Math.floor(Date.now() / 1000),
@@ -1140,7 +1148,7 @@ export function createUnmaskingOpenAiSseStream(
     }
   }
 
-  function flushPendingDeltas(controller: TransformStreamDefaultController<Uint8Array>): void {
+  function flushPendingDeltas(): void {
     const flushedChoices: Array<Record<string, unknown>> = [];
     for (const [choiceIdx, state] of choiceStates.entries()) {
       const delta: Record<string, unknown> = {};
@@ -1172,14 +1180,11 @@ export function createUnmaskingOpenAiSseStream(
         model: lastMeta.model,
         choices: flushedChoices,
       };
-      controller.enqueue(encoder.encode(`data: ${JSON.stringify(syntheticChunk)}\n\n`));
+      output += `data: ${JSON.stringify(syntheticChunk)}\n\n`;
     }
   }
 
-  function processFrame(
-    frame: string,
-    controller: TransformStreamDefaultController<Uint8Array>,
-  ): void {
+  function processFrame(frame: string): void {
     const lines = frame.split(/\r?\n/);
     const outLines: string[] = [];
 
@@ -1191,7 +1196,7 @@ export function createUnmaskingOpenAiSseStream(
       }
       const dataStr = trimmed.slice(5).trim();
       if (dataStr === '[DONE]') {
-        flushPendingDeltas(controller);
+        flushPendingDeltas();
         outLines.push('data: [DONE]');
         continue;
       }
@@ -1324,7 +1329,7 @@ export function createUnmaskingOpenAiSseStream(
     }
 
     if (outLines.length > 0) {
-      controller.enqueue(encoder.encode(`${outLines.join('\n')}\n\n`));
+      output += outLines.join('\n') + '\n\n';
     }
   }
 
@@ -1333,16 +1338,19 @@ export function createUnmaskingOpenAiSseStream(
       const frames = frameSplitter.push(decoder.decode(chunk, { stream: true }));
       for (const { frame } of frames) {
         if (frame.trim().length > 0) {
-          processFrame(frame, controller);
+          processFrame(frame);
+          if (output.length >= 16_384) flushOutput(controller);
         }
       }
+      flushOutput(controller);
     },
     flush(controller) {
       const remaining = frameSplitter.flush() + decoder.decode();
       if (remaining.trim().length > 0) {
-        processFrame(remaining, controller);
+        processFrame(remaining);
       }
-      flushPendingDeltas(controller);
+      flushPendingDeltas();
+      flushOutput(controller);
     },
   });
 

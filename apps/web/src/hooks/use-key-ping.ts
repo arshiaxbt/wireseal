@@ -90,7 +90,8 @@ export function useKeyPing(options: {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           action: 'ping',
-          ...(isFirstRequest ? { firstRequest: true, model: testModel || undefined } : {}),
+          ...(isFirstRequest ? { firstRequest: true } : {}),
+          ...(testModel ? { model: testModel } : {}),
           ...(currentKey ? { apiKey: currentKey } : { keyId }),
           ...(strictTest ? { zdrOnly: true } : {}),
         }),
@@ -135,7 +136,7 @@ export function useKeyPing(options: {
         const proof = await inspectActivation({
           receiptId: data.receiptId,
           signature: data.signature ?? null,
-          modelRequested: (isFirstRequest && testModel) || data.modelRequested,
+          modelRequested: testModel || data.modelRequested,
           modelRequestedHeader: data.modelRequestedHeader,
           modelServed: data.modelServed,
           upstreamProvider: data.upstreamProvider,

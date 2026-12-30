@@ -172,7 +172,7 @@ const CreateKeySchema = z.object({
   cacheEnabled: z.boolean().optional(),
   /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
   apiKey: z.string().trim().min(10).max(200).optional(),
-  /** Fast (<15s) non-reasoning first-verified-request check initiated explicitly by the user. */
+  /** Use the shorter timeout and starter prompt for an explicit first request. */
   firstRequest: z.boolean().optional(),
   model: z.string().trim().min(1).max(2048).optional(),
   /** Optional Cloudflare Turnstile human-verification token for key creation. */
@@ -571,7 +571,7 @@ async function handlePost(request: Request) {
       ),
     );
 
-    const selectedModel = parsed.data.firstRequest ? parsed.data.model : undefined;
+    const selectedModel = parsed.data.model;
     let zdrOnly = Boolean(parsed.data.zdrOnly ||
       selectedModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
     let pingMetadata: ApiKeyMetadata = {};

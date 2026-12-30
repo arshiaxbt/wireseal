@@ -2182,6 +2182,7 @@ export function KeysConsole({
 
   const testResult = (
     <div role={pinging ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
+      {mediaNote && <p className="text-muted-foreground">{mediaNote}</p>}
       {pinging && !pingState.connected ? (
         <ActivationWait onCancel={resetPing} />
       ) : pingState.error ? (

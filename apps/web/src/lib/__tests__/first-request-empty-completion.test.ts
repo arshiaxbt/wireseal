@@ -72,7 +72,7 @@ describe('First Verified Request empty-completion regression', () => {
     mockCreds.length = 0;
   });
 
-  it('keeps an explicitly selected route and modifiers on a failed first call', async () => {
+  it.each([true, false])('keeps an explicit route and modifiers on failure (first request %s)', async firstRequest => {
     mockCreds.push({ provider: 'cloudflare-workers-ai', credentialType: 'byok', expiresAt: null });
     const model = 'qwen/qwen3.8-27b:redact:zdr';
     const calls: unknown[] = [];
@@ -85,7 +85,7 @@ describe('First Verified Request empty-completion regression', () => {
       });
       return Response.json({ error: { code: 'zdr_route_unavailable' } }, { status: 422 });
     });
-    const response = await firstCall({ model });
+    const response = await firstCall({ model, firstRequest });
     expect(response.status).toBe(422);
     expect(calls).toEqual([{ model, strict: 'true', fallback: false }]);
     expect(await response.json()).toMatchObject({ connected: false, code: 'zdr_route_unavailable' });

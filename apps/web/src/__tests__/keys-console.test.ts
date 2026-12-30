@@ -1218,6 +1218,28 @@ describe('First key and test request', () => {
     },
   );
 
+  it('explains a media test before testing a saved key', async () => {
+    await mount('model=wireseal%2Fimage%3Aredact');
+    expect(probe.all().some(({ props }) => typeof props.children === 'string' &&
+      props.children.includes('wireseal/never-stop:redact') && props.children.includes('/images/generations'))).toBe(true);
+    await act(async () => { probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!(); });
+    expect(requests[0]?.model).toBe('wireseal/never-stop:redact');
+  });
+
+  it.each(['keys', 'usage'])('retains the selected route on a returning user test in %s', async tab => {
+    const model = 'wireseal/auto-code:redact:zdr';
+    await mount('tab=' + tab + '&model=' + encodeURIComponent(model));
+    await act(async () => {
+      if (tab === 'usage') {
+        (probe.all().find(el => typeof el.props.onRunTestPing === 'function')!.props.onRunTestPing as () => void)();
+      } else {
+        probe.button(ui.usageEmptyRunPingBtn)!.props.onClick!();
+      }
+    });
+    expect(requests[0]).toEqual({ action: 'ping', keyId: keyRow.id, model, zdrOnly: true });
+    expect(vi.mocked(trackFunnelEvent).mock.calls.some(([name]) => name === 'wireseal_first_test_started')).toBe(false);
+  });
+
   it('labels the account test explicitly if no key is active', async () => {
     fetcher.mockImplementation(async (url, init) =>
       url === '/api/keys' && !init?.method

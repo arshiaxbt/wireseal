@@ -259,6 +259,16 @@ it('treats a malformed tool response as a failed text test', async () => {
   expect(probe.find('children', getDefaultMessages().extras.recovery.tools)).toBeDefined();
 });
 
+it('discloses a chat-only media test and carries the selected privacy flags into it', async () => {
+  state.params.set('model', 'wireseal/image:redact:zdr');
+  await probe.render();
+  const note = probe.find('data-connect-nonchat-smoke-note', 'true')!;
+  expect(renderToStaticMarkup(note)).toContain('wireseal/never-stop:zdr:redact');
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true' } }));
+  await submit();
+  expect(JSON.parse(String(gateway.mock.calls[0]![0].body)).model).toBe('wireseal/never-stop:zdr:redact');
+});
+
 it('hands the complete requested route to the key dialog even for a virtual router', async () => {
   state.params.set('model', 'wireseal/auto-code:redact:ZDR:fast');
   await probe.render();

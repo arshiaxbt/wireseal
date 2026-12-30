@@ -6,6 +6,7 @@ import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import type { WiresealJwks } from '@wireseal/shared/crypto/receipt';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { mediaActivationTest } from '@/lib/activation-media';
 import { activationRecovery } from '@/lib/activation-recovery';
 import { useI18n } from '@/lib/i18n/context';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -42,6 +43,8 @@ export function useKeyPing(options: {
 }) {
   const { currentKey, owner, strictTest, firstModel, jwks, apiBaseUrl, errPingFailed, errPingNetwork } = options;
   const { t } = useI18n();
+  const media = mediaActivationTest(firstModel, strictTest, t.extras.connect.mediaTest);
+  const testModel = media?.testModel ?? firstModel;
   const keyId = currentKey ? undefined : options.keyId;
   const pingRef = React.useRef<AbortController | null>(null);
   const [pinging, setPinging] = React.useState(false);
@@ -85,7 +88,7 @@ export function useKeyPing(options: {
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           action: 'ping',
-          ...(isFirstRequest ? { firstRequest: true, model: firstModel || undefined } : {}),
+          ...(isFirstRequest ? { firstRequest: true, model: testModel || undefined } : {}),
           ...(currentKey ? { apiKey: currentKey } : { keyId }),
           ...(strictTest ? { zdrOnly: true } : {}),
         }),
@@ -117,7 +120,7 @@ export function useKeyPing(options: {
         proof = await inspectActivation({
           receiptId: data.receiptId,
           signature: data.signature ?? null,
-          modelRequested: (isFirstRequest && firstModel) || data.modelRequested,
+          modelRequested: (isFirstRequest && testModel) || data.modelRequested,
           modelServed: data.modelServed,
           upstreamProvider: data.upstreamProvider,
           requireZdr: strictTest || data.zdrEnforced === true,
@@ -149,5 +152,5 @@ export function useKeyPing(options: {
     }
   }
 
-  return { pingState, pinging, resetPing, runPing };
+  return { pingState, pinging, resetPing, runPing, mediaNote: media?.note };
 }

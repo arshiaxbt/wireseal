@@ -1009,6 +1009,18 @@ describe('First key and test request', () => {
     expect(probe.find('children', message)).toBeUndefined();
   });
 
+  it('labels the text-only smoke test for a media model and preserves the actual Connect target', async () => {
+    const model = 'wireseal/image:redact';
+    await mount('auto_key=1&model=' + encodeURIComponent(model));
+    const note = () => probe.all().some(({ props }) => typeof props.children === 'string' &&
+      props.children.includes('wireseal/never-stop:redact') && props.children.includes('/images/generations'));
+    expect(note()).toBe(true);
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(requests[0]?.model).toBe('wireseal/never-stop:redact');
+    expect(note()).toBe(true);
+    expect(probe.all().some(({ props }) => String(props.href).includes('/connect?model=' + encodeURIComponent(model)))).toBe(true);
+  });
+
   it('sends the selected model and its privacy modifiers on the first request', async () => {
     const model = 'wireseal/auto-code:redact:ZDR:fast';
     await mount('auto_key=1&model=' + encodeURIComponent(model));

@@ -63,6 +63,7 @@ import {
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
 import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
+import { mediaActivationTest } from '@/lib/activation-media';
 import { activationRecovery } from '@/lib/activation-recovery';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
 import { useWireseal } from './app-providers';
@@ -2320,6 +2321,7 @@ export function ConnectGuide() {
 
   const effectiveModifiers = zdrEnforcedInSnippet ? [':zdr' as const, ...activeModifiers] : activeModifiers;
   const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
+  const mediaTest = selectedMediaModel && mediaActivationTest(effectiveModelId, zdrEnforcedInSnippet, t.extras.connect.mediaTest);
   const snippetOptions = {
     modelId: effectiveModelId,
     baseModelId: selectedModelId,
@@ -2397,12 +2399,7 @@ export function ConnectGuide() {
         reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = statelessProviderKey.trim();
       }
 
-      const smokeModelId = selectedMediaModel
-        ? zdrEnforcedInSnippet
-          ? 'wireseal/never-stop:zdr'
-          : 'wireseal/never-stop'
-        : effectiveModelId;
-
+      const smokeModelId = mediaTest?.testModel ?? effectiveModelId;
       const requestBody = JSON.stringify({
         model: smokeModelId,
         messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
@@ -3318,7 +3315,7 @@ export function ConnectGuide() {
                           {modelState}
                           {routing}
                           <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
-                            {selectedMediaModel && (
+                            {mediaTest && (
                               <div
                                 data-connect-nonchat-smoke-note="true"
                                 className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
@@ -3326,11 +3323,7 @@ export function ConnectGuide() {
                                 <strong className="font-semibold text-foreground">
                                   {t.extras.connect.smokeTestLabel}
                                 </strong>{' '}
-                                {formatMessage(t.extras.connect.mediaTest, {
-                                  model: `\u2066${selectedMediaModel.id}\u2069`,
-                                  endpoint: `\u2066POST ${selectedMediaModel.endpoint}\u2069`,
-                                  testModel: zdrEnforcedInSnippet ? 'wireseal/never-stop:zdr' : 'wireseal/never-stop',
-                                })}
+                                {mediaTest.note}
                               </div>
                             )}
                             <div className="grid gap-5 sm:grid-cols-2">

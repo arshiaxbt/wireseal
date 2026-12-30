@@ -988,7 +988,7 @@ export function KeysConsole({
   const activeAccount = React.useRef<string | null>(null);
   const vaultActions = React.useRef(new Map<string, VaultAction>());
   const [viewOwner, setViewOwner] = React.useState(effectiveQuotaUserId);
-  const { pingState, pinging, resetPing, runPing } = useKeyPing({
+  const { pingState, pinging, resetPing, runPing, mediaNote } = useKeyPing({
     currentKey, keyId: currentKeyPolicy?.id, owner: effectiveQuotaUserId,
     strictTest, firstModel, jwks: directory.jwks, apiBaseUrl,
     errPingFailed: ui.errPingFailed, errPingNetwork: ui.errPingNetwork,
@@ -3119,7 +3119,7 @@ export function KeysConsole({
                             </div>
                           </div>
 
-                          {/* First Verified Request (<15s) — User-initiated & tool-neutral */}
+                          {mediaNote && <p className="text-xs text-muted-foreground">{mediaNote}</p>}
                           <div
                             data-first-verified-request="true"
                             className="flex flex-col gap-2.5 border-t border-verified-border/45 pt-3 sm:flex-row sm:items-center sm:justify-between"

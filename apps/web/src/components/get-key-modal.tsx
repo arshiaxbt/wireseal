@@ -218,7 +218,7 @@ function GetKeyModalDialog({
     `/connect?model=${encodeURIComponent(requestedModelId)}${zdrQuerySuffix}`,
     locale,
   );
-  const { pingState, pinging, runPing, resetPing } = useKeyPing({
+  const { pingState, pinging, runPing, resetPing, mediaNote } = useKeyPing({
     currentKey: mintedKey, owner, strictTest: zdrOnly, firstModel: effectiveModelId,
     jwks: directory.jwks, apiBaseUrl, errPingFailed: t.proofDrawer.liveFailed,
     errPingNetwork: t.extras.connect.networkError,
@@ -591,6 +591,7 @@ function GetKeyModalDialog({
                         {copy.shownOnceAfterLink}
                       </p>
                       <div className="space-y-2 border-t border-border pt-2" data-first-verified-request="true">
+                        {mediaNote && <p className="text-xs text-muted-foreground">{mediaNote}</p>}
                         {pingState.connected ? (
                           <ActivationEvidence
                             latencyMs={pingState.latencyMs}

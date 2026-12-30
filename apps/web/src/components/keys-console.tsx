@@ -53,7 +53,7 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
-import { ActivationEvidence } from './activation-evidence';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { useKeyPing } from '@/hooks/use-key-ping';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -2159,9 +2159,9 @@ export function KeysConsole({
   if (viewOwner !== effectiveQuotaUserId) return <ConsoleSkeleton />;
 
   const testResult = (
-    <div role="status" aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
-      {pinging ? (
-        <span className="text-muted-foreground">{t.keys.callingGateway}</span>
+    <div role={pinging ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
+      {pinging && !pingState.connected ? (
+        <ActivationWait onCancel={resetPing} />
       ) : pingState.error ? (
         <span className="text-failed">{pingState.error}</span>
       ) : pingState.connected ? (
@@ -3172,12 +3172,12 @@ export function KeysConsole({
                             ) : (
                               <>
                                 <div
-                                  role="status"
+                                  role={pinging ? undefined : 'status'}
                                   aria-atomic="true"
                                   className="min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
                                 >
                                   {pinging ? (
-                                    <span>{ui.firstRequestRunning}</span>
+                                    <ActivationWait onCancel={resetPing} />
                                   ) : pingState.error ? (
                                     <span className="text-failed">{pingState.error}</span>
                                   ) : (
@@ -3192,7 +3192,7 @@ export function KeysConsole({
                                     className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 instrument-press"
                                   >
                                     {pinging ? (
-                                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                      <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
                                     ) : (
                                       <Zap className="size-3.5" aria-hidden="true" />
                                     )}

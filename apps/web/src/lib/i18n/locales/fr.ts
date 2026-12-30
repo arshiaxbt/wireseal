@@ -626,6 +626,7 @@ export const fr: Messages = {
       tools: 'Appel d’outil invalide. Réessayez avec du texte seul.',
     },
     activation: {
+      waiting: 'En attente de réponse',
       received: 'Première réponse reçue',
       route: 'Route demandée confirmée',
       pending: 'Reçu en attente',

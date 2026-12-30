@@ -336,7 +336,6 @@ export const FR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Jeton API Cloudflare (ou accountId:apiToken)',
   coarenaPreSelectWarning:
     'Hors ZDR : CoArena journalise et licencie les prompts pour l’entraînement. Sans secrets · bloqué sur :zdr.',
-  firstRequestRunning: 'Vérification rapide avec votre clé...',
   firstRequestHint: 'Envoyez une vérification rapide avec votre nouvelle clé pour valider le routage et le reçu signé.',
   focusedProviderTitle: 'Configuration de {provider}',
   focusedProviderSignInHint:

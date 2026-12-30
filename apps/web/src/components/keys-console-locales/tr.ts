@@ -336,7 +336,6 @@ export const TR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token (veya accountId:apiToken)',
   coarenaPreSelectWarning:
     'ZDR değil: CoArena istemleri eğitim için kaydeder ve lisanslar. Gizli veri göndermeyin · :zdr ile engellenir.',
-  firstRequestRunning: 'Anahtarınızla hızlı kontrol çalıştırılıyor...',
   firstRequestHint: 'Yönlendirmeyi ve imzalı makbuzu doğrulamak için yeni anahtarınızla hızlı bir kontrol gönderin.',
   focusedProviderTitle: '{provider} kurulumu',
   focusedProviderSignInHint:

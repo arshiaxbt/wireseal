@@ -617,6 +617,7 @@ export const zh: Messages = {
       tools: '工具调用无效。请改用纯文本请求重试。',
     },
     activation: {
+      waiting: '正在等待响应',
       received: '已收到首次响应',
       route: '已确认请求的路由',
       pending: '等待回执',

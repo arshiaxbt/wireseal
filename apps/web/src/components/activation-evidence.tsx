@@ -7,6 +7,26 @@ import type { WiresealJwks } from '@wireseal/shared/crypto/receipt';
 import type { ActivationProof } from '@/lib/activation-proof';
 import { useI18n } from '@/lib/i18n/context';
 
+/** Only this small subtree rerenders while the non-streaming response is in flight. */
+export function ActivationWait({ onCancel }: { onCancel: () => void }) {
+  const { t } = useI18n();
+  const [seconds, setSeconds] = React.useState(0);
+  React.useEffect(() => {
+    const start = performance.now();
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      {seconds >= 5 && <span>{t.extras.activation.waiting}</span>}
+      <span role="timer" dir="ltr" className="font-mono tabular-nums">{`${seconds}s`}</span>
+      <button type="button" className="instrument-press min-h-8 px-1 text-foreground hover:underline" onClick={onCancel}>
+        {t.common.cancel}
+      </button>
+    </span>
+  );
+}
+
 interface EvidenceProps {
   readonly latencyMs?: number;
   readonly receiptId?: string | null;

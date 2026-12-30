@@ -625,6 +625,7 @@ export const tr: Messages = {
       tools: 'Geçersiz araç çağrısı. Yalnızca metinle tekrar deneyin.',
     },
     activation: {
+      waiting: 'Yanıt bekleniyor',
       received: 'İlk yanıt alındı',
       route: 'İstenen rota doğrulandı',
       pending: 'Makbuz bekleniyor',

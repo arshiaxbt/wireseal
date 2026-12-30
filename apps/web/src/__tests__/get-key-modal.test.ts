@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ActivationEvidence } from '@/components/activation-evidence';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { GetKeyModal } from '@/components/get-key-modal';
@@ -109,6 +109,21 @@ it('lets the user run an explicit model-scoped first call from a new key without
   state.owner = crypto.randomUUID();
   await probe.render();
   expect(probe.find('href', '/verify?receipt=fixture')).toBeUndefined();
+});
+
+it('cancels the first request without discarding the newly minted key', async () => {
+  const pending = Promise.withResolvers<Response>();
+  create.mockResolvedValueOnce(reply(false)).mockReturnValueOnce(pending.promise);
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  const wait = probe.all().find(el => el.type === ActivationWait);
+  expect(wait).toBeDefined();
+  await act(async () => { (wait!.props.onCancel as () => void)(); });
+  expect(posts()[1]![1]?.signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
+  expect(probe.find('href', '/verify?receipt=stale')).toBeUndefined();
+  expect(probe.button(en.extras.activation.run)?.props.disabled).toBe(false);
 });
 
 it('prevents a repeated submit even before the next render', async () => {

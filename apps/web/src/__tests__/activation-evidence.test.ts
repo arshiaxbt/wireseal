@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { canonicalReceiptPayload, exportPublicJwk, generateEd25519KeyPair, generateReceiptId, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { hashLeaf, signCheckpoint } from '@wireseal/shared/crypto/merkle';
-import { ActivationEvidence } from '@/components/activation-evidence';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { getDefaultMessages, loadLocaleMessages, SUPPORTED_LOCALES } from '@/lib/i18n';
 import { componentProbe } from './component-probe';
 
@@ -52,6 +52,25 @@ it.each(['included', 'unavailable'])('keeps signature evidence visible as the lo
     expect(shown('Receipt signature verified')).toBe(true);
     expect(shown('Transparency included')).toBe(mode === 'included');
   } finally { await probe.unmount(); }
+});
+
+it('shows elapsed time locally and stops the timer on unmount', async () => {
+  vi.useFakeTimers();
+  const onCancel = vi.fn();
+  const pending = componentProbe(() => ActivationWait({ onCancel }));
+  try {
+    await pending.render();
+    expect(pending.find('role', 'timer')?.props.children).toBe('0s');
+    await act(async () => { await vi.advanceTimersByTimeAsync(6300); });
+    expect(pending.find('role', 'timer')?.props.children).toBe('6s');
+    expect(pending.find('children', 'Waiting for a response')).toBeDefined();
+    pending.button('Cancel')!.props.onClick!();
+    expect(onCancel).toHaveBeenCalledOnce();
+  } finally {
+    await pending.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  }
 });
 
 it('provides local completion copy and editor-neutral actions in every locale', async () => {

@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
 import { useKeyPing } from '@/hooks/use-key-ping';
-import { ActivationEvidence } from './activation-evidence';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -219,7 +219,7 @@ function GetKeyModalDialog({
     `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
     locale,
   );
-  const { pingState, pinging, runPing } = useKeyPing({
+  const { pingState, pinging, runPing, resetPing } = useKeyPing({
     currentKey: mintedKey, owner, strictTest: zdrOnly, firstModel: effectiveModelId,
     jwks: directory.jwks, apiBaseUrl, errPingFailed: t.proofDrawer.liveFailed,
     errPingNetwork: t.extras.connect.networkError,
@@ -600,6 +600,8 @@ function GetKeyModalDialog({
                             jwks={directory.jwks}
                             apiBaseUrl={apiBaseUrl}
                           />
+                        ) : pinging ? (
+                          <ActivationWait onCancel={resetPing} />
                         ) : pingState.error ? (
                           <p role="alert" className="text-xs text-failed">{pingState.error}</p>
                         ) : null}

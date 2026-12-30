@@ -626,6 +626,7 @@ export const ja: Messages = {
       tools: 'ツール呼び出しが無効です。テキストだけで再試行してください。',
     },
     activation: {
+      waiting: '応答を待っています',
       received: '最初の応答を受信',
       route: '指定した経路を確認済み',
       pending: 'レシートを待機中',

@@ -62,6 +62,7 @@ import {
 } from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import { activationRecovery } from '@/lib/activation-recovery';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
 import { useWireseal } from './app-providers';
@@ -70,7 +71,7 @@ import { useI18n } from '@/lib/i18n/context';
 import { formatMessage } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { ActivationEvidence } from './activation-evidence';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { localizePath } from '@/lib/i18n/routing';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
@@ -2365,6 +2366,12 @@ export function ConnectGuide() {
     };
   }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner]);
 
+  function cancelDirectTest() {
+    testController.current?.abort();
+    testController.current = null;
+    setTestingCall(false);
+  }
+
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();
     const trimmedKey = userApiKey.trim();
@@ -2372,7 +2379,6 @@ export function ConnectGuide() {
 
     const controller = new AbortController();
     testController.current = controller;
-    const deadline = setTimeout(() => controller.abort(), 55_000);
     setTestingCall(true);
     setTestResult(null);
     const started = performance.now();
@@ -2402,15 +2408,11 @@ export function ConnectGuide() {
         max_tokens: 256,
         stream: false,
       });
-      const res = await fetch(`${apiBase}/v1/chat/completions`, {
-        method: 'POST',
-        headers: reqHeaders,
-        body: requestBody,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-
-      const responseBody = await res.text();
+      const { response: res, rawResponseBody: responseBody } = await fetchBoundedText(
+        fetch, `${apiBase}/v1/chat/completions`,
+        { method: 'POST', headers: reqHeaders, body: requestBody, signal: controller.signal },
+        { timeoutMs: 55_000, maxBytes: 512 * 1024, readErrorBody: true },
+      );
       if (testController.current !== controller) return;
       controller.signal.throwIfAborted();
       const durationMs = Math.round(performance.now() - started);
@@ -2451,7 +2453,6 @@ export function ConnectGuide() {
         return;
       }
 
-      clearTimeout(deadline);
       const received = {
         ok: true, httpStatus: res.status, durationMs, replyText: reply.content, headers: wireHeaders,
       };
@@ -2469,13 +2470,13 @@ export function ConnectGuide() {
       }, directory.jwks, apiBase, controller.signal);
       if (testController.current !== controller || controller.signal.aborted) return;
       setTestResult({ ...received, ok: proof.state !== 'failed', proof });
-    } catch {
+    } catch (error) {
       if (testController.current !== controller) return;
       setTestResult({
         ok: false,
         httpStatus: 0,
         durationMs: Math.round(performance.now() - started),
-        errorText: controller.signal.aborted ? t.extras.connect.testTimeout : copy.networkError,
+        errorText: error instanceof Error && error.name === 'TimeoutError' ? t.extras.connect.testTimeout : copy.networkError,
         headers: {
           receiptId: null,
           signature: null,
@@ -2497,7 +2498,6 @@ export function ConnectGuide() {
         },
       });
     } finally {
-      clearTimeout(deadline);
       if (testController.current === controller) {
         testController.current = null;
         setTestingCall(false);
@@ -3381,13 +3381,14 @@ export function ConnectGuide() {
                                 disabled={testingCall || providerKeyMistake || !userApiKey.trim()}
                                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
                               >
-                                {testingCall ? (
-                                  <Loader2 className="size-3.5 animate-spin" />
+                                {testingCall && !testResult ? (
+                                  <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
                                 ) : (
                                   <Play className="size-3.5" />
                                 )}
-                                {testingCall ? t.connect.callingGateway : t.connect.runDirectCall}
+                                {testingCall && !testResult ? t.connect.callingGateway : t.connect.runDirectCall}
                               </button>
+                              {testingCall && !testResult && <ActivationWait onCancel={cancelDirectTest} />}
                             </div>
 
                               {testResult && (

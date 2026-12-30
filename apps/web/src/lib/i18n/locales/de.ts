@@ -626,6 +626,7 @@ export const de: Messages = {
       tools: 'Ungültiger Tool-Aufruf. Mit einer reinen Textanfrage erneut versuchen.',
     },
     activation: {
+      waiting: 'Warten auf Antwort',
       received: 'Erste Antwort erhalten',
       route: 'Angeforderte Route bestätigt',
       pending: 'Beleg steht aus',

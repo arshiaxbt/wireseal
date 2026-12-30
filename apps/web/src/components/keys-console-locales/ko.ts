@@ -336,7 +336,6 @@ export const KO_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API 토큰 (또는 accountId:apiToken)',
   coarenaPreSelectWarning:
     '비-ZDR: CoArena는 학습용으로 프롬프트를 기록 및 라이선스합니다. 비밀 정보 금지 · :zdr에서 차단.',
-  firstRequestRunning: '키로 빠른 확인을 실행하는 중...',
   firstRequestHint: '새 키로 빠른 확인을 보내 라우팅과 서명된 영수증을 검증하세요.',
   focusedProviderTitle: '{provider} 설정 중',
   focusedProviderSignInHint:

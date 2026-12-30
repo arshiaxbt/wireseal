@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ActivationEvidence } from '@/components/activation-evidence';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { resetClientJwksCacheForTests } from '@/lib/verify-client';
 import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
@@ -1052,6 +1052,27 @@ describe('First key and test request', () => {
     expect(evidence().includes('Receipt signature verified')).toBe(mode === 'valid');
     expect(evidence().includes('Requested route confirmed')).toBe(mode === 'valid');
     expect(evidence()).toContain('First response received');
+  });
+
+  it('lets the user stop a slow first request and keep the newly revealed key', async () => {
+    const pending = Promise.withResolvers<Response>();
+    let ping: RequestInit | undefined;
+    fetcher.mockImplementation((url, init) => {
+      if (init?.body && JSON.parse(String(init.body)).action === 'ping') {
+        ping = init;
+        return pending.promise;
+      }
+      return respond(url, init);
+    });
+    await mount('auto_key=1');
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    const wait = probe.all().find(el => el.type === ActivationWait);
+    expect(wait).toBeDefined();
+    await act(async () => { (wait!.props.onCancel as () => void)(); });
+    expect(ping?.signal?.aborted).toBe(true);
+    await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
+    expect(probe.button('Run my first request')?.props.disabled).toBe(false);
+    expect(probe.find('children', 'Inspect proof')).toBeUndefined();
   });
 
   it('discards a late result while minting and cancels the previous request', async () => {

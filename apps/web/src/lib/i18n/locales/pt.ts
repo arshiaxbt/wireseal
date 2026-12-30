@@ -626,6 +626,7 @@ export const pt: Messages = {
       tools: 'Chamada de ferramenta inválida. Tente uma solicitação só de texto.',
     },
     activation: {
+      waiting: 'Aguardando resposta',
       received: 'Primeira resposta recebida',
       route: 'Rota solicitada confirmada',
       pending: 'Recibo pendente',

@@ -336,7 +336,6 @@ export const AR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'توكن Cloudflare API (أو accountId:apiToken)',
   coarenaPreSelectWarning:
     'غير ZDR: تسجل CoArena الطلبات وترخصها للتدريب. تجنب الأسرار · محظورة في :zdr.',
-  firstRequestRunning: 'جارٍ تنفيذ فحص سريع بمفتاحك...',
   firstRequestHint: 'أرسل فحصاً سريعاً بمفتاحك الجديد للتحقق من التوجيه والإيصال الموقّع.',
   focusedProviderTitle: 'إعداد {provider}',
   focusedProviderSignInHint:

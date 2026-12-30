@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ActivationEvidence } from '@/components/activation-evidence';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
@@ -122,10 +122,40 @@ it('shows a real response immediately while receipt storage is still pending', a
   await act(async () => { task = probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
   try {
     expect(probe.find('children', 'hello back')).toBeDefined();
+    expect(probe.all().find(el => el.type === ActivationWait)).toBeUndefined();
     expect(verified()).toBe(false);
   } finally {
     await act(async () => { pending.resolve(new Response(null, { status: 404 })); await task; });
   }
+});
+
+it('cancels a slow call, keeps the model and draft and discards late results after a retry', async () => {
+  const pending = Promise.withResolvers<Response>();
+  gateway.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(new Response(completion));
+  await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: 'draft' } }); });
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  const wait = probe.all().find(el => el.type === ActivationWait);
+  expect(wait).toBeDefined();
+  await act(async () => { (wait!.props.onCancel as () => void)(); });
+  expect(gateway.mock.calls[0]![0].signal!.aborted).toBe(true);
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('value', 'draft')).toBeDefined();
+  await submit();
+  await act(async () => pending.resolve(Response.json({ error: { message: 'obsolete' } }, { status: 500 })));
+  expect(successful()).toBe(true);
+  expect(gateway.mock.calls[1]![0].body === gateway.mock.calls[0]![0].body).toBe(true);
+  expect(probe.find('children', 'obsolete')).toBeUndefined();
+});
+
+it('frees a stalled body at the deadline even if transport ignores the abort signal', async () => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  gateway.mockResolvedValue(new Response(new ReadableStream({ cancel })));
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(55_000); });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
 });
 
 it('bounds a stalled browser call and makes the form usable again', async () => {

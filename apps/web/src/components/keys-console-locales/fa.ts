@@ -336,7 +336,6 @@ export const FA_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'توکن API کلودفلر (یا accountId:apiToken)',
   coarenaPreSelectWarning:
     'غیر-ZDR: CoArena پرامپت‌ها را برای آموزش ثبت و واگذار می‌کند. راز ارسال نکنید · در :zdr مسدود است.',
-  firstRequestRunning: 'در حال اجرای بررسی سریع با کلید شما...',
   firstRequestHint: 'یک بررسی سریع با کلید جدید بفرستید تا مسیریابی و رسید امضاشده تأیید شود.',
   focusedProviderTitle: 'تنظیم {provider}',
   focusedProviderSignInHint:

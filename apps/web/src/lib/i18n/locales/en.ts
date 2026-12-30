@@ -626,6 +626,7 @@ export const en: Messages = {
       tools: 'Invalid tool call. Retry with a text-only request.',
     },
     activation: {
+      waiting: 'Waiting for a response',
       received: 'First response received',
       route: 'Requested route confirmed',
       pending: 'Receipt pending',

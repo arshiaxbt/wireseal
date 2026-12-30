@@ -626,6 +626,7 @@ export const ko: Messages = {
       tools: '도구 호출이 잘못되었습니다. 텍스트만 보내 다시 시도하세요.',
     },
     activation: {
+      waiting: '응답 대기 중',
       received: '첫 응답 수신',
       route: '요청한 경로 확인 완료',
       pending: '영수증 대기 중',

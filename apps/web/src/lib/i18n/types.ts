@@ -672,6 +672,7 @@ export interface MessagesExtras {
     readonly tools: string;
   };
   readonly activation: {
+    readonly waiting: string;
     readonly received: string;
     readonly route: string;
     readonly pending: string;

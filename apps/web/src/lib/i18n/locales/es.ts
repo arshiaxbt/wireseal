@@ -628,6 +628,7 @@ export const es: Messages = {
       tools: 'Llamada a herramienta no válida. Reintenta con una solicitud de solo texto.',
     },
     activation: {
+      waiting: 'Esperando respuesta',
       received: 'Primera respuesta recibida',
       route: 'Ruta solicitada confirmada',
       pending: 'Recibo pendiente',

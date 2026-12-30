@@ -336,7 +336,6 @@ export const DE_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API-Token (oder accountId:apiToken)',
   coarenaPreSelectWarning:
     'Nicht-ZDR: CoArena protokolliert & lizenziert Prompts fürs Training. Keine Geheimnisse · bei :zdr blockiert.',
-  firstRequestRunning: 'Schnellprüfung mit deinem Schlüssel läuft...',
   firstRequestHint: 'Sende eine Schnellprüfung mit deinem neuen Schlüssel, um Routing und signierten Beleg zu prüfen.',
   focusedProviderTitle: '{provider} einrichten',
   focusedProviderSignInHint:

@@ -1335,6 +1335,7 @@ function buildWiresealPayloadError(
   parsed: Record<string, unknown>,
   meta: WiresealResponseMeta,
   headers?: Headers,
+  streaming = false,
 ): WiresealError | null {
   let rawErr: unknown = undefined;
   let isResponseFailed = false;
@@ -1368,8 +1369,8 @@ function buildWiresealPayloadError(
       : typeof rawErr === 'string' && rawErr.trim()
         ? rawErr.trim()
         : isResponseFailed
-          ? (headers ? 'Wireseal response failed' : 'Wireseal response stream failed')
-          : (headers ? 'Wireseal application error' : 'Wireseal mid-stream error');
+          ? (streaming ? 'Wireseal response stream failed' : 'Wireseal response failed')
+          : (streaming ? 'Wireseal mid-stream error' : 'Wireseal application error');
   const code =
     typeof errObj?.code === 'string' && errObj.code.trim()
       ? errObj.code.trim()
@@ -1681,7 +1682,7 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
 
       if (pendingErrorPayload) {
         // Rebuild with the final metadata, including any receipt just drained.
-        const error = buildWiresealPayloadError(pendingErrorPayload, this._meta)!;
+        const error = buildWiresealPayloadError(pendingErrorPayload, this._meta, this.response.headers, true)!;
         if (drainFailure !== undefined) error.cause = drainFailure;
         throw error;
       }
@@ -1700,6 +1701,8 @@ export class WiresealStream<TChunk = ChatCompletionChunk> implements AsyncIterab
           const bareErr = buildWiresealPayloadError(
             parsedBare as Record<string, unknown>,
             this._meta,
+            this.response.headers,
+            true,
           );
           if (bareErr !== null) throw bareErr;
         }

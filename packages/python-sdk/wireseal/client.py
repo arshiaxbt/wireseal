@@ -747,7 +747,7 @@ def _build_payload_error(
         else None
     )
 
-    status_code = _STREAM_ERROR_STATUS.get(error_type or "", _STREAM_ERROR_STATUS.get(code or "", 502))
+    status_code = _STREAM_ERROR_STATUS.get(code or "", _STREAM_ERROR_STATUS.get(error_type or "", 502))
     if err_obj is not None:
         for key in ("status", "status_code", "code"):
             explicit = err_obj.get(key)
@@ -788,9 +788,13 @@ def _extract_chunk_model(parsed: dict[str, Any]) -> str | None:
 class _SSEDecoder:
     """Shared byte-to-event state machine for urllib and httpx streams."""
 
-    def __init__(self, meta: WiresealMeta, *, content_type: str | None = None) -> None:
+    def __init__(self, meta: WiresealMeta, *, content_type: str | None = None, headers: Any = None) -> None:
         self.meta = meta
-        media_type = (content_type or "").partition(";")[0].strip().lower()
+        normalized = _normalize_headers_map(headers)
+        self._retry_after = normalized.get("retry-after")
+        if content_type is None:
+            content_type = normalized.get("content-type", "")
+        media_type = content_type.partition(";")[0].strip().lower()
         self._is_json_ct = media_type == "application/json" or media_type.endswith("+json")
         self._served_model_from_header = bool(meta.served_model and meta.served_model.strip())
         self.receipt_trailer: dict[str, Any] | None = None
@@ -844,6 +848,7 @@ class _SSEDecoder:
         if isinstance(parsed, dict):
             self.error = _build_payload_error(parsed, self.meta)
             if self.error is not None:
+                self.error.retry_after = _parse_retry_after(self._retry_after)
                 self._drain_deadline = time.monotonic() + 0.25
                 return None
         if bare:
@@ -942,12 +947,7 @@ class WiresealStream(Iterator[dict[str, Any]]):
     def __init__(self, response: Any, meta: WiresealMeta, *, content_type: str | None = None) -> None:
         self._response = response
         self.meta = meta
-        inferred_ct = content_type
-        if inferred_ct is None:
-            raw_headers = getattr(response, "headers", None)
-            if raw_headers is not None:
-                inferred_ct = _normalize_headers_map(raw_headers).get("content-type")
-        self._decoder = _SSEDecoder(meta, content_type=inferred_ct)
+        self._decoder = _SSEDecoder(meta, content_type=content_type, headers=getattr(response, "headers", None))
         self._closed = False
         self._iterator = self._iter_events()
 

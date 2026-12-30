@@ -63,12 +63,7 @@ class AsyncWiresealStream(AsyncIterator[dict[str, Any]]):
         self._sync_stream = sync_stream
         self._httpx_response = httpx_response
         self.meta = meta
-        inferred_ct = content_type
-        if inferred_ct is None and httpx_response is not None:
-            raw_headers = getattr(httpx_response, "headers", None)
-            if raw_headers is not None:
-                inferred_ct = _normalize_headers_map(raw_headers).get("content-type")
-        self._decoder = _SSEDecoder(meta, content_type=inferred_ct)
+        self._decoder = _SSEDecoder(meta, content_type=content_type, headers=getattr(httpx_response, "headers", None))
         self._closed = False
         self._aiter = self._iter_events()
 

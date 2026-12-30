@@ -83,14 +83,14 @@ export function parseWiresealErrorContext(body: unknown): WiresealErrorContext |
   return { ...context, ...lists };
 }
 
-/** Prefer explicit status values, then the API's error type or code. */
+/** Prefer explicit status values, then a specific code over a broad error type. */
 export function streamErrorStatus(error: Record<string, unknown> | undefined): number {
   for (const status of [error?.status, error?.status_code, error?.code]) {
     if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599) {
       return status;
     }
   }
-  for (const field of [error?.type, error?.code]) {
+  for (const field of [error?.code, error?.type]) {
     switch (typeof field === 'string' ? field.trim() : field) {
       case 'permission_error':
       case 'security_policy_error':

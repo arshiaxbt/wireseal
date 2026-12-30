@@ -125,6 +125,27 @@ class TestReceipts(unittest.IsolatedAsyncioTestCase):
 
 
 class TestStreams(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_error_status_and_retry_hint(self):
+        for error, status in (
+            ({"type": "invalid_request_error", "code": "zdr_route_unavailable"}, 422),
+            ({"type": "error", "code": "upstream_429"}, 429),
+            ({"type": "invalid_request_error", "code": "upstream_429", "status": 409}, 409),
+        ):
+            payload = json.dumps({"error": error}).encode()
+            for raw in (payload, b"data: " + payload + b"\n\n" + TRAILER):
+                with self.subTest(status=status, stream=raw != payload):
+                    source = io.BytesIO(raw)
+                    reply = ByteResponse([raw])
+                    source.headers = reply.headers = {"Retry-After": "8"}
+                    with self.assertRaises(WiresealError) as sync:
+                        next(WiresealStream(source, WiresealMeta()))
+                    with self.assertRaises(WiresealError) as async_:
+                        await anext(AsyncWiresealStream(httpx_response=reply, meta=WiresealMeta()))
+                    for exc in (sync.exception, async_.exception):
+                        self.assertEqual((exc.status_code, exc.retry_after), (status, 8))
+                        if raw != payload:
+                            self.assertEqual(exc.meta.receipt_id, "late")
+
     async def test_aclose_discards_an_in_flight_httpx_read_before_decoding(self):
         for failure in (False, True):
             started = asyncio.Event()

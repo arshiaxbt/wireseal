@@ -94,6 +94,20 @@ describe('non-streaming application errors', () => {
 });
 
 describe('Audit 6B SSE lifecycle', () => {
+  it.each([
+    [{ type: 'invalid_request_error', code: 'zdr_route_unavailable' }, 422],
+    [{ type: 'error', code: 'upstream_429' }, 429],
+    [{ type: 'invalid_request_error', code: 'upstream_429', status: 409 }, 409],
+  ] as const)('preserves status, retry hints and late metadata for %o', async (error, status) => {
+    const data = JSON.stringify({ error });
+    for (const body of [data, `data: ${data}\n\n: wireseal-receipt {"id":"late"}\n\n`]) {
+      const stream = new WiresealStream(new Response(body, { headers: { 'Retry-After': '8' } }), meta);
+      await expect(stream.toArray()).rejects.toMatchObject({
+        status, retryAfterSeconds: 8, meta: { receiptId: body === data ? 'initial' : 'late' },
+      });
+    }
+  });
+
   it.each(['return', 'throw'] as const)('settles finalMeta on %s before the first read', async action => {
     const cancel = vi.fn();
     const closed = vi.fn();

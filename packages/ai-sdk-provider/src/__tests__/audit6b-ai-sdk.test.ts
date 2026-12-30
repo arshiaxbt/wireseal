@@ -120,6 +120,16 @@ describe('Audit 6B completion validation', () => {
 });
 
 describe('Audit 6B provider streaming', () => {
+  it('uses the specific ZDR failure over a generic request error type', async () => {
+    const error = { type: 'invalid_request_error', code: 'zdr_route_unavailable' };
+    const parts = await streamResponse(new Response(`data: ${JSON.stringify({ error })}\n\n`, {
+      headers: { 'Retry-After': '8' },
+    }));
+    expect(parts.find(p => p.type === 'error')?.error).toMatchObject({
+      statusCode: 422, code: error.code, retryAfterSeconds: 8, isRetryable: false,
+    });
+  });
+
   it.each([true, false])('finishes after an error on an open stream (late receipt = %s)', async late => {
     vi.useFakeTimers();
     try {

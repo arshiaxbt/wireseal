@@ -2,6 +2,10 @@
 import {
   fetchBoundedText,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
+  HEADER_WIRESEAL_MODEL_REQUESTED,
+  HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_SIGNATURE,
+  HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ONLY,
   HEADER_WIRESEAL_ZDR_ENFORCED,
@@ -557,6 +561,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
       const protocol = { id: 'live-protocol', name: `Live ${primaryProto} Probe` };
       const privacy = { id: 'zdr-privacy', name: ':zdr Privacy Preservation' };
       const proof = { id: 'live-receipt', name: 'Live Ed25519 Receipt' };
+      let stage = protocol;
       try {
         const { response: res, rawResponseBody: text } = await request(url, {
           method: 'POST', headers: authHeaders, body: requestText,
@@ -571,6 +576,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           });
         } else {
           checks.push({ ...protocol, status: 'pass', detail: `Received a ${primaryProto} completion` });
+          stage = proof;
           const enforced = res.headers.get(HEADER_WIRESEAL_ZDR_ENFORCED);
           zdrPreserved = enforced === 'true' ? true : enforced === 'false' ? false : null;
           const rcptId = res.headers.get(HEADER_WIRESEAL_RECEIPT_ID);
@@ -587,20 +593,27 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
               receiptVerified = false;
               const raw = JSON.parse(rawResponseBody);
               const candidate = WiresealReceiptSchema.safeParse(raw?.receipt ?? raw).data;
+              const agrees = (header: string, value: string) => !res.headers.has(header) || res.headers.get(header) === value;
               if (candidate && candidate.receiptId === rcptId && !candidate.stream &&
+                  candidate.modelRequested === reqBody.model &&
+                  agrees(HEADER_WIRESEAL_SIGNATURE, candidate.signature) &&
+                  agrees(HEADER_WIRESEAL_MODEL_REQUESTED, candidate.modelRequested) &&
+                  agrees(HEADER_WIRESEAL_MODEL_SERVED, candidate.modelServed) &&
+                  agrees(HEADER_WIRESEAL_UPSTREAM_PROVIDER, candidate.upstreamProvider) &&
                   candidate.requestSha256 === await sha256Hex(requestText) &&
                   candidate.responseSha256 === await sha256Hex(text)) {
                 for (const { kid, key } of resolvedKeys) {
                   if (kid !== candidate.keyId || !await verifyReceipt(candidate, key)) continue;
                   receiptVerified = true;
-                  if (candidate.zdrEnforced === false) zdrPreserved = false;
+                  if (candidate.zdrEnforced === false ||
+                      (candidate.privacyPolicy !== undefined && candidate.privacyPolicy !== 'zdr')) zdrPreserved = false;
                   else if (zdrPreserved === null && candidate.zdrEnforced === true) zdrPreserved = true;
                   break;
                 }
               }
               checks.push({
                 ...proof, status: receiptVerified ? 'pass' : 'fail',
-                detail: receiptVerified ? 'Verified receipt ID, signature and both body hashes'
+                detail: receiptVerified ? 'Verified receipt ID, signature, route and both body hashes'
                   : 'Receipt did not verify against this request and response',
               });
             }
@@ -612,7 +625,7 @@ export async function runClientDoctor(options: ClientDoctorOptions = {}): Promis
           });
         }
       } catch {
-        checks.push({ ...protocol, status: 'fail', detail: 'Live protocol or receipt probe failed or timed out' });
+        checks.push({ ...stage, status: 'fail', detail: `${stage.name} failed or timed out` });
       }
 
       const streaming = { id: 'streaming', name: 'SSE Streaming' };

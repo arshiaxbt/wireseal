@@ -7,6 +7,9 @@ import {
   generateEd25519KeyPair,
   generateReceiptId,
   HEADER_WIRESEAL_PERSIST_RECEIPT,
+  HEADER_WIRESEAL_MODEL_SERVED,
+  HEADER_WIRESEAL_SIGNATURE,
+  HEADER_WIRESEAL_UPSTREAM_PROVIDER,
   HEADER_WIRESEAL_RECEIPT_ID,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   HEADER_WIRESEAL_ZDR_ONLY,
@@ -154,11 +157,14 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
   });
 
   it.each([
+    'lookup-error', 'model', 'served-model', 'provider', 'signature', 'privacy-policy',
     'missing', 'malformed', 'id', 'request', 'response', 'privacy', 'header', 'unrelated-422', 'zdr-422',
     'application-error', 'sse-error', 'sse-empty', 'sse-ping', 'sse-privacy', 'sse-truncated',
   ])(
     'reports only evidence from the current live probe (%s)', async mode => {
       const { jwks, cpNote, receipt } = await makeFixture({
+        ...(mode === 'model' && { modelRequested: 'wireseal/auto:zdr' }),
+        ...(mode === 'privacy-policy' && { privacyPolicy: 'upstream-trains' }),
         ...(mode === 'request' && { requestSha256: await sha256Hex('other request') }),
         ...(mode === 'response' && { responseSha256: await sha256Hex('other response') }),
         zdrEnforced: mode !== 'privacy',
@@ -171,6 +177,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           if (path.endsWith('jwks.json')) return Response.json(jwks);
           if (path.endsWith('/checkpoint')) return new Response(cpNote);
           if (path.endsWith('/models')) return Response.json({ data: [{ id: 'wireseal/fast' }] });
+          if (path.startsWith('/v1/receipts/') && mode === 'lookup-error') throw new Error('read timed out');
           if (path.startsWith('/v1/receipts/')) return Response.json(mode === 'malformed' ? {} : { receipt });
           if (mode.endsWith('422')) return Response.json({
             error: { code: mode === 'zdr-422' ? 'zdr_route_unavailable' : 'invalid_request' },
@@ -188,12 +195,20 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
           if (mode === 'application-error') return Response.json({ type: 'error' });
           return Response.json(reply, { headers: {
             [HEADER_WIRESEAL_ZDR_ENFORCED]: mode === 'header' ? 'false' : 'true',
+            ...(mode === 'served-model' && { [HEADER_WIRESEAL_MODEL_SERVED]: 'other' }),
+            ...(mode === 'provider' && { [HEADER_WIRESEAL_UPSTREAM_PROVIDER]: 'other' }),
+            ...(mode === 'signature' && { [HEADER_WIRESEAL_SIGNATURE]: 'other' }),
             ...(mode !== 'missing' && { [HEADER_WIRESEAL_RECEIPT_ID]: mode === 'id' ? 'other' : receipt.receiptId }),
           } });
         },
       });
       expect(result.treeSize).toBe(7);
-      if (mode === 'missing' || mode.endsWith('422')) {
+      if (mode === 'lookup-error') {
+        expect(result.receiptVerified).toBeNull();
+        expect(result.checks.filter(c => c.id === 'live-protocol').map(c => c.status)).toEqual(['pass']);
+        expect(result.checks.find(c => c.id === 'live-receipt')?.status).toBe('fail');
+        expect(result.ok).toBe(false);
+      } else if (mode === 'missing' || mode.endsWith('422')) {
         expect(result.receiptVerified).toBeNull();
         expect(result.zdrPreserved).toBe(mode === 'unrelated-422' ? null : true);
         expect(result.ok).toBe(mode !== 'unrelated-422');
@@ -204,7 +219,7 @@ describe('wireseal doctor --client / --live (Idea #5)', () => {
         if (mode === 'sse-privacy') expect(result.zdrPreserved).toBe(false);
       } else {
         expect(result.ok).toBe(false);
-        if (mode === 'privacy' || mode === 'header') expect(result.zdrPreserved).toBe(false);
+        if (mode === 'privacy' || mode === 'privacy-policy' || mode === 'header') expect(result.zdrPreserved).toBe(false);
         else expect(result.receiptVerified).toBe(false);
       }
     },

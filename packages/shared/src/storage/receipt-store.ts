@@ -1195,4 +1195,4 @@ export class InMemoryReceiptStore implements ReceiptStore {
 }
 
 /** Alias for V3.0 consumers referencing MemoryReceiptStore. */
-export const MemoryReceiptStore = InMemoryReceiptStore;
+export { InMemoryReceiptStore as MemoryReceiptStore };

@@ -1465,7 +1465,7 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
 }
 
 /** Alias of `parseModelSlugModifiers` for consumers importing `parseRoutingModifiers`. */
-export const parseRoutingModifiers = parseModelSlugModifiers;
+export { parseModelSlugModifiers as parseRoutingModifiers };
 
 export function extractComboSlug(id: string): string | null {
   return parseModelSlugModifiers(id).comboSlug;
@@ -1592,7 +1592,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
 }
 
 /** Alias of `parseInlineModelChain` for consumers importing `parseModelChain`. */
-export const parseModelChain = parseInlineModelChain;
+export { parseInlineModelChain as parseModelChain };
 
 /**
  * Tier 1 — OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
@@ -5167,7 +5167,7 @@ export const ALL_MODELS: readonly WiresealModel[] = [
 ].sort((a, b) => a.popularityRank - b.popularityRank);
 
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
-export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
+export { ALL_MODELS as CURATED_MODELS };
 
 /** Featured models in catalog order. */
 export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(

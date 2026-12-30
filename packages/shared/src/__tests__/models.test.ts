@@ -60,6 +60,7 @@ import {
   HEADER_WIRESEAL_WEB_SOURCES,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
+  MemoryReceiptStore,
   isComboModelId,
   isInlineModelChain,
   isValidReceiptModelMatch,
@@ -155,11 +156,17 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     }
   });
 
+  it('keeps the public compatibility names bound to the same values', () => {
+    expect(CURATED_MODELS).toBe(ALL_MODELS);
+    expect(parseRoutingModifiers).toBe(parseModelSlugModifiers);
+    expect(parseModelChain).toBe(parseInlineModelChain);
+    expect(MemoryReceiptStore).toBe(InMemoryReceiptStore);
+  });
+
   it('ranks featured and specialist models across both access tiers', () => {
     expect(ELITE_MODELS).toHaveLength(12);
     expect(OPTIONAL_BYOK_MODELS).toHaveLength(45);
     expect(ALL_MODELS).toHaveLength(57);
-    expect(CURATED_MODELS).toBe(ALL_MODELS);
     expect(FEATURED_TOP_MODELS).toHaveLength(33);
     expect(SPECIALIST_EXTRA_MODELS).toHaveLength(24);
 
@@ -1912,7 +1919,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     });
 
     // parseModelChain alias + inline chains carrying V5.0 modifiers across multiple steps
-    expect(parseModelChain).toBe(parseInlineModelChain);
     const v5Chain = parseModelChain(
       'openai/gpt-6.2-sol:redact, z-ai/glm-5.3:free:compact:cache, google/gemini-helium:online:zdr',
     );

@@ -41,6 +41,7 @@ export const en: Messages = {
     tokensPerSecond: 't/s',
     copy: 'Copy',
     copied: 'Copied',
+    starOnGithub: 'Useful? Star Wireseal on GitHub.',
     close: 'Close',
     save: 'Save',
     delete: 'Delete',
@@ -363,7 +364,7 @@ export const en: Messages = {
     refreshBalances: 'Refresh live quota',
     zeroDollarPledgeBadge: '100% Truly $0.00 Recurring',
     zeroDollarNoticeBanner:
-      'Wireseal routes strictly through recurring $0.00 zero-card tiers (finite starter-credit providers are excluded). Connect via 1-Click OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter) or any zero-card BYOK pool below.',
+      'Recurring $0.00 zero-card tiers only — no starter-credit traps. Connect OAuth or zero-card BYOK below.',
     retiredLegacyTitle: 'Retired Legacy Keys',
     retiredLegacyHint:
       'These stored keys belong to providers retired under our 100% truly $0.00 recurring policy. Remove them cleanly in 1 click.',
@@ -673,6 +674,7 @@ export const en: Messages = {
       failoverModes: 'Failover modes',
       neverStopDesc: 'Auto-router across curated flagship models on HTTP 402/429.',
       peerFailoverDesc: 'Tries your chosen model first, then fails over across eligible peer models on 402/429.',
+      customComboDesc: 'Custom ordered chain of up to 8 models configured in',
       smokeTestLabel: 'Chat Key Smoke Test (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Base URL',
@@ -897,7 +899,7 @@ export const en: Messages = {
       modelPlural: 'Models',
       noSignupZdrEmptyTitle: '0 live routes satisfy both No Signup and ZDR simultaneously',
       noSignupZdrEmptyBody:
-        'Zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway) currently log or train on prompts and do not offer Zero Data Retention. ZDR remains ON so non-ZDR routes stay hidden.',
+        'Current no-signup pools (AI Horde, BlockRun, Kilo Gateway) do not offer Zero Data Retention. ZDR stays ON.',
       relaxNoSignupBtn: 'Relax No Signup',
       turnOffZdrBtn: 'Turn off ZDR',
       hiddenOfflineSingleTemplate:

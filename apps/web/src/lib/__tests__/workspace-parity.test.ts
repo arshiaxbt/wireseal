@@ -150,8 +150,7 @@ describe('Server workspace parity', () => {
         createdAt: new Date().toISOString(),
       }));
       const html = render(
-        React.createElement(ServerDirectoryProvider, {
-          slimDirectory: {
+        React.createElement(ServerDirectoryProvider, { slimDirectory: {
             source: 'gateway-live',
             generatedAt: '',
             keyId: null,
@@ -160,9 +159,7 @@ describe('Server workspace parity', () => {
             modelStates: [],
             offlineProviders: [],
             incidents,
-          },
-          children: React.createElement(VerifyLedger),
-        }),
+          } }, React.createElement(VerifyLedger)),
       );
       const header = html.split('</header>')[0]!;
       expect(header).toContain(

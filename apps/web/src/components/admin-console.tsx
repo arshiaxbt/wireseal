@@ -374,18 +374,37 @@ export function AdminConsole({ admin }: { readonly admin: AdminActorProp }) {
     }
   }, [flashNotice]);
 
+  const adminTabFilterKey = `${tab}|${userFilter}`;
+  const [prevAdminTabFilterKey, setPrevAdminTabFilterKey] = useState(adminTabFilterKey);
+  if (prevAdminTabFilterKey !== adminTabFilterKey) {
+    setPrevAdminTabFilterKey(adminTabFilterKey);
+    setPendingUserConfirm(null);
+    setConfirmKillSwitch(false);
+  }
+
   useEffect(() => {
-    void loadOverview();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadOverview();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadOverview]);
 
   useEffect(() => {
-    setPendingUserConfirm(null);
-    setConfirmKillSwitch(false);
-    if (tab === 'users') {
-      void loadUsers(userQuery, userFilter, 0);
-    } else if (tab === 'providers') {
-      void loadProviders();
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (tab === 'users') {
+        void loadUsers(userQuery, userFilter, 0);
+      } else if (tab === 'providers') {
+        void loadProviders();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [tab, userFilter, loadUsers, loadProviders]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredProviders = useMemo(() => {

@@ -77,7 +77,7 @@ describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
 
   function render(children: ReactElement) {
     const html = renderToStaticMarkup(
-      createElement(I18nProvider, { initialLocale: locale, initialMessages: t, children }),
+      createElement(I18nProvider, { initialLocale: locale, initialMessages: t }, children),
     );
     expect(html).toMatch(new RegExp(`<div[^>]*role="dialog"[^>]*dir="${dir}"`));
     expect(html).not.toMatch(/\{[a-zA-Z]+\}/);

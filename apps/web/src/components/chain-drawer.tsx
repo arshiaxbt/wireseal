@@ -21,6 +21,7 @@ import {
 import { getNeverStopChainForModel, MAX_COMBO_STEPS } from '@wireseal/shared/models';
 import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import { useAccountQuotas } from '@/hooks/use-account-quotas';
+import { useHydrated } from '@/hooks/use-hydrated';
 import { foldChainPools, liveChainRoutes } from '@/lib/chain-pools';
 import { toOfflineProviderSet } from '@/lib/live-availability';
 import { useWireseal } from './app-providers';
@@ -75,7 +76,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const { isRtl, locale, t } = useI18n();
   const reduceMotion = useReducedMotion();
   const drawerRef = React.useRef<HTMLElement | null>(null);
-  const [mounted, setMounted] = React.useState(false);
+  const mounted = useHydrated();
   const [chainIds, setChainIds] = React.useState<string[]>([]);
   const [activeAliasId, setActiveAliasId] = React.useState<string | null>(null);
   const [zdrOnly, setZdrOnly] = React.useState(false);
@@ -88,13 +89,9 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   const [foldPinned, setFoldPinned] = React.useState(false);
   const [foldHeld, setFoldHeld] = React.useState(false);
   const folded = foldPinned || foldHeld;
-  const wasOpenRef = React.useRef(false);
+  const [wasOpen, setWasOpen] = React.useState(false);
 
   useDialogFocusTrap(drawerRef, open && mounted, { initialFocusRef: titleRef });
-
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -188,53 +185,53 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
   }, [entryHasLiveZdr, liveModels, modelById, t.home.neverStop, zdrOnly]);
 
   // Seed chain only on closed → open transition so ZDR toggling never wipes edits or notice
-  React.useEffect(() => {
-    const justOpened = open && !wasOpenRef.current;
-    wasOpenRef.current = open;
-    if (!justOpened) return;
-    setFoldPinned(false);
-    setFoldHeld(false);
-    setZdrFilteredNotice(0);
-    setQuickChainsOpen(false);
-    const validInitial = initialModelIds.filter((id) => {
-      const m = modelById.get(id);
-      return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
-    });
-    if (validInitial.length >= 2) {
-      setChainIds(validInitial.slice(0, MAX_COMBO_STEPS));
-      setActiveAliasId(null);
-    } else if (validInitial.length === 1) {
-      const first = validInitial[0]!;
-      const peers = getNeverStopChainForModel(first, { zdrOnly }).filter((id) => {
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) {
+      setFoldPinned(false);
+      setFoldHeld(false);
+      setZdrFilteredNotice(0);
+      setQuickChainsOpen(false);
+      const validInitial = initialModelIds.filter((id) => {
         const m = modelById.get(id);
         return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
       });
-      if (peers.length >= 2) {
-        setChainIds(peers.slice(0, MAX_COMBO_STEPS));
+      if (validInitial.length >= 2) {
+        setChainIds(validInitial.slice(0, MAX_COMBO_STEPS));
+        setActiveAliasId(null);
+      } else if (validInitial.length === 1) {
+        const first = validInitial[0]!;
+        const peers = getNeverStopChainForModel(first, { zdrOnly }).filter((id) => {
+          const m = modelById.get(id);
+          return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+        });
+        if (peers.length >= 2) {
+          setChainIds(peers.slice(0, MAX_COMBO_STEPS));
+        } else {
+          const backups = liveModels
+            .filter((entry) => entry.model.id !== first && (!zdrOnly || entryHasLiveZdr(entry)))
+            .sort(
+              (a, b) =>
+                b.model.scores.reasoning +
+                b.model.scores.coding -
+                (a.model.scores.reasoning + a.model.scores.coding),
+            )
+            .slice(0, 2)
+            .map((entry) => entry.model.id);
+          setChainIds([first, ...backups]);
+        }
+        setActiveAliasId(null);
       } else {
-        const backups = liveModels
-          .filter((entry) => entry.model.id !== first && (!zdrOnly || entryHasLiveZdr(entry)))
-          .sort(
-            (a, b) =>
-              b.model.scores.reasoning +
-              b.model.scores.coding -
-              (a.model.scores.reasoning + a.model.scores.coding),
-          )
-          .slice(0, 2)
-          .map((entry) => entry.model.id);
-        setChainIds([first, ...backups]);
+        const cascadeSource = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly });
+        const liveCascade = cascadeSource.filter((id) => {
+          const m = modelById.get(id);
+          return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
+        });
+        setChainIds(liveCascade.slice(0, MAX_COMBO_STEPS));
+        setActiveAliasId(NEVER_STOP_ALIAS_ID);
       }
-      setActiveAliasId(null);
-    } else {
-      const cascadeSource = getNeverStopChainForModel(NEVER_STOP_ALIAS_ID, { zdrOnly });
-      const liveCascade = cascadeSource.filter((id) => {
-        const m = modelById.get(id);
-        return Boolean(m && (!zdrOnly || entryHasLiveZdr(m)));
-      });
-      setChainIds(liveCascade.slice(0, MAX_COMBO_STEPS));
-      setActiveAliasId(NEVER_STOP_ALIAS_ID);
     }
-  }, [open, initialModelIds, liveModels, modelById, zdrOnly, entryHasLiveZdr]);
+  }
 
   React.useEffect(() => {
     if (!open) return;

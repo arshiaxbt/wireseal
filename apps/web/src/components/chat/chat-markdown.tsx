@@ -300,6 +300,159 @@ export interface ChatMarkdownProps {
   readonly className?: string;
 }
 
+interface MarkdownBlockItemProps {
+  readonly block: MarkdownBlock;
+  readonly copyLabel: string;
+  readonly copiedLabel: string;
+}
+
+function areBlocksEqual(a: MarkdownBlock, b: MarkdownBlock): boolean {
+  if (a === b) return true;
+  if (a.type !== b.type) return false;
+  if (a.type === 'code' && b.type === 'code') return a.lang === b.lang && a.code === b.code;
+  if (a.type === 'paragraph' && b.type === 'paragraph') return a.text === b.text;
+  if (a.type === 'heading' && b.type === 'heading') return a.level === b.level && a.text === b.text;
+  if (a.type === 'hr') return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function areBlockPropsEqual(prev: MarkdownBlockItemProps, next: MarkdownBlockItemProps): boolean {
+  return (
+    prev.copyLabel === next.copyLabel &&
+    prev.copiedLabel === next.copiedLabel &&
+    areBlocksEqual(prev.block, next.block)
+  );
+}
+
+const MarkdownBlockItem = React.memo(function MarkdownBlockItem({
+  block,
+  copyLabel,
+  copiedLabel,
+}: MarkdownBlockItemProps) {
+  switch (block.type) {
+    case 'code':
+      return (
+        <div
+          dir="ltr"
+          className="overflow-hidden rounded-xl border border-border bg-inset"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-1.5">
+            <span className="truncate font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
+              {block.lang || 'code'}
+            </span>
+            <CopyButton
+              value={block.code}
+              label={copyLabel}
+              copiedLabel={copiedLabel}
+              className="h-6 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
+            />
+          </div>
+          <pre
+            dir="ltr"
+            tabIndex={0}
+            role="region"
+            aria-label={`${block.lang || 'code'} snippet`}
+            className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-secondary-foreground"
+          >
+            <code dir="ltr"><HighlightedCode code={block.code} /></code>
+          </pre>
+        </div>
+      );
+
+    case 'heading': {
+      const headingClasses =
+        block.level === 1
+          ? 'text-lg font-semibold tracking-[-0.02em] text-foreground pt-1'
+          : block.level === 2
+            ? 'text-[16px] font-semibold tracking-[-0.015em] text-foreground pt-1'
+            : 'text-[14.5px] font-semibold text-foreground pt-0.5';
+      return (
+        <div dir="auto" role="heading" aria-level={block.level + 1} className={headingClasses}>
+          {renderInlineMarkdown(block.text)}
+        </div>
+      );
+    }
+
+    case 'blockquote':
+      return (
+        <blockquote
+          dir="auto"
+          className="border-s-2 border-border-strong ps-3.5 text-[13.5px] text-secondary-foreground"
+        >
+          {block.lines.map((line, lIdx) => (
+            <p key={lIdx}>{renderInlineMarkdown(line)}</p>
+          ))}
+        </blockquote>
+      );
+
+    case 'ul':
+      return (
+        <ul dir="auto" className="list-disc space-y-1.5 ps-5 text-foreground/95">
+          {block.items.map((item, itemIdx) => (
+            <li key={itemIdx} className="leading-[1.65]">
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ul>
+      );
+
+    case 'ol':
+      return (
+        <ol dir="auto" className="list-decimal space-y-1.5 ps-5 text-foreground/95">
+          {block.items.map((item, itemIdx) => (
+            <li key={itemIdx} className="leading-[1.65]">
+              {renderInlineMarkdown(item)}
+            </li>
+          ))}
+        </ol>
+      );
+
+    case 'table':
+      return (
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="Markdown table"
+          className="overflow-x-auto rounded-lg border border-border"
+        >
+          <table className="w-full border-collapse text-start text-xs">
+            <thead className="border-b border-border bg-surface text-muted-foreground">
+              <tr>
+                {block.headers.map((header, hIdx) => (
+                  <th key={hIdx} dir="auto" className="px-3 py-2 font-medium">
+                    {renderInlineMarkdown(header)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70">
+              {block.rows.map((row, rIdx) => (
+                <tr key={rIdx}>
+                  {row.map((cell, cIdx) => (
+                    <td key={cIdx} dir="auto" className="px-3 py-2 text-secondary-foreground">
+                      {renderInlineMarkdown(cell)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+
+    case 'hr':
+      return <hr className="border-border" />;
+
+    case 'paragraph':
+      return (
+        <p dir="auto" className="whitespace-pre-wrap text-foreground/95">
+          {renderInlineMarkdown(block.text)}
+        </p>
+      );
+  }
+}, areBlockPropsEqual);
+
+// Rely on MarkdownBlockItem equality so completed blocks skip re-rendering while streaming.
 export const ChatMarkdown = React.memo(function ChatMarkdown({
   content,
   copyLabel = 'Copy',
@@ -310,132 +463,14 @@ export const ChatMarkdown = React.memo(function ChatMarkdown({
 
   return (
     <div className={cn('min-w-0 space-y-3 wrap-anywhere text-[14.5px] leading-[1.7] text-foreground', className)}>
-      {blocks.map((block, idx) => {
-        switch (block.type) {
-          case 'code':
-            return (
-              <div
-                key={idx}
-                dir="ltr"
-                className="overflow-hidden rounded-xl border border-border bg-inset"
-              >
-                <div className="flex items-center justify-between gap-2 border-b border-border/80 bg-surface-solid/60 px-3.5 py-1.5">
-                  <span className="truncate font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground">
-                    {block.lang || 'code'}
-                  </span>
-                  <CopyButton
-                    value={block.code}
-                    label={copyLabel}
-                    copiedLabel={copiedLabel}
-                    className="h-6 rounded-full border-border bg-surface px-2.5 text-[10.5px]"
-                  />
-                </div>
-                <pre
-                  dir="ltr"
-                  tabIndex={0}
-                  role="region"
-                  aria-label={`${block.lang || 'code'} snippet`}
-                  className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-secondary-foreground"
-                >
-                  <code dir="ltr"><HighlightedCode code={block.code} /></code>
-                </pre>
-              </div>
-            );
-
-          case 'heading': {
-            const headingClasses =
-              block.level === 1
-                ? 'text-lg font-semibold tracking-[-0.02em] text-foreground pt-1'
-                : block.level === 2
-                  ? 'text-[16px] font-semibold tracking-[-0.015em] text-foreground pt-1'
-                  : 'text-[14.5px] font-semibold text-foreground pt-0.5';
-            return (
-              <div key={idx} dir="auto" role="heading" aria-level={block.level + 1} className={headingClasses}>
-                {renderInlineMarkdown(block.text)}
-              </div>
-            );
-          }
-
-          case 'blockquote':
-            return (
-              <blockquote
-                key={idx}
-                dir="auto"
-                className="border-s-2 border-border-strong ps-3.5 text-[13.5px] text-secondary-foreground"
-              >
-                {block.lines.map((line, lIdx) => (
-                  <p key={lIdx}>{renderInlineMarkdown(line)}</p>
-                ))}
-              </blockquote>
-            );
-
-          case 'ul':
-            return (
-              <ul key={idx} dir="auto" className="list-disc space-y-1.5 ps-5 text-foreground/95">
-                {block.items.map((item, itemIdx) => (
-                  <li key={itemIdx} className="leading-[1.65]">
-                    {renderInlineMarkdown(item)}
-                  </li>
-                ))}
-              </ul>
-            );
-
-          case 'ol':
-            return (
-              <ol key={idx} dir="auto" className="list-decimal space-y-1.5 ps-5 text-foreground/95">
-                {block.items.map((item, itemIdx) => (
-                  <li key={itemIdx} className="leading-[1.65]">
-                    {renderInlineMarkdown(item)}
-                  </li>
-                ))}
-              </ol>
-            );
-
-          case 'table':
-            return (
-              <div
-                key={idx}
-                tabIndex={0}
-                role="region"
-                aria-label="Markdown table"
-                className="overflow-x-auto rounded-lg border border-border"
-              >
-                <table className="w-full border-collapse text-start text-xs">
-                  <thead className="border-b border-border bg-surface text-muted-foreground">
-                    <tr>
-                      {block.headers.map((header, hIdx) => (
-                        <th key={hIdx} dir="auto" className="px-3 py-2 font-medium">
-                          {renderInlineMarkdown(header)}
-                        </th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70">
-                    {block.rows.map((row, rIdx) => (
-                      <tr key={rIdx}>
-                        {row.map((cell, cIdx) => (
-                          <td key={cIdx} dir="auto" className="px-3 py-2 text-secondary-foreground">
-                            {renderInlineMarkdown(cell)}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            );
-
-          case 'hr':
-            return <hr key={idx} className="border-border" />;
-
-          case 'paragraph':
-            return (
-              <p key={idx} dir="auto" className="whitespace-pre-wrap text-foreground/95">
-                {renderInlineMarkdown(block.text)}
-              </p>
-            );
-        }
-      })}
+      {blocks.map((block, idx) => (
+        <MarkdownBlockItem
+          key={idx}
+          block={block}
+          copyLabel={copyLabel}
+          copiedLabel={copiedLabel}
+        />
+      ))}
     </div>
   );
 });

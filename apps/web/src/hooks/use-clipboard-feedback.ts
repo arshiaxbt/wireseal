@@ -10,13 +10,19 @@ export const CLIPBOARD_EVENT = 'wireseal:clipboard-feedback';
 // Only the feedback key is kept in state. Never publish clipboard contents.
 export function useClipboardFeedback(scope?: string) {
   const [feedback, setFeedback] = React.useState<{ key: string; status: Status } | null>(null);
+  const [prevScope, setPrevScope] = React.useState(scope);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const sequence = React.useRef(0);
 
-  React.useEffect(() => {
+  if (prevScope !== scope) {
+    setPrevScope(scope);
     setFeedback(null);
+  }
+
+  React.useEffect(() => {
+    const seq = sequence;
     return () => {
-      sequence.current++;
+      seq.current++;
       if (timer.current) clearTimeout(timer.current);
     };
   }, [scope]);

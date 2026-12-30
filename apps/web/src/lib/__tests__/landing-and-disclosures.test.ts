@@ -74,9 +74,7 @@ describe('Landing motion and live links', () => {
 
   it('server-renders canonical links only to eligible shared flagship models', () => {
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        children: React.createElement(HomePage),
-      }),
+      React.createElement(AppProviders, null, React.createElement(HomePage)),
     );
     const eligible = ALL_MODELS.filter(
       (model) =>
@@ -95,15 +93,7 @@ describe('Server-rendered disclosures', () => {
   it('keeps native semantics and renders a single indicator in compact and full variants', () => {
     for (const compact of [false, true]) {
       const html = renderToStaticMarkup(
-        React.createElement(MinimalDisclosure, {
-          compact,
-          card: true,
-          open: true,
-          title: 'Details',
-          headingId: 'title',
-          bodyId: 'notes',
-          children: 'Readable on the server',
-        }),
+        React.createElement(MinimalDisclosure, { compact, card: true, open: true, title: 'Details', headingId: 'title', bodyId: 'notes' }, 'Readable on the server'),
       );
       expect(html).toMatch(/<details[^>]* open/);
       expect(html.match(/<svg\b/g)).toHaveLength(1);

@@ -51,12 +51,29 @@ function githubSourceForPath(pathname: string) {
   return 'landing' as const;
 }
 
+const emptySubscribe = () => () => {};
+
+function getClientShortcutHint(): string {
+  return typeof navigator !== 'undefined' &&
+    /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ? '⌘K'
+    : 'Ctrl+K';
+}
+
+function getClientSidebarExpanded(): boolean {
+  try {
+    return document.documentElement.dataset.sidebar === 'expanded';
+  } catch {
+    return false;
+  }
+}
+
 export function AppShellFrame({
   pathname,
   children,
 }: {
   readonly pathname: string;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   const { githubRepoUrl, themePreference, cycleTheme, setPaletteOpen } = useWiresealCore();
   const { locale, setLocale, t } = useI18n();
@@ -66,8 +83,26 @@ export function AppShellFrame({
   const [mobileLangOpen, setMobileLangOpen] = React.useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = React.useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = React.useState(false);
-  const [sidebarExpanded, setSidebarExpanded] = React.useState(false);
-  const [shortcutHint, setShortcutHint] = React.useState('Ctrl+K');
+  const [sidebarOverride, setSidebarOverride] = React.useState<boolean | null>(null);
+  const hydratedSidebarExpanded = React.useSyncExternalStore(
+    emptySubscribe,
+    getClientSidebarExpanded,
+    () => false,
+  );
+  const sidebarExpanded = sidebarOverride ?? hydratedSidebarExpanded;
+  const shortcutHint = React.useSyncExternalStore(
+    emptySubscribe,
+    getClientShortcutHint,
+    () => 'Ctrl+K',
+  );
+  const [prevPathname, setPrevPathname] = React.useState(pathname);
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    setMoreMenuOpen(false);
+    setMobileMoreOpen(false);
+    setLangMenuOpen(false);
+    setMobileLangOpen(false);
+  }
   const mainRef = React.useRef<HTMLElement | null>(null);
   const langMenuRef = React.useRef<HTMLDivElement | null>(null);
   const langTriggerRef = React.useRef<HTMLButtonElement | null>(null);
@@ -83,32 +118,12 @@ export function AppShellFrame({
     if (mainRef.current && !window.location.hash) {
       mainRef.current.scrollTop = 0;
     }
-    setMoreMenuOpen(false);
-    setMobileMoreOpen(false);
-    setLangMenuOpen(false);
-    setMobileLangOpen(false);
   }, [pathname]);
-
-  React.useLayoutEffect(() => {
-    if (
-      typeof navigator !== 'undefined' &&
-      /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    ) {
-      setShortcutHint('⌘K');
-    }
-    try {
-      if (document.documentElement.dataset.sidebar === 'expanded') {
-        setSidebarExpanded(true);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
 
   const toggleSidebarExpanded = React.useCallback(() => {
     const next = !sidebarExpanded;
     document.documentElement.dataset.sidebar = next ? 'expanded' : 'collapsed';
-    setSidebarExpanded(next);
+    setSidebarOverride(next);
     try {
       localStorage.setItem('wireseal-sidebar-expanded', next ? '1' : '0');
     } catch {

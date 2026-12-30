@@ -335,7 +335,14 @@ export const PT_KEYS_UI: KeysUiStrings = {
   multiKeyRotation: 'Rotação multichave ({count} {unit})',
   cfTokenPlaceholder: 'Token de API Cloudflare (ou accountId:apiToken)',
   coarenaPreSelectWarning:
-    'Aviso de licenciamento de dados (Não-ZDR): a CoArena registra e licencia prompts para treino. Nunca envie segredos · Bloqueado em :zdr · Desative mantendo desconectado.',
+    'Sem ZDR: CoArena registra e licencia prompts para treino. Evite segredos · bloqueado em :zdr.',
+  firstRequestConnected: 'Conectado. ✓',
+  firstRequestReceiptVerified: '✓ Assinatura do recibo verificada',
+  firstRequestConnectApp: 'Conectar seu app',
+  firstRequestViewProof: 'Ver prova',
+  firstRequestRunning: 'Executando uma verificação rápida com sua chave...',
+  firstRequestHint: 'Envie uma verificação rápida com sua nova chave para validar o roteamento e o recibo assinado.',
+  firstRequestRunBtn: 'Executar minha primeira requisição',
   focusedProviderTitle: 'Configurando {provider}',
   focusedProviderSignInHint:
     'Entre em 1 clique à direita (ou via OpenRouter) para salvar sua chave de {provider} no seu cofre criptografado.',

@@ -215,8 +215,10 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       const rootIso = rootLastMod.toISOString();
       expect(rootIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
       expect(rootIso >= MIN_SITE_LAST_UPDATED_ISO, `stale sitemap lastmod ${rootIso}`).toBe(true);
-      const freeApiIso = (byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date).toISOString();
-      const providerIso = (byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date).toISOString();
+      const freeApiLastMod = byUrl.get('https://wireseal.dev/free-ai-api')?.lastModified as Date;
+      const providerLastMod = byUrl.get('https://wireseal.dev/providers/openrouter')?.lastModified as Date;
+      const freeApiIso = freeApiLastMod.toISOString();
+      const providerIso = providerLastMod.toISOString();
       expect(freeApiIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
       expect(providerIso).toMatch(/^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
       expect(freeApiIso >= MIN_SITE_LAST_UPDATED_ISO).toBe(true);
@@ -474,9 +476,9 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         expect(text).toContain('https://x.com/Wireseal');
         expect(text).toContain(linkedin);
       }
-      const shell = React.createElement(AppShellFrame, { pathname: '/models', children: null });
+      const shell = React.createElement(AppShellFrame, { pathname: '/models' }, null);
       for (const children of [shell, React.createElement(HomePage)]) {
-        const html = renderToStaticMarkup(React.createElement(AppProviders, { children }));
+        const html = renderToStaticMarkup(React.createElement(AppProviders, null, children));
         const footer = html.match(/<footer\b.*?<\/footer>/s)?.[0];
         expect(footer).toContain('data-footer-x="true"');
         expect(footer).toContain('github.com/arshiaxbt/wireseal');
@@ -533,11 +535,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       });
 
       const html = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: PROVIDER_LIST.length,
-          children: element,
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: PROVIDER_LIST.length }, element),
       );
 
       expect(html).toContain('Nemotron 3.5 Decision 8B');
@@ -588,11 +586,7 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
       expect(isRtlLocale('en')).toBe(false);
 
       const html = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: PROVIDER_LIST.length,
-          children: React.createElement(HomePage),
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: PROVIDER_LIST.length }, React.createElement(HomePage)),
       );
 
       expect(html).toContain('One key for');

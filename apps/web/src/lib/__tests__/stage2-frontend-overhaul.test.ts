@@ -31,16 +31,23 @@ describe('Stage 2 frontend overhaul', () => {
 
   it('implements tool-neutral First Verified Request with no Claude Code button', () => {
     const src = readFileSync(resolve(WEB_ROOT, 'src/components/keys-console.tsx'), 'utf8');
+    const enKeys = readFileSync(resolve(WEB_ROOT, 'src/components/keys-console-locales/en.ts'), 'utf8');
+    const enMain = readFileSync(resolve(WEB_ROOT, 'src/lib/i18n/locales/en.ts'), 'utf8');
     const panelStart = src.indexOf('data-first-verified-request="true"');
     expect(panelStart).toBeGreaterThan(-1);
     const panel = src.slice(panelStart, src.indexOf('</section>', panelStart));
-    expect(panel).toContain('Run my first request');
-    expect(panel).toContain('Connect your app');
-    expect(panel).toContain('View proof');
-    expect(panel).toContain('Receipt signature verified');
-    expect(panel).toContain('Useful? Star Wireseal on GitHub.');
+    expect(panel).toContain('ui.firstRequestRunBtn');
+    expect(panel).toContain('ui.firstRequestConnectApp');
+    expect(panel).toContain('ui.firstRequestViewProof');
+    expect(panel).toContain('ui.firstRequestReceiptVerified');
+    expect(panel).toContain('t.common.starOnGithub');
     expect(panel).toContain('rel="noopener noreferrer"');
     expect(panel).not.toMatch(/Use in Claude Code/i);
+    expect(enKeys).toContain("firstRequestRunBtn: 'Run my first request'");
+    expect(enKeys).toContain("firstRequestConnectApp: 'Connect your app'");
+    expect(enKeys).toContain("firstRequestViewProof: 'View proof'");
+    expect(enKeys).toContain("firstRequestReceiptVerified: '✓ Receipt signature verified'");
+    expect(enMain).toContain("starOnGithub: 'Useful? Star Wireseal on GitHub.'");
   });
 
   it('uses rel="noopener" on public marketing pages and preserves noreferrer on private routes', () => {
@@ -58,14 +65,7 @@ describe('Stage 2 frontend overhaul', () => {
 
     const wrap = (pathname: string) =>
       renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: React.createElement(AppShellFrame, {
-            pathname,
-            children: React.createElement('div', null, 'x'),
-          }),
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname }, React.createElement('div', null, 'x'))),
       );
 
     expect(wrap('/developers')).toMatch(/rel="noopener"[^>]*data-footer-github="true"/);
@@ -78,11 +78,7 @@ describe('Stage 2 frontend overhaul', () => {
 
   it('renders Route Replay and all 3 interactive Kyoto Lab demos cleanly', () => {
     const labHtml = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(KyotoLab),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(KyotoLab)),
     );
     expect(labHtml).toContain('Route Replay');
     expect(labHtml).toContain('A · :redact Slider');

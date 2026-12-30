@@ -92,7 +92,7 @@ describe('catalog policy in public examples', () => {
 describe('catalog claims and machine parity', () => {
   const pageFor = async (id: string) => {
     const page = await ModelDetailPage({ params: Promise.resolve({ slug: modelIdToSlugSegments(id) }) });
-    return renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+    return renderToStaticMarkup(React.createElement(AppProviders, null, page));
   };
 
   it('lists media aliases with their actual endpoints in the model directory and locale mirrors', async () => {
@@ -196,7 +196,7 @@ describe('per-route privacy in generated model listings', () => {
       const props = { params: Promise.resolve({ slug: modelIdToSlugSegments(id) }) };
       const { description } = await generateMetadata(props);
       expect.soft(description?.includes('. ZDR,'), id).toBe(false);
-      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: await ModelDetailPage(props) }));
+      const html = renderToStaticMarkup(React.createElement(AppProviders, null, await ModelDetailPage(props)));
       const header = html.split('<header ')[1]?.split('</header>')[0];
       expect.soft(header?.includes('dir="ltr">Use :zdr</span>'), id).toBe(true);
     }

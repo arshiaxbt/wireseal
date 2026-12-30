@@ -425,6 +425,15 @@ function hydrateFromApiPayload(raw: unknown): WiresealDirectoryPayload | null {
   };
 }
 
+const LIVE_CACHE_TTL_MS = 60_000;
+let cachedLiveDirectory: WiresealDirectoryPayload | null = null;
+let cachedLiveDirectoryAt = 0;
+
+export function resetLiveDirectoryCacheForTests(): void {
+  cachedLiveDirectory = null;
+  cachedLiveDirectoryAt = 0;
+}
+
 /**
  * Route-scoped directory hydrator that keeps `@wireseal/shared/models` (~177 KB) completely out
  * of `/` and static SEO/docs pages while delivering instant static SSR + non-blocking client
@@ -438,58 +447,84 @@ export function DirectoryProvider({
 }: {
   readonly slimDirectory?: SlimWiresealDirectoryPayload;
   readonly registerGlobally?: boolean;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   const core = useWiresealCore();
+  const { registerDirectorySlice } = core;
 
   const initialDirectory = React.useMemo<WiresealDirectoryPayload>(
     () => (slimDirectory ? hydrateSlimDirectory(slimDirectory) : buildStaticClientDirectory()),
     [slimDirectory],
   );
 
-  const [baseDirectory, setBaseDirectory] = React.useState(initialDirectory);
+  const [baseDirectory, setBaseDirectory] = React.useState<WiresealDirectoryPayload>(() => {
+    if (slimDirectory && slimDirectory.source !== 'static-catalog') {
+      return initialDirectory;
+    }
+    if (cachedLiveDirectory && Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS) {
+      return cachedLiveDirectory;
+    }
+    return initialDirectory;
+  });
   const [liveFetchedAt, setLiveFetchedAt] = React.useState<string | null>(() =>
-    slimDirectory?.source !== 'static-catalog' ? slimDirectory?.generatedAt ?? null : null,
+    baseDirectory.source !== 'static-catalog' ? baseDirectory.generatedAt || null : null,
   );
   const [liveError, setLiveError] = React.useState<string | null>(null);
-  const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(false);
+  const [isLiveLoading, setIsLiveLoading] = React.useState<boolean>(() => {
+    if (typeof fetch !== 'function') return false;
+    if (slimDirectory && slimDirectory.source !== 'static-catalog') {
+      const age = Date.parse(slimDirectory.generatedAt);
+      return !Number.isFinite(age) || Date.now() - age > LIVE_CACHE_TTL_MS;
+    }
+    return !(cachedLiveDirectory && Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS);
+  });
   const [fetchNonce, setFetchNonce] = React.useState<number>(0);
   const manualRetryRef = React.useRef<boolean>(false);
   const lastSnapshot = React.useRef(liveFetchedAt);
 
+  const [prevSlimRef, setPrevSlimRef] = React.useState(slimDirectory);
+  if (prevSlimRef !== slimDirectory) {
+    setPrevSlimRef(slimDirectory);
+    if (slimDirectory) {
+      const incoming = slimDirectory.source === 'static-catalog' ? null : slimDirectory.generatedAt;
+      if (!liveFetchedAt || !incoming || Date.parse(incoming) >= Date.parse(liveFetchedAt)) {
+        setBaseDirectory(initialDirectory);
+        setLiveFetchedAt(incoming);
+        setLiveError(null);
+      }
+      setIsLiveLoading(false);
+    }
+  }
+
   React.useEffect(() => {
     if (slimDirectory) {
       const incoming = slimDirectory.source === 'static-catalog' ? null : slimDirectory.generatedAt;
-      if (lastSnapshot.current && incoming && Date.parse(incoming) < Date.parse(lastSnapshot.current)) {
-        setIsLiveLoading(false);
-        return;
+      if (!lastSnapshot.current || !incoming || Date.parse(incoming) >= Date.parse(lastSnapshot.current)) {
+        lastSnapshot.current = incoming;
       }
-      lastSnapshot.current = incoming;
-      setBaseDirectory(initialDirectory);
-      setLiveFetchedAt(incoming);
-      setIsLiveLoading(false);
-      setLiveError(null);
     }
-  }, [initialDirectory, slimDirectory]);
+  }, [slimDirectory]);
 
   React.useEffect(() => {
+    const cacheFresh =
+      cachedLiveDirectory !== null &&
+      Date.now() - cachedLiveDirectoryAt < LIVE_CACHE_TTL_MS;
     const snapshotAgeMs = slimDirectory?.generatedAt
       ? Date.now() - Date.parse(slimDirectory.generatedAt)
       : Number.POSITIVE_INFINITY;
     const shouldAutoFetch =
-      !slimDirectory ||
-      slimDirectory.source === 'static-catalog' ||
-      !Number.isFinite(snapshotAgeMs) ||
-      snapshotAgeMs > 60_000 ||
-      fetchNonce > 0;
+      fetchNonce > 0 ||
+      (!cacheFresh &&
+        (!slimDirectory ||
+          slimDirectory.source === 'static-catalog' ||
+          !Number.isFinite(snapshotAgeMs) ||
+          snapshotAgeMs > LIVE_CACHE_TTL_MS));
     if (!shouldAutoFetch) return;
     if (typeof fetch !== 'function') return;
 
     const controller = new AbortController();
     const forceFresh = manualRetryRef.current;
     manualRetryRef.current = false;
-    setIsLiveLoading(true);
-    setLiveError(null);
 
     const timeout = setTimeout(() => {
       controller.abort();
@@ -518,6 +553,8 @@ export function DirectoryProvider({
           throw new Error('Older live availability snapshot.');
         }
         lastSnapshot.current = hydrated.generatedAt;
+        cachedLiveDirectory = hydrated;
+        cachedLiveDirectoryAt = Date.now();
         setBaseDirectory(hydrated);
         setLiveFetchedAt(hydrated.generatedAt);
         setLiveError(null);
@@ -540,6 +577,8 @@ export function DirectoryProvider({
 
   const retryLiveFeed = React.useCallback(() => {
     manualRetryRef.current = true;
+    setIsLiveLoading(true);
+    setLiveError(null);
     setFetchNonce((n) => n + 1);
   }, []);
 
@@ -699,15 +738,15 @@ export function DirectoryProvider({
 
   React.useEffect(() => {
     if (!registerGlobally) return;
-    core.registerDirectorySlice(slice);
-  }, [registerGlobally, slice, core.registerDirectorySlice]);
+    registerDirectorySlice(slice);
+  }, [registerGlobally, slice, registerDirectorySlice]);
 
   React.useEffect(() => {
     if (!registerGlobally) return;
     return () => {
-      core.registerDirectorySlice(null);
+      registerDirectorySlice(null);
     };
-  }, [registerGlobally, core.registerDirectorySlice]);
+  }, [registerGlobally, registerDirectorySlice]);
 
   return (
     <DirectoryContext.Provider value={contextValue}>

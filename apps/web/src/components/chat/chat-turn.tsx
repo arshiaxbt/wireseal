@@ -41,10 +41,7 @@ function useAttachmentObjectUrl(attachmentId: string | undefined): {
   }>({ url: null, mimeType: null });
 
   React.useEffect(() => {
-    if (!attachmentId) {
-      setState({ url: null, mimeType: null });
-      return;
-    }
+    if (!attachmentId) return;
     let cancelled = false;
     let createdUrl: string | null = null;
 
@@ -62,7 +59,7 @@ function useAttachmentObjectUrl(attachmentId: string | undefined): {
     };
   }, [attachmentId]);
 
-  return state;
+  return attachmentId ? state : { url: null, mimeType: null };
 }
 
 function AttachmentImagePreview({

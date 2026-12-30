@@ -577,10 +577,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
     );
 
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(ChatTurn, {
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(ChatTurn, {
           message: {
             id: 'msg_timeout',
             threadId: 'thr_1',
@@ -597,8 +594,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
             },
           },
           onInspectReceipt: async () => {},
-        }),
-      }),
+        })),
     );
 
     expect(html).toContain('Google AI timeout');
@@ -611,14 +607,7 @@ describe('Milestone 4: Health Pruning, Default-On Zero-Signup Pools, Error Conte
 
   it('keeps Docs in footer next to Privacy · Terms · Security and keeps Observatory paired under Status tabs', () => {
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(AppShellFrame, {
-          pathname: '/',
-          children: React.createElement('div', null, 'Home'),
-        }),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname: '/' }, React.createElement('div', null, 'Home'))),
     );
 
     expect(html).toContain('href="/developers"');

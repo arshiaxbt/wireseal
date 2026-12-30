@@ -41,6 +41,7 @@ export const fa: Messages = {
     tokensPerSecond: 'توکن/ث',
     copy: 'کپی',
     copied: 'کپی شد',
+    starOnGithub: 'مفید بود؟ به Wireseal در GitHub ستاره بدهید.',
     close: 'بستن',
     save: 'ذخیره',
     delete: 'حذف',
@@ -367,7 +368,7 @@ export const fa: Messages = {
     refreshBalances: 'به‌روزرسانی وضعیت سهمیه',
     zeroDollarPledgeBadge: '۱۰۰٪ واقعاً ۰.۰۰ دلار دوره‌ای',
     zeroDollarNoticeBanner:
-      'وایرسیل فقط از سرویس‌دهنده‌های رایگان دوره‌ای (بدون اعتبار محدود یک‌بارمصرف) پشتیبانی می‌کند. از اتصال یک‌کلیکی OAuth (OpenRouter، Kilo، BazaarLink، OrcaRouter) یا هر یک از استخرهای رایگان زیر استفاده کنید.',
+      'فقط سرویس‌های رایگان دائمی $0.00 بدون کارت بانکی — بدون تلهٔ اعتبار اولیه. OAuth یا BYOK را پایین وصل کنید.',
     retiredLegacyTitle: 'کلیدهای قدیمی بازنشسته',
     retiredLegacyHint:
       'این کلیدها مربوط به سرویس‌دهنده‌هایی هستند که با سیاست ۱۰۰٪ رایگان دوره‌ای کنار گذاشته شدند. می‌توانید با یک کلیک حذفشان کنید.',
@@ -675,6 +676,7 @@ export const fa: Messages = {
       failoverModes: 'حالت‌های سوییچ خودکار',
       neverStopDesc: 'مسیریاب خودکار میان مدل‌های پرچم‌دار منتخب هنگام خطای HTTP 402/429.',
       peerFailoverDesc: 'ابتدا مدل انتخابی شما را اجرا می‌کند و در خطای 402/429 به مدل‌های هم‌ردهٔ واجد شرایط سوییچ می‌کند.',
+      customComboDesc: 'زنجیرهٔ سفارشی مرتب‌شده تا ۸ مدل با تنظیم در',
       smokeTestLabel: 'تست سریع کلید چت (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'نشانی پایه (Base URL)',
@@ -899,7 +901,7 @@ export const fa: Messages = {
       modelPlural: 'مدل',
       noSignupZdrEmptyTitle: 'هیچ مسیر زنده‌ای هم‌زمان «بدون ثبت‌نام» و «ZDR» نیست',
       noSignupZdrEmptyBody:
-        'استخرهای ابری بدون ثبت‌نام (AI Horde، BlockRun، Kilo Gateway) سیاست ZDR ارائه نمی‌دهند. فیلتر ZDR همچنان روشن است تا مسیرهای غیر-ZDR پنهان بمانند.',
+        'استخرهای بدون ثبت‌نام فعلی (AI Horde، BlockRun، Kilo Gateway) پشتیبانی از Zero Data Retention ندارند. ZDR روشن می‌ماند.',
       relaxNoSignupBtn: 'برداشتن فیلتر بدون ثبت‌نام',
       turnOffZdrBtn: 'خاموش کردن ZDR',
       hiddenOfflineSingleTemplate:

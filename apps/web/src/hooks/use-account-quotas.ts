@@ -490,17 +490,32 @@ export function resetAccountQuotasStoreForTests(): void {
   listeners.clear();
 }
 
-export function hasActiveTickingCooldown(snapshot: AccountQuotaSnapshot, refNowMs: number): boolean {
-  if (snapshot.activeCooldowns.some((c) => c.cooldownUntilMs > refNowMs)) {
-    return true;
+export function nextCooldownExpiryMs(
+  snapshot: AccountQuotaSnapshot,
+  refNowMs: number,
+): number | null {
+  let earliest: number | null = null;
+  for (const c of snapshot.activeCooldowns) {
+    if (c.cooldownUntilMs > refNowMs && (earliest === null || c.cooldownUntilMs < earliest)) {
+      earliest = c.cooldownUntilMs;
+    }
   }
-  return snapshot.upstreamRateLimits.some(
-    (r) =>
+  for (const r of snapshot.upstreamRateLimits) {
+    if (
       r.remainingRequests === 0 &&
       r.resetAtMs !== null &&
       r.resetAtMs > refNowMs &&
-      r.resetAtMs - refNowMs <= 120_000,
-  );
+      r.resetAtMs - refNowMs <= 120_000 &&
+      (earliest === null || r.resetAtMs < earliest)
+    ) {
+      earliest = r.resetAtMs;
+    }
+  }
+  return earliest;
+}
+
+export function hasActiveTickingCooldown(snapshot: AccountQuotaSnapshot, refNowMs: number): boolean {
+  return nextCooldownExpiryMs(snapshot, refNowMs) !== null;
 }
 
 function subscribeToQuotas(listener: () => void) {
@@ -539,6 +554,11 @@ export interface UseAccountQuotasOptions {
   readonly offlineProviders?: readonly string[];
   readonly authHeaders?: HeadersInit;
   readonly extraActiveCooldowns?: readonly LocalCooldownOverlay[];
+  /**
+   * `'second'` ticks every 1s for live countdown readouts (default).
+   * `'expiry'` fires a single timer when the earliest cooldown clears to avoid 1Hz list re-renders.
+   */
+  readonly tickMode?: 'second' | 'expiry';
 }
 
 export function useAccountQuotas(options?: UseAccountQuotasOptions): {
@@ -605,10 +625,43 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
     };
   }, [extraActiveCooldowns, nowMs, offlineProviders, snapshot]);
 
-  const shouldTick = hasActiveTickingCooldown(mergedSnapshot, nowMs);
+  const tickMode = options?.tickMode ?? 'second';
+  const earliestExpiryMs = nextCooldownExpiryMs(mergedSnapshot, nowMs);
+  const shouldTick = earliestExpiryMs !== null;
 
   React.useEffect(() => {
     if (!shouldTick || typeof document === 'undefined') return;
+
+    if (tickMode === 'expiry' && earliestExpiryMs !== null) {
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      const schedule = () => {
+        if (document.hidden || timerId !== null) return;
+        const delayMs = Math.max(50, Math.min(120_000, earliestExpiryMs - Date.now() + 50));
+        timerId = setTimeout(() => {
+          timerId = null;
+          if (!document.hidden) setNowMs(Date.now());
+        }, delayMs);
+      };
+      const cancel = () => {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+      };
+      const onVisibilityChange = () => {
+        if (document.hidden) cancel();
+        else {
+          setNowMs(Date.now());
+          schedule();
+        }
+      };
+      schedule();
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      return () => {
+        cancel();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      };
+    }
 
     let intervalId: ReturnType<typeof setInterval> | null = null;
     const start = () => {
@@ -639,7 +692,7 @@ export function useAccountQuotas(options?: UseAccountQuotasOptions): {
       stop();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [shouldTick]);
+  }, [shouldTick, tickMode, earliestExpiryMs]);
 
   const refresh = React.useCallback(async (opts?: { readonly includeBalances?: boolean }) => {
     await invalidateAccountQuotas({

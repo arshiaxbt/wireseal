@@ -63,12 +63,15 @@ const EMPTY_DIRECTORY: WiresealDirectoryPayload = {
   offlineProviders: [],
 };
 
-interface WiresealCoreContextValue {
+interface WiresealConfigContextValue {
   readonly apiBaseUrl: string;
   readonly githubRepoUrl: string;
   readonly turnstileSiteKey: string | null;
   readonly modelCount: number;
   readonly providerCount: number;
+}
+
+export interface WiresealThemeContextValue {
   readonly theme: ThemeMode;
   readonly themePreference: ThemePreference;
   readonly setThemePreference: (
@@ -77,32 +80,48 @@ interface WiresealCoreContextValue {
   ) => void;
   readonly cycleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
   readonly toggleTheme: (origin?: { readonly x: number; readonly y: number }) => void;
+}
+
+interface WiresealRoutingContextValue {
   readonly zdrOnly: boolean;
   readonly setZdrOnly: React.Dispatch<React.SetStateAction<boolean>>;
   readonly activeModelId: string;
   readonly setActiveModelId: React.Dispatch<React.SetStateAction<string>>;
-  readonly keyModalRequest: KeyModalRequest | null;
+}
+
+interface WiresealOverlayActionsContextValue {
   readonly openKeyModal: OpenKeyModal;
   readonly closeKeyModal: () => void;
-  readonly proofTargetRequest: ProofTargetRequest | null;
   readonly openProofForModel: (
     modelId: string,
     overrideReceipt?: WiresealReceipt,
     expectedReceiptId?: string,
   ) => void;
   readonly closeProof: () => void;
-  readonly mintedReceiptsByModel: Readonly<Record<string, WiresealReceipt>>;
   readonly onReceiptMinted: (modelId: string, receipt: WiresealReceipt) => void;
-  readonly paletteOpen: boolean;
   readonly setPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  readonly calculatorOpen: boolean;
   readonly openCalculator: () => void;
   readonly closeCalculator: () => void;
-  readonly lastMintedKey: string | null;
   readonly setLastMintedKey: (key: string | null) => void;
-  readonly registeredDirectorySlice: ResolvedDirectorySlice | null;
   readonly registerDirectorySlice: (slice: ResolvedDirectorySlice | null) => void;
 }
+
+interface WiresealOverlayStateContextValue {
+  readonly keyModalRequest: KeyModalRequest | null;
+  readonly proofTargetRequest: ProofTargetRequest | null;
+  readonly mintedReceiptsByModel: Readonly<Record<string, WiresealReceipt>>;
+  readonly paletteOpen: boolean;
+  readonly calculatorOpen: boolean;
+  readonly lastMintedKey: string | null;
+  readonly registeredDirectorySlice: ResolvedDirectorySlice | null;
+}
+
+interface WiresealCoreContextValue
+  extends WiresealConfigContextValue,
+    WiresealThemeContextValue,
+    WiresealRoutingContextValue,
+    WiresealOverlayActionsContextValue,
+    WiresealOverlayStateContextValue {}
 
 export interface WiresealContextValue {
   readonly directory: WiresealDirectoryPayload;
@@ -147,6 +166,14 @@ export interface WiresealContextValue {
   readonly setLastMintedKey: (key: string | null) => void;
 }
 
+const WiresealConfigContext = React.createContext<WiresealConfigContextValue | null>(null);
+const WiresealThemeContext = React.createContext<WiresealThemeContextValue | null>(null);
+const WiresealRoutingContext = React.createContext<WiresealRoutingContextValue | null>(null);
+const WiresealOverlayActionsContext =
+  React.createContext<WiresealOverlayActionsContextValue | null>(null);
+const WiresealOverlayStateContext = React.createContext<WiresealOverlayStateContextValue | null>(
+  null,
+);
 const WiresealCoreContext = React.createContext<WiresealCoreContextValue | null>(null);
 export const DirectorySliceContext = React.createContext<ResolvedDirectorySlice | null>(null);
 
@@ -201,6 +228,39 @@ function ClipboardNotice() {
   );
 }
 
+const emptyProviderSubscribe = () => () => {};
+
+function subscribeRoutingPrefs(listener: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {};
+  }
+  window.addEventListener(ROUTING_PREFS_CHANGE_EVENT, listener);
+  return () => {
+    window.removeEventListener(ROUTING_PREFS_CHANGE_EVENT, listener);
+  };
+}
+
+function getClientThemePrefSnapshot(): ThemePreference {
+  const rawPref = document.documentElement.dataset.themePref;
+  return rawPref === 'dark' || rawPref === 'light' || rawPref === 'system' ? rawPref : 'system';
+}
+
+function getClientThemeSnapshot(): ThemeMode {
+  const rawTheme = document.documentElement.dataset.theme;
+  return rawTheme === 'dark' || rawTheme === 'light'
+    ? rawTheme
+    : resolveThemeMode(getClientThemePrefSnapshot());
+}
+
+function getClientCalcParamSnapshot(): boolean {
+  const params = new URLSearchParams(window.location.search);
+  const basePath = stripLocalePrefix(window.location.pathname);
+  return (
+    params.has('calc') &&
+    (basePath === '/' || basePath === '/models' || basePath === '/keys')
+  );
+}
+
 export function AppProviders({
   initialLocale = DEFAULT_LOCALE,
   initialMessages,
@@ -220,39 +280,38 @@ export function AppProviders({
   readonly modelCount?: number;
   readonly providerCount?: number;
   readonly defaultModelId?: string;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   const apiBaseUrl = initialApiBaseUrl ?? getPublicApiBaseUrl();
-  const [themePreference, setThemePreferenceState] = React.useState<ThemePreference>('system');
-  const [theme, setTheme] = React.useState<ThemeMode>('dark');
-  const [zdrOnly, setZdrOnlyState] = React.useState(false);
+  const [themePrefOverride, setThemePrefOverride] = React.useState<ThemePreference | null>(null);
+  const [themeOverride, setThemeOverride] = React.useState<ThemeMode | null>(null);
+  const hydratedThemePref = React.useSyncExternalStore(
+    emptyProviderSubscribe,
+    getClientThemePrefSnapshot,
+    () => 'system' as ThemePreference,
+  );
+  const hydratedTheme = React.useSyncExternalStore(
+    emptyProviderSubscribe,
+    getClientThemeSnapshot,
+    () => 'dark' as ThemeMode,
+  );
+  const themePreference = themePrefOverride ?? hydratedThemePref;
+  const theme = themeOverride ?? hydratedTheme;
 
-  React.useEffect(() => {
-    setZdrOnlyState(readRoutingPrefs().zdrOnly);
-    function onPrefsChange(event: Event) {
-      const detail = (event as CustomEvent<WiresealRoutingPreferences>).detail;
-      if (detail && typeof detail.zdrOnly === 'boolean') {
-        setZdrOnlyState(detail.zdrOnly);
-      }
-    }
-    if (typeof window.addEventListener === 'function') {
-      window.addEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
-    }
-    return () => {
-      if (typeof window.removeEventListener === 'function') {
-        window.removeEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
-      }
-    };
-  }, []);
+  const setTheme = setThemeOverride;
+
+  const zdrOnly = React.useSyncExternalStore(
+    subscribeRoutingPrefs,
+    () => readRoutingPrefs().zdrOnly,
+    () => false,
+  );
 
   const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
-    setZdrOnlyState((prev) => {
-      const next = typeof action === 'function' ? action(prev) : action;
-      if (typeof window !== 'undefined') {
-        writeRoutingPrefs({ zdrOnly: next });
-      }
-      return next;
-    });
+    const prev = typeof window !== 'undefined' ? readRoutingPrefs().zdrOnly : false;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (typeof window !== 'undefined') {
+      writeRoutingPrefs({ zdrOnly: next });
+    }
   }, []);
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
   const [keyModalRequest, setKeyModalRequest] = React.useState<KeyModalRequest | null>(null);
@@ -260,24 +319,19 @@ export function AppProviders({
     null,
   );
   const [paletteOpen, setPaletteOpen] = React.useState(false);
-  const [calculatorOpen, setCalculatorOpen] = React.useState(false);
+  const [calculatorOverride, setCalculatorOverride] = React.useState<boolean | null>(null);
+  const urlWantsCalculator = React.useSyncExternalStore(
+    emptyProviderSubscribe,
+    getClientCalcParamSnapshot,
+    () => false,
+  );
+  const calculatorOpen = calculatorOverride ?? urlWantsCalculator;
   const [lastMintedKey, setLastMintedKey] = React.useState<string | null>(null);
   const [mintedReceiptsByModel, setMintedReceiptsByModel] = React.useState<
     Record<string, WiresealReceipt>
   >({});
   const [registeredDirectorySlice, setRegisteredDirectorySlice] =
     React.useState<ResolvedDirectorySlice | null>(null);
-
-  React.useEffect(() => {
-    const rawPref = document.documentElement.dataset.themePref;
-    const pref: ThemePreference =
-      rawPref === 'dark' || rawPref === 'light' || rawPref === 'system' ? rawPref : 'system';
-    const rawTheme = document.documentElement.dataset.theme;
-    const resolved: ThemeMode =
-      rawTheme === 'dark' || rawTheme === 'light' ? rawTheme : resolveThemeMode(pref);
-    setThemePreferenceState(pref);
-    setTheme(resolved);
-  }, []);
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -290,7 +344,7 @@ export function AppProviders({
     };
     mq.addEventListener('change', handleOsThemeChange);
     return () => mq.removeEventListener('change', handleOsThemeChange);
-  }, [themePreference]);
+  }, [themePreference, setTheme]);
 
   const setThemePreference = React.useCallback(
     (nextPref: ThemePreference, origin?: { readonly x: number; readonly y: number }) => {
@@ -306,8 +360,8 @@ export function AppProviders({
 
       const applyNow = () => {
         applyThemeToDocument(nextPref, resolved, true);
-        setThemePreferenceState(nextPref);
-        setTheme(resolved);
+        setThemePrefOverride(nextPref);
+        setThemeOverride(resolved);
       };
 
       if (
@@ -385,24 +439,11 @@ export function AppProviders({
   }, []);
 
   const openCalculator = React.useCallback(() => {
-    setCalculatorOpen(true);
+    setCalculatorOverride(true);
   }, []);
 
   const closeCalculator = React.useCallback(() => {
-    setCalculatorOpen(false);
-  }, []);
-
-  // Auto-open Quota Calculator modal via `?calc=`
-  React.useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const basePath = stripLocalePrefix(window.location.pathname);
-    if (
-      params.has('calc') &&
-      (basePath === '/' || basePath === '/models' || basePath === '/keys')
-    ) {
-      setCalculatorOpen(true);
-    }
+    setCalculatorOverride(false);
   }, []);
 
   const onReceiptMinted = React.useCallback((_modelId: string, receipt: WiresealReceipt) => {
@@ -417,19 +458,35 @@ export function AppProviders({
     });
   }, []);
 
+  const modalStateRef = React.useRef({
+    paletteOpen,
+    calculatorOpen,
+    keyModalRequest,
+    proofTargetRequest,
+  });
+  React.useEffect(() => {
+    modalStateRef.current = {
+      paletteOpen,
+      calculatorOpen,
+      keyModalRequest,
+      proofTargetRequest,
+    };
+  });
+
   React.useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setPaletteOpen((prev) => !prev);
       } else if (event.key === 'Escape') {
-        if (paletteOpen) {
+        const current = modalStateRef.current;
+        if (current.paletteOpen) {
           setPaletteOpen(false);
-        } else if (calculatorOpen) {
-          setCalculatorOpen(false);
-        } else if (keyModalRequest) {
+        } else if (current.calculatorOpen) {
+          setCalculatorOverride(false);
+        } else if (current.keyModalRequest) {
           setKeyModalRequest(null);
-        } else if (proofTargetRequest) {
+        } else if (current.proofTargetRequest) {
           setProofTargetRequest(null);
         }
       }
@@ -437,79 +494,122 @@ export function AppProviders({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [paletteOpen, calculatorOpen, keyModalRequest, proofTargetRequest]);
+  }, []);
 
-  const coreValue = React.useMemo<WiresealCoreContextValue>(
+  const configValue = React.useMemo<WiresealConfigContextValue>(
     () => ({
       apiBaseUrl,
       githubRepoUrl,
       turnstileSiteKey,
       modelCount,
       providerCount,
+    }),
+    [apiBaseUrl, githubRepoUrl, turnstileSiteKey, modelCount, providerCount],
+  );
+
+  const themeValue = React.useMemo<WiresealThemeContextValue>(
+    () => ({
       theme,
       themePreference,
       setThemePreference,
       cycleTheme,
       toggleTheme: cycleTheme,
+    }),
+    [theme, themePreference, setThemePreference, cycleTheme],
+  );
+
+  const routingValue = React.useMemo<WiresealRoutingContextValue>(
+    () => ({
       zdrOnly,
       setZdrOnly,
       activeModelId,
       setActiveModelId,
-      keyModalRequest,
+    }),
+    [zdrOnly, setZdrOnly, activeModelId],
+  );
+
+  const overlayActionsValue = React.useMemo<WiresealOverlayActionsContextValue>(
+    () => ({
       openKeyModal,
       closeKeyModal,
-      proofTargetRequest,
       openProofForModel,
       closeProof,
-      mintedReceiptsByModel,
       onReceiptMinted,
-      paletteOpen,
       setPaletteOpen,
-      calculatorOpen,
       openCalculator,
       closeCalculator,
-      lastMintedKey,
       setLastMintedKey,
-      registeredDirectorySlice,
       registerDirectorySlice: setRegisteredDirectorySlice,
     }),
     [
-      apiBaseUrl,
-      githubRepoUrl,
-      turnstileSiteKey,
-      modelCount,
-      providerCount,
-      theme,
-      themePreference,
-      setThemePreference,
-      cycleTheme,
-      zdrOnly,
-      activeModelId,
-      keyModalRequest,
       openKeyModal,
       closeKeyModal,
-      proofTargetRequest,
       openProofForModel,
       closeProof,
-      mintedReceiptsByModel,
       onReceiptMinted,
-      paletteOpen,
-      calculatorOpen,
       openCalculator,
       closeCalculator,
+    ],
+  );
+
+  const overlayStateValue = React.useMemo<WiresealOverlayStateContextValue>(
+    () => ({
+      keyModalRequest,
+      proofTargetRequest,
+      mintedReceiptsByModel,
+      paletteOpen,
+      calculatorOpen,
+      lastMintedKey,
+      registeredDirectorySlice,
+    }),
+    [
+      keyModalRequest,
+      proofTargetRequest,
+      mintedReceiptsByModel,
+      paletteOpen,
+      calculatorOpen,
       lastMintedKey,
       registeredDirectorySlice,
     ],
   );
 
+  const coreValue = React.useMemo<WiresealCoreContextValue>(
+    () => ({
+      ...configValue,
+      ...themeValue,
+      ...routingValue,
+      ...overlayActionsValue,
+      ...overlayStateValue,
+    }),
+    [configValue, themeValue, routingValue, overlayActionsValue, overlayStateValue],
+  );
+
   return (
     <I18nProvider initialLocale={initialLocale} initialMessages={initialMessages}>
       <WiresealCoreContext.Provider value={coreValue}>
-        {children}
-        <ClipboardNotice />
+        <WiresealConfigContext.Provider value={configValue}>
+          <WiresealThemeContext.Provider value={themeValue}>
+            <WiresealRoutingContext.Provider value={routingValue}>
+              <WiresealOverlayActionsContext.Provider value={overlayActionsValue}>
+                <WiresealOverlayStateContext.Provider value={overlayStateValue}>
+                  {children}
+                  <ClipboardNotice />
+                </WiresealOverlayStateContext.Provider>
+              </WiresealOverlayActionsContext.Provider>
+            </WiresealRoutingContext.Provider>
+          </WiresealThemeContext.Provider>
+        </WiresealConfigContext.Provider>
       </WiresealCoreContext.Provider>
     </I18nProvider>
   );
+}
+
+export function useWiresealTheme(): WiresealThemeContextValue {
+  const ctx = React.useContext(WiresealThemeContext);
+  if (!ctx) {
+    throw new Error('useWiresealTheme must be used inside AppProviders');
+  }
+  return ctx;
 }
 
 export function useWiresealCore(): WiresealCoreContextValue {

@@ -57,7 +57,11 @@ const STAGES: readonly ReplayStage[] = [
 const control =
   'instrument-press inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-full border border-border-strong px-3 text-xs font-medium hover:bg-surface-hover disabled:opacity-40';
 
-export function RouteReplay() {
+export function RouteReplay({
+  starLabel = 'Useful? Star Wireseal on GitHub.',
+}: {
+  readonly starLabel?: string;
+} = {}) {
   const reduceMotion = useReducedMotion();
   const [stage, setStage] = useState(STAGES.length - 1);
   const [playing, setPlaying] = useState(false);
@@ -67,12 +71,7 @@ export function RouteReplay() {
   const active = STAGES[stage]!;
 
   useEffect(() => {
-    if (!playing || reduceMotion) return;
-    if (isEnd) {
-      setPlaying(false);
-      setHasCompletedReplay(true);
-      return;
-    }
+    if (!playing || reduceMotion || isEnd) return;
     const timer = window.setTimeout(() => {
       const next = Math.min(STAGES.length - 1, stage + 1);
       setStage(next);
@@ -224,7 +223,7 @@ export function RouteReplay() {
               }}
               className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
             >
-              <span>Useful? Star Wireseal on GitHub.</span>
+              <span>{starLabel}</span>
               <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
             </a>
           )}

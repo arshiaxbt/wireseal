@@ -355,12 +355,12 @@ export function PoolResetHud({
   const cooldownPanel = React.useRef<HTMLDivElement>(null);
   const cooldownMenuRef = React.useRef<HTMLDivElement | null>(null);
 
+  if (cooldownMenuOpen && (activeCooldowns.length === 0 || !telemetryAvailable)) {
+    setCooldownMenuOpen(false);
+  }
+
   React.useEffect(() => {
     if (!cooldownMenuOpen) return;
-    if (activeCooldowns.length === 0 || !telemetryAvailable) {
-      setCooldownMenuOpen(false);
-      return;
-    }
     cooldownPanel.current?.focus({ preventScroll: true });
     function onDocClick(e: MouseEvent) {
       if (

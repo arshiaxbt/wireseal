@@ -784,10 +784,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
 
     it('hides the redundant Fallback pill on virtual routers and renders localized Fallback (off by default) on concrete models', () => {
       const virtualHtml = renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'en',
-          initialMessages: getServerMessages('en'),
-          children: React.createElement(ChatComposer, {
+        React.createElement(I18nProvider, { initialLocale: 'en', initialMessages: getServerMessages('en') }, React.createElement(ChatComposer, {
             value: '',
             onChange: () => undefined,
             modifiers: DEFAULT_CHAT_MODIFIERS,
@@ -799,18 +796,14 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             isStreaming: false,
             onSubmit: () => undefined,
             onStop: () => undefined,
-          }),
-        }),
+          })),
       );
       expect(virtualHtml).not.toContain('data-chat-modifier="neverStop"');
       expect(virtualHtml).not.toContain(':never-stop');
       expect(virtualHtml).toContain('data-chat-modifier="zdr"');
 
       const concreteFaHtml = renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'fa',
-          initialMessages: getServerMessages('fa'),
-          children: React.createElement(ChatComposer, {
+        React.createElement(I18nProvider, { initialLocale: 'fa', initialMessages: getServerMessages('fa') }, React.createElement(ChatComposer, {
             value: '',
             onChange: () => undefined,
             modifiers: DEFAULT_CHAT_MODIFIERS,
@@ -822,8 +815,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             isStreaming: false,
             onSubmit: () => undefined,
             onStop: () => undefined,
-          }),
-        }),
+          })),
       );
       expect(concreteFaHtml).toContain('data-chat-modifier="neverStop"');
       expect(concreteFaHtml).toContain('aria-pressed="false"');
@@ -862,16 +854,12 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
         expect(messages.chat.quotaNeedsSetup).toContain('{provider}');
 
         const html = renderToStaticMarkup(
-          React.createElement(I18nProvider, {
-            initialLocale: locale,
-            initialMessages: messages,
-            children: React.createElement(ChatTurn, {
+          React.createElement(I18nProvider, { initialLocale: locale, initialMessages: messages }, React.createElement(ChatTurn, {
               message: failedTurn,
               githubRepoUrl: 'https://github.com/arshiaxbt/wireseal',
               onInspectReceipt: async () => undefined,
               onRetryWithNeverStop: () => undefined,
-            }),
-          }),
+            })),
         );
         expect(html).toContain('data-retry-never-stop="true"');
         expect(html).toContain(messages.chat.retryWithNeverStop);
@@ -887,18 +875,14 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
 
       // Render PoolResetHud via SSR/renderToStaticMarkup: must NEVER mutate customAuthHeaders during render
       renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'en',
-          initialMessages: getServerMessages('en'),
-          children: React.createElement(PoolResetHud, {
+        React.createElement(I18nProvider, { initialLocale: 'en', initialMessages: getServerMessages('en') }, React.createElement(PoolResetHud, {
             connectedProviderCount: 1,
             totalProviders: 41,
             credentials: [],
             telemetry: null,
             telemetryAvailable: false,
             authHeaders: () => ({ 'x-wireseal-demo-session': '1' }),
-          }),
-        }),
+          })),
       );
       expect(getAccountQuotasStoreStateForTests().customAuthHeaders).toBeUndefined();
 
@@ -1234,10 +1218,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
       expect(quotas[0]?.limit).toBe(400);
 
       const hudHtml = renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'fa',
-          initialMessages: getServerMessages('fa'),
-          children: React.createElement(PoolResetHud, {
+        React.createElement(I18nProvider, { initialLocale: 'fa', initialMessages: getServerMessages('fa') }, React.createElement(PoolResetHud, {
             connectedProviderCount: 1,
             totalProviders: 41,
             credentials: [
@@ -1262,18 +1243,14 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             telemetryAvailable: false,
             authHeaders: () => ({}),
             defaultExpanded: true,
-          }),
-        }),
+          })),
       );
       expect(hudHtml).toContain('400/400');
       expect(hudHtml).not.toContain('OrcaRouter');
       expect(hudHtml).toContain('href="/fa/keys?provider=groq"');
 
       const collapsedHtml = renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'en',
-          initialMessages: getServerMessages('en'),
-          children: React.createElement(PoolResetHud, {
+        React.createElement(I18nProvider, { initialLocale: 'en', initialMessages: getServerMessages('en') }, React.createElement(PoolResetHud, {
             connectedProviderCount: 1,
             totalProviders: 41,
             credentials: [
@@ -1289,8 +1266,7 @@ describe('V7.9 Live Per-Model Quota Visibility & :never-stop vs wireseal/never-s
             telemetry: null,
             telemetryAvailable: false,
             authHeaders: () => ({}),
-          }),
-        }),
+          })),
       );
       expect(collapsedHtml).toContain('1 source ready');
     });

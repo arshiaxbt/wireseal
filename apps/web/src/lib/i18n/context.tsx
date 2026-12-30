@@ -76,7 +76,7 @@ export function I18nProvider({
 }: {
   readonly initialLocale?: Locale;
   readonly initialMessages?: Messages;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   const safeInitialLocale = isValidLocale(initialLocale) ? initialLocale : DEFAULT_LOCALE;
   const [locale, setLocaleState] = React.useState<Locale>(safeInitialLocale);
@@ -134,49 +134,56 @@ export function I18nProvider({
 
   // Sync URL locale on localized routes, or fall back to cookie/localStorage on English-only routes
   React.useEffect(() => {
-    if (routePathname !== null) {
-      const parsed = parseLocalizedPathname(routePathname);
-      if (parsed.hasPrefix && !parsed.hasEnglishPrefix && parsed.isLocalizedRoute) {
-        if (parsed.locale !== locale) {
-          applyLocale(parsed.locale, true);
-        } else {
-          persistLocaleToBrowser(parsed.locale);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (routePathname !== null) {
+        const parsed = parseLocalizedPathname(routePathname);
+        if (parsed.hasPrefix && !parsed.hasEnglishPrefix && parsed.isLocalizedRoute) {
+          if (parsed.locale !== locale) {
+            applyLocale(parsed.locale, true);
+          } else {
+            persistLocaleToBrowser(parsed.locale);
+          }
+          return;
         }
-        return;
-      }
-      if (!parsed.hasPrefix && parsed.isLocalizedRoute) {
-        if (locale !== DEFAULT_LOCALE) {
-          applyLocale(DEFAULT_LOCALE, false);
-        } else if (typeof document !== 'undefined') {
-          document.documentElement.lang = DEFAULT_LOCALE;
-          document.documentElement.dir = 'ltr';
+        if (!parsed.hasPrefix && parsed.isLocalizedRoute) {
+          if (locale !== DEFAULT_LOCALE) {
+            applyLocale(DEFAULT_LOCALE, false);
+          } else if (typeof document !== 'undefined') {
+            document.documentElement.lang = DEFAULT_LOCALE;
+            document.documentElement.dir = 'ltr';
+          }
+          return;
         }
-        return;
       }
-    }
 
-    const cookieLocale = readLocaleCookieFromBrowser();
-    if (cookieLocale && cookieLocale !== locale) {
-      applyLocale(cookieLocale, false);
-      return;
-    }
-    if (typeof document !== 'undefined') {
-      const htmlLang = document.documentElement.lang;
-      if (isValidLocale(htmlLang) && htmlLang !== locale) {
-        applyLocale(htmlLang, false);
+      const cookieLocale = readLocaleCookieFromBrowser();
+      if (cookieLocale && cookieLocale !== locale) {
+        applyLocale(cookieLocale, false);
         return;
       }
-    }
-    if (!cookieLocale) {
-      try {
-        const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-        if (isValidLocale(stored) && stored !== locale) {
-          applyLocale(stored, true);
+      if (typeof document !== 'undefined') {
+        const htmlLang = document.documentElement.lang;
+        if (isValidLocale(htmlLang) && htmlLang !== locale) {
+          applyLocale(htmlLang, false);
+          return;
         }
-      } catch {
-        // Ignore storage access errors
       }
-    }
+      if (!cookieLocale) {
+        try {
+          const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
+          if (isValidLocale(stored) && stored !== locale) {
+            applyLocale(stored, true);
+          }
+        } catch {
+          // Ignore storage access errors
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [routePathname, locale, applyLocale]);
 
   const setLocale = React.useCallback(
@@ -231,7 +238,7 @@ export function LocaleRouteProvider({
 }: {
   readonly locale: Locale;
   readonly initialMessages: Messages;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   const parent = React.useContext(I18nContext);
   const parentSyncRouteLocale = parent?.syncRouteLocale;

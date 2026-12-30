@@ -41,6 +41,7 @@ export const ru: Messages = {
     tokensPerSecond: 'т/с',
     copy: 'Копировать',
     copied: 'Скопировано',
+    starOnGithub: 'Полезно? Поставьте звезду Wireseal на GitHub.',
     close: 'Закрыть',
     save: 'Сохранить',
     delete: 'Удалить',
@@ -363,7 +364,7 @@ export const ru: Messages = {
     refreshBalances: 'Обновить живую квоту',
     zeroDollarPledgeBadge: '100% постоянные тарифы $0.00',
     zeroDollarNoticeBanner:
-      'Wireseal маршрутизирует строго через постоянные тарифы $0.00 без карты (провайдеры с конечными стартовыми кредитами исключены). Подключайтесь через OAuth в 1 клик (OpenRouter, Kilo, BazaarLink, OrcaRouter) или любой BYOK-пул без карты ниже.',
+      'Только регулярные $0.00 тарифы без карты — без ловушек стартовых кредитов. Подключите OAuth или BYOK ниже.',
     retiredLegacyTitle: 'Устаревшие ключи',
     retiredLegacyHint:
       'Эти сохранённые ключи относятся к провайдерам, исключённым по нашей политике постоянных тарифов $0.00. Удалите их в 1 клик.',
@@ -673,6 +674,7 @@ export const ru: Messages = {
       failoverModes: 'Режимы фэйловера',
       neverStopDesc: 'Автороутер по отобранным флагманским моделям при HTTP 402/429.',
       peerFailoverDesc: 'Сначала вызывает выбранную модель, затем переключается между доступными аналогами при 402/429.',
+      customComboDesc: 'Пользовательская цепочка до 8 моделей, настраивается в',
       smokeTestLabel: 'Smoke-тест ключа чата (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Базовый URL',
@@ -897,7 +899,7 @@ export const ru: Messages = {
       modelPlural: 'Моделей',
       noSignupZdrEmptyTitle: '0 активных маршрутов совмещают «Без регистрации» и ZDR',
       noSignupZdrEmptyBody:
-        'Облачные пулы без регистрации (AI Horde, BlockRun, Kilo Gateway) сейчас логируют или используют промпты для обучения и не поддерживают Zero Data Retention. Режим ZDR остаётся включённым, поэтому не-ZDR маршруты скрыты.',
+        'Текущие пулы без регистрации (AI Horde, BlockRun, Kilo Gateway) не поддерживают ZDR. ZDR остаётся включённым.',
       relaxNoSignupBtn: 'Снять «Без регистрации»',
       turnOffZdrBtn: 'Выключить ZDR',
       hiddenOfflineSingleTemplate:

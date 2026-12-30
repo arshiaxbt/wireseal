@@ -41,6 +41,7 @@ export const ja: Messages = {
     tokensPerSecond: 't/s',
     copy: 'コピー',
     copied: 'コピー済み',
+    starOnGithub: '役に立ちましたか？GitHub で Wireseal にスターを。',
     close: '閉じる',
     save: '保存',
     delete: '削除',
@@ -363,7 +364,7 @@ export const ja: Messages = {
     refreshBalances: 'ライブクォータを更新',
     zeroDollarPledgeBadge: '100% 継続$0.00保証',
     zeroDollarNoticeBanner:
-      'Wiresealは継続$0.00・クレカ不要の無料枠のみを経由します（有限スタータークレジット枠は除外）。ワンクリックOAuth（OpenRouter・Kilo・BazaarLink・OrcaRouter）または下の無料BYOKプールを接続してください。',
+      'カード不要・継続 $0.00 枠のみ（初回クレジット罠なし）。下から OAuth または BYOK を接続。',
     retiredLegacyTitle: '廃止済みの旧キー',
     retiredLegacyHint:
       '保存済みのこれらキーは100%継続$0.00ポリシーにより対象外となったプロバイダーのものです。ワンクリックで整理できます。',
@@ -673,6 +674,7 @@ export const ja: Messages = {
       failoverModes: 'フェイルオーバーモード',
       neverStopDesc: 'HTTP 402/429時に厳選フラッグシップモデル間で自動ルーティング。',
       peerFailoverDesc: '指定モデルを優先実行し、402/429時に利用可能な類似モデルへ自動切替。',
+      customComboDesc: '最大 8 モデルのカスタム順序チェーン。設定先:',
       smokeTestLabel: 'チャットキー スモークテスト (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDK',
       baseUrlLabel: 'ベース URL',
@@ -897,7 +899,7 @@ export const ja: Messages = {
       modelPlural: 'モデル',
       noSignupZdrEmptyTitle: '「登録不要」と「ZDR」の両方を満たす稼働ルートは0件です',
       noSignupZdrEmptyBody:
-        '登録不要クラウドプール（AI Horde・BlockRun・Kilo Gateway）は現在プロンプトを記録または学習利用するため、ゼロデータ保持に対応していません。ZDRはオンのまま非ZDRルートを非表示にしています。',
+        '現在の登録不要プール（AI Horde、BlockRun、Kilo Gateway）は ZDR 非対応です。ZDR は ON のままです。',
       relaxNoSignupBtn: '登録不要フィルタを解除',
       turnOffZdrBtn: 'ZDRをオフにする',
       hiddenOfflineSingleTemplate:

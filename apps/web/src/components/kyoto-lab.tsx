@@ -34,18 +34,19 @@ const glyphs = ['京', 'ü', '都'].map((char) => {
 const sizeLabel = (size: ChunkSize) =>
   size === 'frame' ? 'Whole frame' : size === 1 ? '1 byte' : `${size} bytes`;
 
-type DemoTab = 'redact' | 'chunk' | 'merkle';
+type DemoTab = 'replay' | 'redact' | 'chunk' | 'merkle';
 
 const DEMO_TABS: ReadonlyArray<{ readonly id: DemoTab; readonly label: string }> = [
+  { id: 'replay', label: 'Route Replay' },
   { id: 'redact', label: 'A · :redact Slider' },
   { id: 'chunk', label: 'B · Chunk Breaker' },
   { id: 'merkle', label: 'C · Merkle Tree' },
 ];
 
 export function KyotoLab() {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const permalinkCopy = getReceiptPermalinkCopy(locale);
-  const [activeDemo, setActiveDemo] = useState<DemoTab>('chunk');
+  const [activeDemo, setActiveDemo] = useState<DemoTab>('replay');
   const [size, setSize] = useState<ChunkSize>(1);
   const [errorCase, setErrorCase] = useState(false);
   const fixture = useMemo(() => buildKyotoFixture(size), [size]);
@@ -66,7 +67,7 @@ export function KyotoLab() {
         </a>
       </WorkspaceHeaderStrip>
       <ViewModeTabs
-        ariaLabel="Verify and Kyoto Lab views"
+        ariaLabel={`${permalinkCopy.receiptVerifierTab} / ${permalinkCopy.kyotoLabTab}`}
         items={[
           { href: localizePath('/verify', locale), label: permalinkCopy.receiptVerifierTab, active: false },
           { href: localizePath('/kyoto', locale), label: permalinkCopy.kyotoLabTab, active: true },
@@ -75,8 +76,6 @@ export function KyotoLab() {
       <p className={`${pageSubtitle} max-w-none`}>
         Can your AI client keep 京都 and Zürich apart when every UTF-8 byte arrives separately?
       </p>
-
-      <RouteReplay />
 
       <div
         role="tablist"
@@ -104,6 +103,7 @@ export function KyotoLab() {
         })}
       </div>
 
+      {activeDemo === 'replay' && <RouteReplay starLabel={t.common.starOnGithub} />}
       {activeDemo === 'redact' && <RedactDemo />}
       {activeDemo === 'merkle' && <MerkleDemo />}
 

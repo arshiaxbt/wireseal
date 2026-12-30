@@ -102,12 +102,67 @@ export function ModelLiveAvailability({
     }
   }, [kind, modelId, routes]);
 
-  React.useEffect(() => {
+  const initKey = `${modelId}|${initialCheckedAt ?? ''}`;
+  const [prevInitKey, setPrevInitKey] = React.useState(initKey);
+  if (prevInitKey !== initKey) {
+    setPrevInitKey(initKey);
     setAvailability(initialAvailability);
     setCheckedAtLabel(initialCheckedAt ? formatCheckedUtcTimestamp(initialCheckedAt) : null);
-    void checkLive();
+    setLoading(true);
+    setFailure(null);
+  }
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    pending.current?.abort();
+    pending.current = controller;
+    const fail = (status = 0) => {
+      if (controller.signal.aborted) return;
+      setAvailability(null);
+      setCheckedAtLabel(null);
+      setFailure(status);
+      setLoading(false);
+    };
+    const timeout = setTimeout(() => {
+      fail();
+      controller.abort();
+    }, 6_000);
+    const clearTimer = () => clearTimeout(timeout);
+    controller.signal.addEventListener('abort', clearTimer, { once: true });
+
+    void (async () => {
+      try {
+        const res = await fetch(`/api/models?include_offline=true&view=availability&q=${encodeURIComponent(modelId)}`, {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        if (!res.ok) return fail(res.status);
+        const payload = readLiveModelFeed(await res.json());
+        if (controller.signal.aborted) return;
+        if (!payload) return fail();
+        const model = { id: modelId, routes };
+        const { offlineProviders } = payload;
+        if (kind === 'llm') {
+          const entry = payload.models.find((item) => feedModelId(item) === modelId);
+          if (!entry) return fail();
+          setAvailability(evaluateLlmModelAvailability(model, { entry, offlineProviders }));
+        } else {
+          setAvailability(evaluateMediaModelAvailability(model, { offlineProviders }));
+        }
+        setCheckedAtLabel(formatCheckedUtcTimestamp(payload.generatedAt));
+        setLoading(false);
+      } catch {
+        fail();
+      } finally {
+        clearTimer();
+        controller.signal.removeEventListener('abort', clearTimer);
+        if (pending.current === controller) pending.current = null;
+      }
+    })();
     return () => pending.current?.abort();
-  }, [checkLive, initialAvailability, initialCheckedAt]);
+  }, [kind, modelId, routes]);
 
   const errorMessage = failure === null ? null
     : failure ? `${copy.liveFeedError} (HTTP ${failure})` : copy.liveFeedError;

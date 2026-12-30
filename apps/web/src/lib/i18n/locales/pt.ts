@@ -41,6 +41,7 @@ export const pt: Messages = {
     tokensPerSecond: 't/s',
     copy: 'Copiar',
     copied: 'Copiado',
+    starOnGithub: 'Útil? Dê uma estrela ao Wireseal no GitHub.',
     close: 'Fechar',
     save: 'Salvar',
     delete: 'Excluir',
@@ -363,7 +364,7 @@ export const pt: Messages = {
     refreshBalances: 'Atualizar cota ao vivo',
     zeroDollarPledgeBadge: '100% Recorrente a $0.00',
     zeroDollarNoticeBanner:
-      'O Wireseal roteia exclusivamente por planos gratuitos recorrentes de $0.00 sem cartão (provedores de crédito inicial finito são excluídos). Conecte via OAuth em 1 clique (OpenRouter, Kilo, BazaarLink, OrcaRouter) ou qualquer pool BYOK sem cartão abaixo.',
+      'Apenas planos recorrentes de $0.00 sem cartão — sem armadilhas de créditos iniciais. Conecte OAuth ou BYOK abaixo.',
     retiredLegacyTitle: 'Chaves legadas descontinuadas',
     retiredLegacyHint:
       'Estas chaves pertencem a provedores removidos pela nossa política de 100% gratuito recorrente ($0.00). Remova-as em 1 clique.',
@@ -673,6 +674,7 @@ export const pt: Messages = {
       failoverModes: 'Modos de failover',
       neverStopDesc: 'Roteador automático entre modelos principais selecionados em HTTP 402/429.',
       peerFailoverDesc: 'Tenta primeiro o modelo escolhido e faz failover entre modelos equivalentes disponíveis em 402/429.',
+      customComboDesc: 'Cadeia ordenada personalizada de até 8 modelos configurada em',
       smokeTestLabel: 'Teste rápido da chave de chat (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'URL base',
@@ -897,7 +899,7 @@ export const pt: Messages = {
       modelPlural: 'Modelos',
       noSignupZdrEmptyTitle: '0 rotas ativas atendem Sem cadastro e ZDR ao mesmo tempo',
       noSignupZdrEmptyBody:
-        'Os pools na nuvem sem cadastro (AI Horde, BlockRun, Kilo Gateway) atualmente registram ou treinam com prompts e não oferecem ZDR. O ZDR continua ativado para manter rotas não-ZDR ocultas.',
+        'Os pools sem cadastro atuais (AI Horde, BlockRun, Kilo Gateway) não oferecem ZDR. O ZDR permanece ativado.',
       relaxNoSignupBtn: 'Desativar Sem cadastro',
       turnOffZdrBtn: 'Desativar ZDR',
       hiddenOfflineSingleTemplate:

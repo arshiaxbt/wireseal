@@ -67,7 +67,7 @@ function readLocalWranglerPublicVars(): Record<string, string> {
       vars?: Record<string, unknown>;
       env?: Record<string, { vars?: Record<string, unknown> }>;
     };
-    const merged = { ...(parsed.vars ?? {}), ...(parsed.env?.[targetEnv]?.vars ?? {}) };
+    const merged = { ...parsed.vars, ...parsed.env?.[targetEnv]?.vars };
     const result: Record<string, string> = {};
     for (const [k, v] of Object.entries(merged)) {
       if (k.startsWith('NEXT_PUBLIC_') && typeof v === 'string' && isNonPlaceholderEnv(v)) {

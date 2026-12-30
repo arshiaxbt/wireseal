@@ -468,9 +468,11 @@ export function ChatWorkspace() {
   const [selectedModelId, setSelectedModelId] = React.useState<string>(
     initialModelParam || DEFAULT_CHAT_MODEL,
   );
-  React.useEffect(() => {
+  const [prevInitialModelParam, setPrevInitialModelParam] = React.useState(initialModelParam);
+  if (prevInitialModelParam !== initialModelParam) {
+    setPrevInitialModelParam(initialModelParam);
     if (initialModelParam) setSelectedModelId(initialModelParam);
-  }, [initialModelParam]);
+  }
   const [modelPickerOpen, setModelPickerOpen] = React.useState(false);
   const [pickerScope, setPickerScope] = React.useState<'usable' | 'all'>('usable');
   const [modelSearch, setModelSearch] = React.useState('');
@@ -518,11 +520,10 @@ export function ChatWorkspace() {
     neverStop: preferences.neverStop || selection.some(({ modifiers }) => modifiers.neverStop),
   };
   const [zdrOnlineNotice, setZdrOnlineNotice] = React.useState<'online' | 'zdr' | null>(null);
-  React.useEffect(() => {
-    if (!strict || !linkedOnline) return;
+  if (strict && linkedOnline) {
     setSelectedModelId((prev) => removeLinkedOption(prev, 'online'));
-    setZdrOnlineNotice('zdr');
-  }, [strict, linkedOnline, selectedModelId]);
+    if (zdrOnlineNotice !== 'zdr') setZdrOnlineNotice('zdr');
+  }
   const [attachment, setPendingAttachment] = React.useState<PendingImageAttachment | null>(null);
   const [streamingMessageId, setStreamingMessageId] = React.useState<string | null>(null);
   const [thinkingActiveId, setThinkingActiveId] = React.useState<string | null>(null);
@@ -547,6 +548,7 @@ export function ChatWorkspace() {
   const { snapshot: effectiveQuotaSnapshot, nowMs: quotaNowMs } = useAccountQuotas({
     offlineProviders: directory.offlineProviders,
     extraActiveCooldowns: providerCooldowns,
+    tickMode: 'expiry',
   });
 
   const isProviderKeyMistake = isLikelyUpstreamProviderKey(localApiKey);
@@ -593,19 +595,22 @@ export function ChatWorkspace() {
       setThreads(loaded);
     });
 
-    try {
-      const savedTabKey = window.sessionStorage.getItem(SESSION_KEY_STORAGE);
-      if (savedTabKey && savedTabKey.trim()) {
-        setLocalApiKey(savedTabKey.trim());
-        setRememberInTab(true);
-      } else if (lastMintedKey) {
-        setLocalApiKey(lastMintedKey);
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        const savedTabKey = window.sessionStorage.getItem(SESSION_KEY_STORAGE);
+        if (savedTabKey && savedTabKey.trim()) {
+          setLocalApiKey(savedTabKey.trim());
+          setRememberInTab(true);
+        } else if (lastMintedKey) {
+          setLocalApiKey(lastMintedKey);
+        }
+      } catch {
+        if (lastMintedKey) {
+          setLocalApiKey(lastMintedKey);
+        }
       }
-    } catch {
-      if (lastMintedKey) {
-        setLocalApiKey(lastMintedKey);
-      }
-    }
+    });
 
     return () => {
       cancelled = true;
@@ -618,13 +623,20 @@ export function ChatWorkspace() {
     const previous = prevLastMintedKeyRef.current;
     if (previous === lastMintedKey) return;
     prevLastMintedKeyRef.current = lastMintedKey;
-    if (lastMintedKey) {
-      setLocalApiKey(lastMintedKey);
-      setKeyError(null);
-      setKeyPopoverOpen(false);
-    } else {
-      setLocalApiKey((key) => key === previous ? '' : key);
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (lastMintedKey) {
+        setLocalApiKey(lastMintedKey);
+        setKeyError(null);
+        setKeyPopoverOpen(false);
+      } else {
+        setLocalApiKey((key) => (key === previous ? '' : key));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [lastMintedKey]);
 
   // Persist tab-only key when opt-in toggle is enabled
@@ -641,9 +653,11 @@ export function ChatWorkspace() {
   }, [rememberInTab, effectiveApiKey]);
 
   const [telemetryRevision, refreshTelemetry] = React.useReducer((value: number) => value + 1, 0);
-  React.useEffect(() => {
+  const [prevEffectiveApiKey, setPrevEffectiveApiKey] = React.useState(effectiveApiKey);
+  if (prevEffectiveApiKey !== effectiveApiKey) {
+    setPrevEffectiveApiKey(effectiveApiKey);
     setProviderCooldowns([]);
-  }, [effectiveApiKey]);
+  }
 
   React.useEffect(() => {
     if (!effectiveApiKey || !effectiveApiKey.startsWith('wsl_live_')) return;
@@ -746,9 +760,14 @@ export function ChatWorkspace() {
   }, []);
 
   // Quietly load user's custom combos when signed in
-  React.useEffect(() => {
+  const comboUserId = session?.user?.id ?? null;
+  const [prevComboUserId, setPrevComboUserId] = React.useState(comboUserId);
+  if (prevComboUserId !== comboUserId) {
+    setPrevComboUserId(comboUserId);
     setUserCombos([]);
-    if (!session?.user?.id) return;
+  }
+  React.useEffect(() => {
+    if (!comboUserId) return;
     let cancelled = false;
     void fetch('/api/combos', { credentials: 'same-origin', redirect: 'manual' })
       .then(async (res) => {
@@ -764,21 +783,25 @@ export function ChatWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [session?.user?.id]);
+  }, [comboUserId]);
 
   // The saved preference hydrates after mount and reacts to WebMCP preference updates.
   React.useEffect(() => {
-    const prefs = readRoutingPrefs();
-    setModifiers((prev) => ({
-      ...prev,
-      zdr: prefs.zdrOnly || zdrOnly,
-      redact: prefs.redact ? true : prev.redact,
-      neverStop: prefs.neverStop,
-      ...(prefs.zdrOnly || zdrOnly ? { online: false } : {}),
-    }));
-    if (!initialModelParam && prefs.defaultModel && prefs.defaultModel !== DEFAULT_CHAT_MODEL) {
-      setSelectedModelId(prefs.defaultModel);
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const prefs = readRoutingPrefs();
+      setModifiers((prev) => ({
+        ...prev,
+        zdr: prefs.zdrOnly || zdrOnly,
+        redact: prefs.redact ? true : prev.redact,
+        neverStop: prefs.neverStop,
+        ...(prefs.zdrOnly || zdrOnly ? { online: false } : {}),
+      }));
+      if (!initialModelParam && prefs.defaultModel && prefs.defaultModel !== DEFAULT_CHAT_MODEL) {
+        setSelectedModelId(prefs.defaultModel);
+      }
+    });
 
     function onPrefsChange(event: Event) {
       const detail = (event as CustomEvent<WiresealRoutingPreferences>).detail;
@@ -798,6 +821,7 @@ export function ChatWorkspace() {
       window.addEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
     }
     return () => {
+      cancelled = true;
       if (typeof window.removeEventListener === 'function') {
         window.removeEventListener(ROUTING_PREFS_CHANGE_EVENT, onPrefsChange);
       }
@@ -861,12 +885,17 @@ export function ChatWorkspace() {
     };
   }, [modelPickerOpen, keyPopoverOpen]);
 
+  const [prevModelPickerOpen, setPrevModelPickerOpen] = React.useState(modelPickerOpen);
+  if (prevModelPickerOpen !== modelPickerOpen) {
+    setPrevModelPickerOpen(modelPickerOpen);
+    if (!modelPickerOpen) {
+      setModelSearch('');
+      setHighlightedPickerId(null);
+    }
+  }
   React.useEffect(() => {
     if (modelPickerOpen) {
       window.requestAnimationFrame(() => modelSearchRef.current?.focus());
-    } else {
-      setModelSearch('');
-      setHighlightedPickerId(null);
     }
   }, [modelPickerOpen]);
 
@@ -910,8 +939,15 @@ export function ChatWorkspace() {
         m.model.id === selectedModelId && (m.liveAvailable === false || m.healthState === 'pruned'),
     );
     if (isOfflineModel) {
-      setModifiers(resetNeverStopOnModelSwitch);
-      setSelectedModelId(DEFAULT_CHAT_MODEL);
+      let cancelled = false;
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setModifiers(resetNeverStopOnModelSwitch);
+        setSelectedModelId(DEFAULT_CHAT_MODEL);
+      });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [directory.models, selectedModelId]);
 
@@ -964,13 +1000,13 @@ export function ChatWorkspace() {
       el.scrollTop = 0;
       isNearBottomRef.current = true;
       forceScrollToBottomRef.current = false;
-      setIsFollowing(true);
+      queueMicrotask(() => setIsFollowing(true));
       return;
     }
     if (forceScrollToBottomRef.current || isNearBottomRef.current) {
       forceScrollToBottomRef.current = false;
       isNearBottomRef.current = true;
-      setIsFollowing(true);
+      queueMicrotask(() => setIsFollowing(true));
       el.scrollTo({
         top: el.scrollHeight,
         behavior: isStreaming || reduceMotion ? 'auto' : 'smooth',
@@ -1693,6 +1729,20 @@ export function ChatWorkspace() {
       if (generation === loadGenerationRef.current) retryingRef.current = false;
     }
   }
+
+  const regenerateRef = React.useRef<(idx: number) => Promise<void>>(handleRegenerate);
+  const retryNeverStopRef = React.useRef<(idx: number) => Promise<void>>(handleRetryWithNeverStop);
+  React.useEffect(() => {
+    regenerateRef.current = handleRegenerate;
+    retryNeverStopRef.current = handleRetryWithNeverStop;
+  });
+  const lastAssistantIdx = messages.length - 1;
+  const handleRegenerateLast = React.useCallback(() => {
+    void regenerateRef.current(lastAssistantIdx);
+  }, [lastAssistantIdx]);
+  const handleRetryNeverStopLast = React.useCallback(() => {
+    void retryNeverStopRef.current(lastAssistantIdx);
+  }, [lastAssistantIdx]);
 
   function handleStarterPrompt(prompt: string, enableOnline = false) {
     if (abortRef.current || retryingRef.current || !ownsHistory()) return;
@@ -2566,7 +2616,7 @@ export function ChatWorkspace() {
                     onInspectReceipt={handleInspectReceipt}
                     onRegenerate={
                       msg.role === 'assistant' && !isStreaming && idx === messages.length - 1
-                        ? () => void handleRegenerate(idx)
+                        ? handleRegenerateLast
                         : undefined
                     }
                     onRetryWithNeverStop={
@@ -2575,7 +2625,7 @@ export function ChatWorkspace() {
                       !isStreaming &&
                       idx === messages.length - 1 &&
                       !isVirtualRouterModel(msg.modelId ?? selectedModelId)
-                        ? () => void handleRetryWithNeverStop(idx)
+                        ? handleRetryNeverStopLast
                         : undefined
                     }
                   />

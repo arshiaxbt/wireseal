@@ -251,7 +251,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
       expect(await sentryRes.json()).toEqual({ ok: true, status: 200 });
       expect(calls[0]?.url).toBe('https://o999.ingest.sentry.io/api/42/envelope/');
       expect(calls[0]?.init?.redirect).toBe('manual');
-      expect((calls[0]?.init?.headers as Record<string, string>)['X-Sentry-Auth']).toContain(
+      expect((calls[0]?.init?.headers as Record<string, string> | undefined)?.['X-Sentry-Auth']).toContain(
         'sentry_key=abc123key',
       );
 
@@ -290,7 +290,7 @@ describe('Carbon High Audit Fixes (apps/web)', () => {
         }),
       );
       expect(lfRes.status).toBe(200);
-      expect((calls[2]?.init?.headers as Record<string, string>).Authorization).toBe(
+      expect((calls[2]?.init?.headers as Record<string, string> | undefined)?.Authorization).toBe(
         `Basic ${Buffer.from('pk-lf-123:sk-lf-456', 'utf8').toString('base64')}`,
       );
       const lfBody = JSON.parse(String(calls[2]?.init?.body)) as {

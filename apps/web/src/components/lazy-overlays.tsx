@@ -51,14 +51,17 @@ export function LazyOverlays() {
 
   // Lock whether this open session needs the static fallback DirectoryProvider when an overlay
   // first opens so late-registering route providers never reparent/remount an active modal!
-  const needsFallbackRef = React.useRef(false);
+  const [fallbackLocked, setFallbackLocked] = React.useState<boolean | null>(null);
   const anyVisible = showKeyModal || showProofDrawer || showPalette || showCalculator;
   if (!anyVisible) {
-    needsFallbackRef.current = false;
+    if (fallbackLocked !== null) {
+      setFallbackLocked(null);
+    }
     return null;
   }
-  if (!needsFallbackRef.current && core.registeredDirectorySlice === null) {
-    needsFallbackRef.current = true;
+  const needsFallback = fallbackLocked ?? core.registeredDirectorySlice === null;
+  if (fallbackLocked === null) {
+    setFallbackLocked(needsFallback);
   }
 
   const overlays = (
@@ -70,7 +73,7 @@ export function LazyOverlays() {
     </>
   );
 
-  if (!needsFallbackRef.current) {
+  if (!needsFallback) {
     return overlays;
   }
 

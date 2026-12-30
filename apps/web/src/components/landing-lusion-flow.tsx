@@ -262,6 +262,44 @@ export function createPinpointSprite(
   return c;
 }
 
+function makeSoftGlowSprite(
+  stops: readonly (readonly [number, string])[],
+  size = 128,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  let g: CanvasRenderingContext2D | null = null;
+  try {
+    g = typeof c.getContext === 'function' ? c.getContext('2d') : null;
+  } catch {
+    return null;
+  }
+  if (!g || typeof g.createRadialGradient !== 'function' || typeof g.fillRect !== 'function') {
+    return null;
+  }
+  const half = size * 0.5;
+  try {
+    const grad = g.createRadialGradient(half, half, 0, half, half, half);
+    if (!grad || typeof grad.addColorStop !== 'function') return null;
+    for (const [offset, color] of stops) {
+      grad.addColorStop(offset, color);
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+  } catch {
+    return null;
+  }
+  return c;
+}
+
+function setAttrIfChanged(el: Element | null | undefined, name: string, value: string): void {
+  if (el && el.getAttribute(name) !== value) {
+    el.setAttribute(name, value);
+  }
+}
+
 function buildTopBracketPolygon(): readonly (readonly [number, number])[] {
   const pts: [number, number][] = [];
   const arcSteps = 7;
@@ -452,7 +490,9 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
 
   const themeSyncRef = React.useRef<((nextDark: boolean) => void) | null>(null);
   const initialThemeRef = React.useRef<'dark' | 'light'>(theme);
-  initialThemeRef.current = theme;
+  useIsomorphicLayoutEffect(() => {
+    initialThemeRef.current = theme;
+  }, [theme]);
 
   // Backward-compat redirect: /?tab=... or /?model=... or /?compare=... -> /models?...
   React.useEffect(() => {
@@ -690,6 +730,42 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
     let heroScaleLimit = width * 0.21;
     let chapterCenters: [number, number, number, number] = [0, 0.333, 0.666, 1.0];
 
+    // Pre-bake atmospheric glows onto 128x128 offscreen canvases to avoid per-frame gradient allocations.
+    const auraSprite = makeSoftGlowSprite(
+      [
+        [0.0, 'rgba(16, 185, 129, 1)'],
+        [0.36, 'rgba(16, 185, 129, 0.38)'],
+        [0.74, 'rgba(148, 163, 184, 0.08)'],
+        [1.0, 'rgba(16, 185, 129, 0)'],
+      ],
+      128,
+    );
+    const sheenDarkSprite = makeSoftGlowSprite(
+      [
+        [0.0, 'rgba(220, 228, 244, 1)'],
+        [1.0, 'rgba(0, 0, 0, 0)'],
+      ],
+      128,
+    );
+    const sheenLightSprite = makeSoftGlowSprite(
+      [
+        [0.0, 'rgba(5, 150, 105, 1)'],
+        [1.0, 'rgba(0, 0, 0, 0)'],
+      ],
+      128,
+    );
+    const portalGlowSprite = makeSoftGlowSprite(
+      [
+        [0.0, 'rgba(16, 185, 129, 0)'],
+        [0.52, 'rgba(16, 185, 129, 0)'],
+        [0.68, 'rgba(16, 185, 129, 1)'],
+        [0.79, 'rgba(52, 211, 153, 0.68)'],
+        [1.0, 'rgba(16, 185, 129, 0)'],
+      ],
+      128,
+    );
+    const canBlitSprite = typeof ctx.drawImage === 'function';
+
     const recomputeScrollBounds = () => {
       const hero = chapterInnerRefs.current[0];
       const cue = scrollCueRef.current;
@@ -837,30 +913,23 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
       const silAlpha = lerp(0.035, 0.065, themeBlend);
 
       const auraRadius = Math.max(width, height) * (0.42 + w3 * 0.14);
-      const aura = ctx.createRadialGradient(cx, cy, 0, cx, cy, auraRadius);
-      if (aura && typeof aura.addColorStop === 'function') {
-        aura.addColorStop(
-          0.0,
-          `rgba(16, 185, 129, ${(emAlpha * (0.88 + w3 * 0.45)).toFixed(3)})`,
-        );
-        aura.addColorStop(0.36, `rgba(16, 185, 129, ${(emAlpha * 0.34).toFixed(3)})`);
-        aura.addColorStop(0.74, `rgba(148, 163, 184, ${(silAlpha * 0.22).toFixed(3)})`);
-        aura.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
-        ctx.fillStyle = aura;
-        ctx.fillRect(0, 0, width, height);
+      const auraAlpha = emAlpha * (0.88 + w3 * 0.45);
+      if (canBlitSprite && auraSprite) {
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = auraAlpha;
+        ctx.drawImage(auraSprite, cx - auraRadius, cy - auraRadius, auraRadius * 2, auraRadius * 2);
+        ctx.globalAlpha = prevAlpha;
       }
 
       const offX = width * (0.18 + w3 * 0.32);
       const offY = height * (0.24 + w1 * 0.44);
-      const sheen = ctx.createRadialGradient(offX, offY, 0, offX, offY, width * 0.5);
-      if (sheen && typeof sheen.addColorStop === 'function') {
-        sheen.addColorStop(
-          0.0,
-          themeBlend > 0.5 ? 'rgba(220, 228, 244, 0.036)' : 'rgba(5, 150, 105, 0.036)',
-        );
-        sheen.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = sheen;
-        ctx.fillRect(0, 0, width, height);
+      const sheenR = width * 0.5;
+      const sheenSprite = themeBlend > 0.5 ? sheenDarkSprite : sheenLightSprite;
+      if (canBlitSprite && sheenSprite) {
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = 0.036;
+        ctx.drawImage(sheenSprite, offX - sheenR, offY - sheenR, sheenR * 2, sheenR * 2);
+        ctx.globalAlpha = prevAlpha;
       }
 
       // State 0: Precision Hairline Wireframe on L5 Stepped Harness Seal
@@ -1082,7 +1151,7 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
             labelEl.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0)${isSmallMobile && left ? ' translateX(-100%)' : ''}`;
             labelEl.style.pointerEvents = interactive ? 'auto' : 'none';
             labelEl.tabIndex = interactive ? 0 : -1;
-            labelEl.setAttribute('aria-hidden', interactive ? 'false' : 'true');
+            setAttrIfChanged(labelEl, 'aria-hidden', interactive ? 'false' : 'true');
           }
         }
       } else {
@@ -1093,7 +1162,7 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
             labelEl.style.opacity = '0';
             labelEl.style.pointerEvents = 'none';
             labelEl.tabIndex = -1;
-            labelEl.setAttribute('aria-hidden', 'true');
+            setAttrIfChanged(labelEl, 'aria-hidden', 'true');
           }
         }
       }
@@ -1103,20 +1172,12 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
         const innerR = scale * 0.635;
         const midR = scale * 0.765;
 
-        const portalGlow = ctx.createRadialGradient(cx, cy, innerR * 0.78, cx, cy, scale * 1.18);
-        if (portalGlow && typeof portalGlow.addColorStop === 'function') {
-          portalGlow.addColorStop(0.0, 'rgba(16, 185, 129, 0)');
-          portalGlow.addColorStop(
-            0.32,
-            `rgba(16, 185, 129, ${(w3 * lerp(0.11, 0.24, themeBlend)).toFixed(3)})`,
-          );
-          portalGlow.addColorStop(
-            0.54,
-            `rgba(52, 211, 153, ${(w3 * lerp(0.08, 0.16, themeBlend)).toFixed(3)})`,
-          );
-          portalGlow.addColorStop(1.0, 'rgba(16, 185, 129, 0)');
-          ctx.fillStyle = portalGlow;
-          ctx.fillRect(0, 0, width, height);
+        if (canBlitSprite && portalGlowSprite) {
+          const portalR = scale * 1.18;
+          const prevAlpha = ctx.globalAlpha;
+          ctx.globalAlpha = w3 * lerp(0.11, 0.24, themeBlend);
+          ctx.drawImage(portalGlowSprite, cx - portalR, cy - portalR, portalR * 2, portalR * 2);
+          ctx.globalAlpha = prevAlpha;
         }
 
         ctx.beginPath();
@@ -1655,8 +1716,8 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
       cachedFooterTop = rect.top;
       const overFooter = rect.top <= 96;
       const scrolled = window.scrollY > 32;
-      topbarRef.current?.setAttribute('data-over-overview', overFooter ? 'true' : 'false');
-      topbarRef.current?.setAttribute('data-scrolled', scrolled ? 'true' : 'false');
+      setAttrIfChanged(topbarRef.current, 'data-over-overview', overFooter ? 'true' : 'false');
+      setAttrIfChanged(topbarRef.current, 'data-scrolled', scrolled ? 'true' : 'false');
       setControlHidden(chapterRailRef.current, rect.top <= window.innerHeight * 0.55);
     };
 

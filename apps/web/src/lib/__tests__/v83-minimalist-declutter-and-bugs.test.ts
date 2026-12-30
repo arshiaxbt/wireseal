@@ -183,7 +183,7 @@ describe('V83 Minimalist Declutter & Hidden Bug Regression Guards', () => {
     expect(landingSrc).toContain('stillCatchingUp');
     expect(landingSrc).toContain('computeMorphWeights(scrollProgress, chapterCenters)');
     expect(landingSrc).toContain('cachedFooterTop');
-    expect(landingSrc).toContain("setAttribute('data-scrolled'");
+    expect(landingSrc).toContain("setAttrIfChanged(topbarRef.current, 'data-scrolled'");
     expect(landingCss).toContain('.lusion-topbar[data-scrolled="true"]::before');
 
     // CompareDrawer scatter plot matches live p50TokPerSec shown on cards

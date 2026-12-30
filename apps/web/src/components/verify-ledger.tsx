@@ -337,10 +337,11 @@ export function VerifyLedger({
   const [quantizationMap, setQuantizationMap] = React.useState<Record<string, QuantizationSummary>>(
     () => buildQuantizationMap(directory.models),
   );
-
-  React.useEffect(() => {
+  const [prevDirectoryModels, setPrevDirectoryModels] = React.useState(directory.models);
+  if (prevDirectoryModels !== directory.models) {
+    setPrevDirectoryModels(directory.models);
     setQuantizationMap(buildQuantizationMap(directory.models));
-  }, [directory.models]);
+  }
 
   const silentSwapCount = React.useMemo(
     () => incidents.filter((i) => i.type === 'silent-swap').length,
@@ -558,31 +559,38 @@ export function VerifyLedger({
   const receiptParam = searchParams.get('receipt')?.trim() ?? null;
   const sampleParam = searchParams.get('sample')?.trim() ?? null;
   React.useEffect(() => {
-    if (receiptParam) {
-      if (lastHandledReceiptRef.current === receiptParam) return;
-      lastHandledReceiptRef.current = receiptParam;
-      sampleState.current = null;
-      void runReceiptLookup(receiptParam);
-    } else if (sampleParam === '1') {
-      lastHandledReceiptRef.current = null;
-      if (sampleState.current === 'settled') return;
-      // The static directory has no receipts. Replace the illustrative example
-      // once when live data arrives, unless the visitor has started editing.
-      if (latestRealReceiptId) {
-        sampleState.current = 'settled';
-        void runReceiptLookup(latestRealReceiptId, latestRealReceipt
-          ? { local: latestRealReceipt } : { fallbackToSample: true });
-      } else if (!sampleState.current) {
-        sampleState.current = 'preview';
-        showSample();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (receiptParam) {
+        if (lastHandledReceiptRef.current === receiptParam) return;
+        lastHandledReceiptRef.current = receiptParam;
+        sampleState.current = null;
+        void runReceiptLookup(receiptParam);
+      } else if (sampleParam === '1') {
+        lastHandledReceiptRef.current = null;
+        if (sampleState.current === 'settled') return;
+        // The static directory has no receipts. Replace the illustrative example
+        // once when live data arrives, unless the visitor has started editing.
+        if (latestRealReceiptId) {
+          sampleState.current = 'settled';
+          void runReceiptLookup(latestRealReceiptId, latestRealReceipt
+            ? { local: latestRealReceipt } : { fallbackToSample: true });
+        } else if (!sampleState.current) {
+          sampleState.current = 'preview';
+          showSample();
+        }
+      } else if (lastHandledReceiptRef.current || sampleState.current) {
+        lastHandledReceiptRef.current = null;
+        sampleState.current = null;
+        lookupAbortRef.current?.abort();
+        setLookupId('');
+        setLookupState({ status: 'idle' });
       }
-    } else if (lastHandledReceiptRef.current || sampleState.current) {
-      lastHandledReceiptRef.current = null;
-      sampleState.current = null;
-      lookupAbortRef.current?.abort();
-      setLookupId('');
-      setLookupState({ status: 'idle' });
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [receiptParam, sampleParam, latestRealReceipt, latestRealReceiptId, runReceiptLookup, showSample]);
 
   async function handleRefreshRadar() {
@@ -1044,7 +1052,7 @@ export function VerifyLedger({
                         }}
                         className="ms-auto inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>Useful? Star Wireseal on GitHub.</span>
+                        <span>{t.common.starOnGithub}</span>
                         <ArrowUpRight className="size-3 rtl:-scale-x-100" aria-hidden="true" />
                       </a>
                     </div>

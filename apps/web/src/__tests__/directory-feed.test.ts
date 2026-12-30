@@ -2,7 +2,11 @@
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_MODELS } from '@wireseal/shared/models';
-import { DirectoryProvider, type DirectoryContextValue } from '@/components/directory-provider';
+import {
+  DirectoryProvider,
+  resetLiveDirectoryCacheForTests,
+  type DirectoryContextValue,
+} from '@/components/directory-provider';
 import type { SlimWiresealDirectoryPayload } from '@/lib/wireseal-data';
 import { liveProofReceipt } from '@/lib/__tests__/live-proof-fixture';
 import { componentProbe } from './component-probe';
@@ -41,6 +45,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await probe.unmount();
+  resetLiveDirectoryCacheForTests();
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.resetAllMocks();

@@ -21,12 +21,7 @@ vi.mock('next/navigation', async (importOriginal) => ({
 function renderStudio(search = '') {
   location.search = search;
   return renderToStaticMarkup(
-    React.createElement(AppProviders, {
-      apiBaseUrl: 'https://gateway.example',
-      children: React.createElement(ServerDirectoryProvider, {
-        children: React.createElement(ConnectGuide),
-      }),
-    }),
+    React.createElement(AppProviders, { apiBaseUrl: 'https://gateway.example' }, React.createElement(ServerDirectoryProvider, null, React.createElement(ConnectGuide))),
   );
 }
 

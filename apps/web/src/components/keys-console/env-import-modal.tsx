@@ -221,9 +221,11 @@ function ImportForm({
   }, [entries]);
 
   const gatedSignature = gatedSelectedProviders.join('|');
-  React.useEffect(() => {
+  const [prevGatedSignature, setPrevGatedSignature] = React.useState(gatedSignature);
+  if (prevGatedSignature !== gatedSignature) {
+    setPrevGatedSignature(gatedSignature);
     setComplianceAcknowledged(false);
-  }, [gatedSignature]);
+  }
 
   const selectedCount = entries.filter((e) => e.selected).length;
   const requiresComplianceAck = gatedSelectedProviders.length > 0;

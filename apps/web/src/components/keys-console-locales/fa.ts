@@ -335,7 +335,14 @@ export const FA_KEYS_UI: KeysUiStrings = {
   multiKeyRotation: 'چرخش چندکلیده ({count} {unit})',
   cfTokenPlaceholder: 'توکن API کلودفلر (یا accountId:apiToken)',
   coarenaPreSelectWarning:
-    'هشدار مجوزدهی داده (غیر ZDR): CoArena پرامپت‌ها را برای آموزش ثبت و مجوزدهی می‌کند. هرگز اسرار نفرستید · مسدود در :zdr · برای انصراف متصل نکنید.',
+    'غیر-ZDR: CoArena پرامپت‌ها را برای آموزش ثبت و واگذار می‌کند. راز ارسال نکنید · در :zdr مسدود است.',
+  firstRequestConnected: 'متصل شد. ✓',
+  firstRequestReceiptVerified: '✓ امضای رسید تأیید شد',
+  firstRequestConnectApp: 'اتصال برنامه',
+  firstRequestViewProof: 'مشاهدهٔ اثبات',
+  firstRequestRunning: 'در حال اجرای بررسی سریع با کلید شما...',
+  firstRequestHint: 'یک بررسی سریع با کلید جدید بفرستید تا مسیریابی و رسید امضاشده تأیید شود.',
+  firstRequestRunBtn: 'اجرای اولین درخواست',
   focusedProviderTitle: 'تنظیم {provider}',
   focusedProviderSignInHint:
     'با ۱ کلیک در سمت چپ (یا OpenRouter) وارد شوید تا کلید {provider} را در گاوصندوق رمزنگاری‌شده ذخیره کنید.',

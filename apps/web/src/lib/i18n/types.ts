@@ -99,6 +99,7 @@ export interface Messages {
     readonly tokensPerSecond: string;
     readonly copy: string;
     readonly copied: string;
+    readonly starOnGithub: string;
     readonly close: string;
     readonly save: string;
     readonly delete: string;
@@ -719,6 +720,7 @@ export interface MessagesExtras {
     readonly failoverModes: string;
     readonly neverStopDesc: string;
     readonly peerFailoverDesc: string;
+    readonly customComboDesc: string;
     readonly smokeTestLabel: string;
     readonly protocolPill: string;
     readonly baseUrlLabel: string;

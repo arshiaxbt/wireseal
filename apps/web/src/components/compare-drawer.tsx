@@ -50,11 +50,10 @@ function resolveModelSpeed(entry: EnrichedModelEntry): {
   return { tokPerSec, measured };
 }
 
+import { useHydrated } from '@/hooks/use-hydrated';
+
 export function CompareDrawer(props: CompareDrawerProps) {
-  const [mounted, setMounted] = React.useState(false);
-  React.useEffect(() => {
-    setMounted(true);
-  }, []);
+  const mounted = useHydrated();
 
   return mounted ? createPortal(<CompareDrawerContent {...props} />, document.body) : null;
 }

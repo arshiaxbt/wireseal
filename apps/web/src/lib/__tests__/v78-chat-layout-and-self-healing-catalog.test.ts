@@ -259,7 +259,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       expect(entry?.liveAvailable).toBe(live);
 
       const page = await ModelDetailPage({ params: Promise.resolve({ slug: ['merkium', 'neptune-1.1'] }) });
-      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+      const html = renderToStaticMarkup(React.createElement(AppProviders, null, page));
       expect(html.includes('"availability":"https://schema.org/InStock"')).toBe(live);
       expect(html.includes('"availability":"https://schema.org/OutOfStock"')).toBe(!live);
       const header = html.match(/<header\b[^]*?<\/header>/)?.[0];
@@ -276,7 +276,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       }));
       mockGetCloudflareEnv.mockResolvedValue({ GATEWAY_KV: kv });
       const page = await ProviderDetailPage({ params: Promise.resolve({ provider: 'merkium' }) });
-      const html = renderToStaticMarkup(React.createElement(AppProviders, { children: page }));
+      const html = renderToStaticMarkup(React.createElement(AppProviders, null, page));
       const live = id === 'charon-1.2';
       expect(html.includes('Alternative (cURL)')).toBe(!live);
       if (!live) expect(html.includes('wireseal/never-stop:zdr')).toBe(true);
@@ -626,17 +626,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
       const expectedLiveCount = totalCount - 4;
 
       const html = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: totalCount,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: React.createElement(DirectoryProvider, {
-            slimDirectory: slimDir,
-            children: React.createElement(AppShellFrame, {
-              pathname: '/chat',
-              children: React.createElement('div', { 'data-chat-child': 'true' }, 'Chat Ready'),
-            }),
-          }),
-        }),
+        React.createElement(AppProviders, { modelCount: totalCount, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(DirectoryProvider, { slimDirectory: slimDir }, React.createElement(AppShellFrame, { pathname: '/chat' }, React.createElement('div', { 'data-chat-child': 'true' }, 'Chat Ready')))),
       );
 
       expect(html).toContain('id="main-content"');
@@ -647,14 +637,7 @@ describe('V7.8 /chat Layout & Scroll Fix + Self-Healing Offline Provider & Model
 
       // Non-directory routes (/developers, etc.) keep standard scroll layout without fluctuating count badges
       const unhydratedHtml = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: totalCount,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: React.createElement(AppShellFrame, {
-            pathname: '/developers',
-            children: React.createElement('div', null, 'Docs'),
-          }),
-        }),
+        React.createElement(AppProviders, { modelCount: totalCount, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname: '/developers' }, React.createElement('div', null, 'Docs'))),
       );
       expect(unhydratedHtml).toContain('overflow-y-auto pb-[var(--mobile-nav-height)] md:pb-0');
       expect(unhydratedHtml).not.toContain(`>${totalCount}</span>`);

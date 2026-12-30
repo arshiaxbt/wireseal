@@ -41,15 +41,11 @@ describe('Phase 2 web fixes: SSR tabs, 12-locale labels, /login redirect, /api/m
   it('renders real localized ViewModeTabs links inside VerifySkeleton SSR HTML', () => {
     const faMessages = getServerMessages('fa');
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(VerifySkeleton, {
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(VerifySkeleton, {
           copy: faMessages.verify,
           loading: faMessages.common.loading,
           locale: 'fa',
-        }),
-      }),
+        })),
     );
     expect(html).toContain('href="/fa/verify"');
     expect(html).toContain('href="/kyoto"');

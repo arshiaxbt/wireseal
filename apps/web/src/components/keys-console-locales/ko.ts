@@ -335,7 +335,14 @@ export const KO_KEYS_UI: KeysUiStrings = {
   multiKeyRotation: '다중 키 로테이션 ({count} {unit})',
   cfTokenPlaceholder: 'Cloudflare API 토큰 (또는 accountId:apiToken)',
   coarenaPreSelectWarning:
-    '데이터 라이선싱 주의(비-ZDR): CoArena는 학습을 위해 프롬프트를 기록·라이선스합니다. 시크릿 전송 금지 · :zdr 시 자동 차단 · 미연결 시 옵트아웃.',
+    '비-ZDR: CoArena는 학습용으로 프롬프트를 기록 및 라이선스합니다. 비밀 정보 금지 · :zdr에서 차단.',
+  firstRequestConnected: '연결됨. ✓',
+  firstRequestReceiptVerified: '✓ 영수증 서명 검증됨',
+  firstRequestConnectApp: '앱 연결',
+  firstRequestViewProof: '증명 보기',
+  firstRequestRunning: '키로 빠른 확인을 실행하는 중...',
+  firstRequestHint: '새 키로 빠른 확인을 보내 라우팅과 서명된 영수증을 검증하세요.',
+  firstRequestRunBtn: '첫 요청 실행',
   focusedProviderTitle: '{provider} 설정 중',
   focusedProviderSignInHint:
     '오른쪽에서 원클릭(또는 OpenRouter)으로 로그인하면 {provider} 키를 암호화 볼트에 저장할 수 있습니다.',

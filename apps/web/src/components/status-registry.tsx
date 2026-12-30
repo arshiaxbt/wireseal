@@ -300,7 +300,7 @@ export function StatusRegistry() {
         </div>
       </WorkspaceHeaderStrip>
       <ViewModeTabs
-        ariaLabel="Status and Observatory views"
+        ariaLabel={`${t.nav.status} / ${t.nav.observatory}`}
         items={[
           { href: localizePath('/status', locale), label: t.nav.status, active: true },
           { href: localizePath('/observatory', locale), label: t.nav.observatory, active: false },

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import * as React from 'react';
-import { useWireseal } from './app-providers';
+import { useWiresealTheme } from './app-providers';
 
 const VERT_SRC = `
 attribute vec2 a_pos;
@@ -88,7 +88,7 @@ export interface OpticalSilkCanvasProps {
  * - Graceful CSS fallback when WebGL is unavailable
  */
 export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasProps) {
-  const { theme } = useWireseal();
+  const { theme } = useWiresealTheme();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const themeRef = React.useRef(theme);
   const seedRef = React.useRef(seed);
@@ -196,9 +196,19 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     };
     syncSize();
 
+    let cachedRect: DOMRect | null = null;
+    const invalidateRect = () => {
+      cachedRect = null;
+    };
+    const measureRect = () => {
+      if (!cachedRect) cachedRect = canvas.getBoundingClientRect();
+      return cachedRect;
+    };
+
     const ro = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (entry) {
+        invalidateRect();
         syncSize(entry.contentRect.width, entry.contentRect.height);
         redrawStaticRef.current?.();
       }
@@ -215,11 +225,15 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
     let hovered = false;
     let curSeed = seedRef.current;
 
-    // Listen through overlay controls, but measure in strip coordinates only on input.
+    // Cache rect on pointerenter/resize/scroll so pointermove stays layout-free.
     const strip = canvas.parentElement ?? canvas;
+    const onPointerEnter = () => {
+      if (hidden || reduced || !inViewport) return;
+      cachedRect = canvas.getBoundingClientRect();
+    };
     const onPointerMove = (e: PointerEvent) => {
       if (hidden || reduced || !inViewport) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = measureRect();
       hovered =
         e.clientX >= rect.left &&
         e.clientX <= rect.right &&
@@ -317,9 +331,12 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
 
     const onContextLost = () => setFallback(true);
     canvas.addEventListener('webglcontextlost', onContextLost);
+    strip.addEventListener('pointerenter', onPointerEnter, { passive: true });
     strip.addEventListener('pointermove', onPointerMove, { passive: true });
     strip.addEventListener('pointerleave', onPointerLeave);
     strip.addEventListener('pointercancel', onPointerLeave);
+    window.addEventListener('scroll', invalidateRect, { passive: true });
+    window.addEventListener('resize', invalidateRect, { passive: true });
     document.addEventListener('visibilitychange', onVisChange);
     motionMq.addEventListener?.('change', onMotionChange);
     syncPlayback();
@@ -331,9 +348,12 @@ export function OpticalSilkCanvas({ seed = 1.1, className }: OpticalSilkCanvasPr
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       io?.disconnect();
       ro.disconnect();
+      strip.removeEventListener('pointerenter', onPointerEnter);
       strip.removeEventListener('pointermove', onPointerMove);
       strip.removeEventListener('pointerleave', onPointerLeave);
       strip.removeEventListener('pointercancel', onPointerLeave);
+      window.removeEventListener('scroll', invalidateRect);
+      window.removeEventListener('resize', invalidateRect);
       document.removeEventListener('visibilitychange', onVisChange);
       motionMq.removeEventListener?.('change', onMotionChange);
       gl.deleteBuffer(buf);

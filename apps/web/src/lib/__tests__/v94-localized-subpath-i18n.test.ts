@@ -302,11 +302,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       });
 
       const html = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: layoutEl,
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, layoutEl),
       );
 
       expect(html).toContain('lang="fa"');
@@ -329,9 +325,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       });
       // Wait for the dynamic frame and check the first HTML before any browser effects.
       const stream = await renderToReadableStream(
-        React.createElement(AppProviders, {
-          children: React.createElement(AppShell, { children: arLayout }),
-        }),
+        React.createElement(AppProviders, null, React.createElement(AppShell, null, arLayout)),
       );
       await stream.allReady;
       const arHtml = await new Response(stream).text();
@@ -352,18 +346,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
 
     it('keeps AppShellFrame links localized on /ar/models and treats /ar/chat as full-height chat route', () => {
       const arModelsShell = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: React.createElement(LocaleRouteProvider, {
-            locale: 'ar',
-            initialMessages: getServerMessages('ar'),
-            children: React.createElement(AppShellFrame, {
-              pathname: '/ar/models',
-              children: React.createElement('div', null, 'Catalog'),
-            }),
-          }),
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(LocaleRouteProvider, { locale: 'ar', initialMessages: getServerMessages('ar') }, React.createElement(AppShellFrame, { pathname: '/ar/models' }, React.createElement('div', null, 'Catalog')))),
       );
 
       expect(arModelsShell).toContain('href="/ar"');
@@ -379,18 +362,7 @@ describe('V94: 12-Language Subfolder Localized URLs & Complete Translation Parit
       expect(arModelsShell).toContain('Legal and security links');
 
       const arChatShell = renderToStaticMarkup(
-        React.createElement(AppProviders, {
-          modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-          providerCount: UPSTREAM_PROVIDER_IDS.length,
-          children: React.createElement(LocaleRouteProvider, {
-            locale: 'ar',
-            initialMessages: getServerMessages('ar'),
-            children: React.createElement(AppShellFrame, {
-              pathname: '/ar/chat',
-              children: React.createElement('div', null, 'Chat'),
-            }),
-          }),
-        }),
+        React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(LocaleRouteProvider, { locale: 'ar', initialMessages: getServerMessages('ar') }, React.createElement(AppShellFrame, { pathname: '/ar/chat' }, React.createElement('div', null, 'Chat')))),
       );
 
       expect(arChatShell).not.toContain('Legal and security links');

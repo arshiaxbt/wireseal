@@ -41,6 +41,7 @@ export const de: Messages = {
     tokensPerSecond: 't/s',
     copy: 'Kopieren',
     copied: 'Kopiert',
+    starOnGithub: 'Hilfreich? Gib Wireseal einen Stern auf GitHub.',
     close: 'Schließen',
     save: 'Speichern',
     delete: 'Löschen',
@@ -363,7 +364,7 @@ export const de: Messages = {
     refreshBalances: 'Live-Kontingent aktualisieren',
     zeroDollarPledgeBadge: '100 % echt wiederkehrend $0.00',
     zeroDollarNoticeBanner:
-      'Wireseal routet strikt über wiederkehrende $0.00-Tarife ohne Kreditkarte (Anbieter mit einmaligen Startguthaben sind ausgeschlossen). Verbinde dich per 1-Klick-OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter) oder über einen BYOK-Pool unten.',
+      'Nur dauerhaft kostenlose $0.00-Tarife ohne Karte — keine Startguthaben-Fallen. OAuth oder BYOK unten verbinden.',
     retiredLegacyTitle: 'Eingestellte Legacy-Keys',
     retiredLegacyHint:
       'Diese gespeicherten Keys gehören zu Anbietern, die im Rahmen unserer Richtlinie für echte wiederkehrende $0.00-Tarife entfernt wurden. Mit 1 Klick sauber löschen.',
@@ -673,6 +674,7 @@ export const de: Messages = {
       failoverModes: 'Failover-Modi',
       neverStopDesc: 'Auto-Router über kuratierte Flaggschiff-Modelle bei HTTP 402/429.',
       peerFailoverDesc: 'Versucht zuerst dein gewähltes Modell und wechselt bei 402/429 auf verfügbare Peer-Modelle.',
+      customComboDesc: 'Benutzerdefinierte Kette aus bis zu 8 Modellen, konfiguriert in',
       smokeTestLabel: 'Chat-Key-Funktionstest (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Base-URL',
@@ -897,7 +899,7 @@ export const de: Messages = {
       modelPlural: 'Modelle',
       noSignupZdrEmptyTitle: '0 aktive Routen erfüllen gleichzeitig „Ohne Konto“ und ZDR',
       noSignupZdrEmptyBody:
-        'Cloud-Pools ohne Registrierung (AI Horde, BlockRun, Kilo Gateway) protokollieren Prompts oder trainieren damit und bieten derzeit kein Zero Data Retention. ZDR bleibt AKTIV, damit Non-ZDR-Routen ausgeblendet bleiben.',
+        'Aktuelle Pools ohne Anmeldung (AI Horde, BlockRun, Kilo Gateway) bieten kein ZDR. ZDR bleibt AN.',
       relaxNoSignupBtn: '„Ohne Konto“ lockern',
       turnOffZdrBtn: 'ZDR deaktivieren',
       hiddenOfflineSingleTemplate:

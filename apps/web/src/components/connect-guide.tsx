@@ -2356,9 +2356,14 @@ export function ConnectGuide() {
     });
   }
 
-  React.useEffect(() => {
+  const testKey = `${apiBase}|${effectiveModelId}|${panel ?? ''}|${statelessProviderKey}|${testPrompt}|${userApiKey}`;
+  const [prevTestKey, setPrevTestKey] = React.useState(testKey);
+  if (prevTestKey !== testKey) {
+    setPrevTestKey(testKey);
     setTestResult(null);
     setTestingCall(false);
+  }
+  React.useEffect(() => {
     return () => {
       testController.current?.abort();
       testController.current = null;
@@ -3172,7 +3177,7 @@ export function ConnectGuide() {
               wireseal/combo/&lt;slug&gt;
             </div>
             <p className="mt-1 leading-relaxed text-muted-foreground">
-              Custom ordered chain of up to 8 models configured in{' '}
+              {t.extras.connect.customComboDesc}{' '}
               <Link
                 href={localizePath('/keys', locale)}
                 className="text-foreground underline underline-offset-4"

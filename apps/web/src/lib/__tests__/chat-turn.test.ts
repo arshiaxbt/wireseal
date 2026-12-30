@@ -10,10 +10,7 @@ import { getServerMessages } from '../i18n/server';
 
 function renderTurn(message: Partial<ChatMessage>, isStreaming = false) {
   return renderToStaticMarkup(
-    React.createElement(I18nProvider, {
-      initialLocale: 'fa',
-      initialMessages: getServerMessages('fa'),
-      children: React.createElement(ChatTurn, {
+    React.createElement(I18nProvider, { initialLocale: 'fa', initialMessages: getServerMessages('fa') }, React.createElement(ChatTurn, {
         message: {
           id: 'msg_1',
           threadId: 'thr_1',
@@ -24,8 +21,7 @@ function renderTurn(message: Partial<ChatMessage>, isStreaming = false) {
         },
         isStreaming,
         onInspectReceipt: async () => {},
-      }),
-    }),
+      })),
   );
 }
 

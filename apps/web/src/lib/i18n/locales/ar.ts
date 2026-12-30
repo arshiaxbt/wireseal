@@ -41,6 +41,7 @@ export const ar: Messages = {
     tokensPerSecond: 'توكن/ث',
     copy: 'نسخ',
     copied: 'تم النسخ',
+    starOnGithub: 'مفيد؟ امنح Wireseal نجمة على GitHub.',
     close: 'إغلاق',
     save: 'حفظ',
     delete: 'حذف',
@@ -362,7 +363,7 @@ export const ar: Messages = {
     refreshBalances: 'تحديث الحصة الحية',
     zeroDollarPledgeBadge: 'مجاني متجدد $0.00 بالكامل',
     zeroDollarNoticeBanner:
-      'يوجّه Wireseal حصراً عبر طبقات متجددة بتكلفة $0.00 ودون بطاقة (تُستبعد خدمات الرصيد الابتدائي المحدود). اتصل عبر OAuth بنقرة واحدة (OpenRouter, Kilo, BazaarLink, OrcaRouter) أو أي مجموعة BYOK بدون بطاقة أدناه.',
+      'فئات $0.00 متكررة بدون بطاقة فقط — بلا فخاخ أرصدة مؤقتة. اربط OAuth أو BYOK أدناه.',
     retiredLegacyTitle: 'مفاتيح قديمة مُتقاعدة',
     retiredLegacyHint:
       'تنتمي هذه المفاتيح المخزنة إلى مزودين أُحيلوا للتقاعد ضمن سياستنا المجانية المتجددة $0.00 بالكامل. يمكنك إزالتها بنقرة واحدة.',
@@ -672,6 +673,7 @@ export const ar: Messages = {
       neverStopDesc: 'توجيه تلقائي عبر النماذج الرائدة المختارة عند HTTP 402/429.',
       peerFailoverDesc:
         'يجرّب نموذجك المختار أولاً، ثم يبدّل تلقائياً عبر نماذج مكافئة مؤهلة عند 402/429.',
+      customComboDesc: 'سلسلة مرتبة مخصصة تصل إلى 8 نماذج يتم إعدادها في',
       smokeTestLabel: 'اختبار سريع لمفتاح المحادثة (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Base URL',
@@ -892,7 +894,7 @@ export const ar: Messages = {
       modelPlural: 'نماذج',
       noSignupZdrEmptyTitle: '0 مسارات حية تجمع بين «بدون تسجيل» وZDR في آن واحد',
       noSignupZdrEmptyBody:
-        'تقوم المجموعات السحابية بدون تسجيل (AI Horde, BlockRun, Kilo Gateway) حالياً بتسجيل المُحفِّزات أو التدريب عليها ولا توفر عدم الاحتفاظ بالبيانات. يبقى ZDR مفعَّلاً لإبقاء المسارات غير ZDR مخفية.',
+        'مجمعات عدم التسجيل الحالية (AI Horde وBlockRun وKilo Gateway) لا تدعم ZDR. يبقى ZDR مفعلاً.',
       relaxNoSignupBtn: 'إلغاء قيد بدون تسجيل',
       turnOffZdrBtn: 'إيقاف ZDR',
       hiddenOfflineSingleTemplate:

@@ -41,6 +41,7 @@ export const es: Messages = {
     tokensPerSecond: 'tok/s',
     copy: 'Copiar',
     copied: 'Copiado',
+    starOnGithub: '¿Útil? Dale una estrella a Wireseal en GitHub.',
     close: 'Cerrar',
     save: 'Guardar',
     delete: 'Eliminar',
@@ -367,7 +368,7 @@ export const es: Messages = {
     refreshBalances: 'Actualizar cuota en vivo',
     zeroDollarPledgeBadge: '100% $0.00 Recurrente',
     zeroDollarNoticeBanner:
-      'Wireseal enruta estrictamente proveedores $0.00 recurrentes (se retiraron los créditos iniciales finitos). Conecta con OAuth en 1 clic (OpenRouter, Kilo, BazaarLink, OrcaRouter) o cualquier pool sin tarjeta.',
+      'Solo niveles recurrentes de $0.00 sin tarjeta: sin créditos temporales. Conecta OAuth o BYOK abajo.',
     retiredLegacyTitle: 'Claves Heredadas Retiradas',
     retiredLegacyHint:
       'Estas claves almacenadas pertenecen a proveedores retirados bajo nuestra política 100% $0.00 recurrente. Elimínalas limpiamente en 1 clic.',
@@ -675,6 +676,7 @@ export const es: Messages = {
       failoverModes: 'Modos de failover',
       neverStopDesc: 'Enrutador automático entre modelos insignia curados ante HTTP 402/429.',
       peerFailoverDesc: 'Intenta primero tu modelo elegido y conmuta entre modelos equivalentes disponibles ante 402/429.',
+      customComboDesc: 'Cadena ordenada personalizada de hasta 8 modelos configurada en',
       smokeTestLabel: 'Prueba rápida de clave (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'URL Base',
@@ -900,7 +902,7 @@ export const es: Messages = {
       modelPlural: 'Modelos',
       noSignupZdrEmptyTitle: '0 rutas activas cumplen Sin Registro y ZDR a la vez',
       noSignupZdrEmptyBody:
-        'Los pools sin registro (AI Horde, BlockRun, Kilo Gateway) no ofrecen retención cero (ZDR). ZDR sigue activado para ocultar rutas no-ZDR.',
+        'Los pools sin registro actuales (AI Horde, BlockRun, Kilo Gateway) no ofrecen ZDR. ZDR sigue activado.',
       relaxNoSignupBtn: 'Quitar Sin Registro',
       turnOffZdrBtn: 'Desactivar ZDR',
       hiddenOfflineSingleTemplate:

@@ -554,8 +554,13 @@ html[dir="rtl"] .bar-fill-scale {
   );
   transform: translate3d(var(--mx, -200px), var(--my, -200px), 0);
   opacity: 0;
-  will-change: transform, opacity;
   transition: opacity 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .precision-row-header:hover::after {
+    will-change: transform, opacity;
+  }
 }
 
 [data-theme="light"] .precision-row-header::after {

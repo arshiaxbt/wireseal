@@ -15,7 +15,7 @@ export function ServerDirectoryProvider({
   children,
 }: {
   readonly slimDirectory?: SlimWiresealDirectoryPayload;
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
 }) {
   return <DirectoryProvider slimDirectory={slimDirectory}>{children}</DirectoryProvider>;
 }

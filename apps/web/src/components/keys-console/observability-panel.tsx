@@ -65,7 +65,9 @@ export function ObservabilityPanel({
 
   const userToggledRef = React.useRef(false);
   const authHeadersRef = React.useRef(authHeaders);
-  authHeadersRef.current = authHeaders;
+  React.useEffect(() => {
+    authHeadersRef.current = authHeaders;
+  }, [authHeaders]);
 
   const load = React.useCallback(
     async (signal?: AbortSignal) => {
@@ -99,9 +101,35 @@ export function ObservabilityPanel({
   React.useEffect(() => {
     if (!signedIn) return;
     const controller = new AbortController();
-    void load(controller.signal);
+    const { signal } = controller;
+    void (async () => {
+      setLoading(true);
+      try {
+        const res = await fetch('/api/observability', {
+          cache: 'no-store',
+          headers: authHeadersRef.current ? authHeadersRef.current() : undefined,
+          signal,
+        });
+        if (res.ok) {
+          const json = (await res.json()) as { configs?: ObsConfigItem[] };
+          const nextConfigs = json.configs ?? [];
+          if (!signal.aborted) {
+            setConfigs(nextConfigs);
+            if (nextConfigs.length > 0 && !userToggledRef.current) {
+              setOpen(true);
+            }
+          }
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      } finally {
+        if (!signal.aborted) {
+          setLoading(false);
+        }
+      }
+    })();
     return () => controller.abort();
-  }, [signedIn, load]);
+  }, [signedIn]);
 
   if (!signedIn) return null;
 

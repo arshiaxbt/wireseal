@@ -284,7 +284,12 @@ export function ObservatoryView({
   }
   const [query, setQuery] = React.useState('');
 
-  const [revision, refresh] = React.useReducer((n: number) => n + 1, 0);
+  const [revision, bumpRevision] = React.useReducer((n: number) => n + 1, 0);
+  const refresh = React.useCallback(() => {
+    setLoading(true);
+    setFailed(false);
+    bumpRevision();
+  }, []);
   const lastGenerated = React.useRef(initialData ? Date.parse(initialData.generated_at) : -Infinity);
   React.useEffect(() => {
     // Only the explicit offline build suppresses the initial retry. A transient
@@ -292,8 +297,6 @@ export function ObservatoryView({
     if ((initialData || offlineDemo) && revision === 0) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setLoading(true);
-    setFailed(false);
     const timeout = setTimeout(() => {
       controller.abort();
       setLoading(false);

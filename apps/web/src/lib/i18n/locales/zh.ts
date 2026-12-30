@@ -41,6 +41,7 @@ export const zh: Messages = {
     tokensPerSecond: '词元/秒',
     copy: '复制',
     copied: '已复制',
+    starOnGithub: '有帮助？在 GitHub 上为 Wireseal 点星。',
     close: '关闭',
     save: '保存',
     delete: '删除',
@@ -359,7 +360,7 @@ export const zh: Messages = {
     refreshBalances: '刷新实时额度',
     zeroDollarPledgeBadge: '100% 真正 $0.00 循环免费',
     zeroDollarNoticeBanner:
-      'Wireseal 仅接入真正 $0.00 循环免费额度（已下线一次性额度供应商）。请使用下方一键 OAuth（OpenRouter、Kilo、BazaarLink、OrcaRouter）或任意免卡免费池。',
+      '仅限长期 $0.00 免绑卡免费额度——无一次性试用陷阱。可在下方连接 OAuth 或免绑卡 BYOK。',
     retiredLegacyTitle: '已下线历史密钥',
     retiredLegacyHint:
       '以下已保存的密钥属于在 100% 循环免费升级中退役的供应商，可一键安全清理。',
@@ -664,6 +665,7 @@ export const zh: Messages = {
       failoverModes: '故障转移模式',
       neverStopDesc: '在 HTTP 402/429 时跨精选旗舰模型自动路由。',
       peerFailoverDesc: '优先调用你选择的模型，遇到 402/429 时依次回退至符合条件的同级模型。',
+      customComboDesc: '最多 8 个模型的自定义有序链路，配置于',
       smokeTestLabel: '对话密钥连通测试 (POST /v1/chat/completions)：',
       protocolPill: 'OpenAI · Anthropic · MCP · SDKs',
       baseUrlLabel: 'Base URL',
@@ -879,7 +881,7 @@ export const zh: Messages = {
       modelPlural: '个模型',
       noSignupZdrEmptyTitle: '暂无同时满足“免注册”和“ZDR”的在线路由',
       noSignupZdrEmptyBody:
-        '免注册远程云池（AI Horde、BlockRun、Kilo Gateway）不提供零数据留存 (ZDR)。已保持 ZDR 开启以继续屏蔽非 ZDR 路由。',
+        '当前免注册池（AI Horde、BlockRun、Kilo Gateway）不提供零数据保留。ZDR 保持开启。',
       relaxNoSignupBtn: '放宽免注册筛选',
       turnOffZdrBtn: '关闭 ZDR',
       hiddenOfflineSingleTemplate: '有 {count} 个离线或已摘除的模型匹配当前搜索，已被实时可用性筛选隐藏。',

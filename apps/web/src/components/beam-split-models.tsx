@@ -285,6 +285,7 @@ export function BeamSplitModels() {
     nowMs: quotaNowMs,
   } = useAccountQuotas({
     offlineProviders: directory.offlineProviders,
+    tickMode: 'expiry',
   });
 
   const renderRouteQuotaLine = (route: RouteQuotaDetail) => {
@@ -420,16 +421,14 @@ export function BeamSplitModels() {
   const [expandedId, setExpandedId] = React.useState<string | null>(null);
 
   // If live availability removes the initially expanded offline model, shift cleanly to the live flagship
-  React.useEffect(() => {
-    if (showOffline || !expandedId) return;
-    if (isMediaTab(category)) return;
+  if (!showOffline && expandedId && !isMediaTab(category)) {
     const isStillLive =
       allModels.some((e) => e.model.id === expandedId) ||
       liveMediaModels.some((m) => m.id === expandedId);
     if (!isStillLive && defaultModelId) {
       setExpandedId(defaultModelId);
     }
-  }, [allModels, category, defaultModelId, expandedId, liveMediaModels, showOffline]);
+  }
   const [collapsedBrands, setCollapsedBrands] = React.useState<Record<string, boolean>>({});
   const [expandedBrandMore, setExpandedBrandMore] = React.useState<Record<string, boolean>>({});
   const [codeOpenFor, setCodeOpenFor] = React.useState<string | null>(null);
@@ -481,13 +480,8 @@ export function BeamSplitModels() {
     [isRtl],
   );
 
-  React.useEffect(() => {
-    if (compareOpen) setCompareEverOpened(true);
-  }, [compareOpen]);
-
-  React.useEffect(() => {
-    if (chainOpen) setChainEverOpened(true);
-  }, [chainOpen]);
+  if (compareOpen && !compareEverOpened) setCompareEverOpened(true);
+  if (chainOpen && !chainEverOpened) setChainEverOpened(true);
 
   const openChainBuilder = React.useCallback((seedIds: readonly string[]) => {
     setChainSeedIds([...seedIds]);
@@ -516,125 +510,132 @@ export function BeamSplitModels() {
   // Hydrate `?tab=...&q=...&zdr=1&access=...&ready=1&sort=...&offline=1&model=...&compare=a,b,c` safely on mount
   React.useEffect(() => {
     if (typeof window === 'undefined' || urlHydratedRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get('tab')?.trim() as CategoryFilter | null;
-    const qParam = params.get('q');
-    const zdrParam = params.get('zdr')?.trim().toLowerCase();
-    const accessParam = params.get('access')?.trim();
-    const readyParam = params.get('ready')?.trim().toLowerCase();
-    const sortParam = params.get('sort')?.trim();
-    const dirParam = params.get('dir')?.trim();
-    const offlineParam = params.get('offline')?.trim().toLowerCase();
-    const modelParam = params.get('model')?.trim();
-    const compareParam = params.get('compare')?.trim();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || urlHydratedRef.current) return;
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab')?.trim() as CategoryFilter | null;
+      const qParam = params.get('q');
+      const zdrParam = params.get('zdr')?.trim().toLowerCase();
+      const accessParam = params.get('access')?.trim();
+      const readyParam = params.get('ready')?.trim().toLowerCase();
+      const sortParam = params.get('sort')?.trim();
+      const dirParam = params.get('dir')?.trim();
+      const offlineParam = params.get('offline')?.trim().toLowerCase();
+      const modelParam = params.get('model')?.trim();
+      const compareParam = params.get('compare')?.trim();
 
-    if (tabParam && VALID_TAB_PARAMS.has(tabParam)) {
-      hasUrlSyncIntentRef.current = true;
-      setCategory(tabParam as CategoryFilter);
-      setSortKey(null);
-    }
-
-    if (qParam !== null && qParam.length > 0) {
-      hasUrlSyncIntentRef.current = true;
-      setSearchQuery(qParam);
-    }
-
-    if (zdrParam === '1' || zdrParam === 'true') {
-      hasUrlSyncIntentRef.current = true;
-      setZdrOnly(true);
-    }
-
-    if (accessParam === 'no-signup' || accessParam === 'oauth' || accessParam === 'api-key') {
-      hasUrlSyncIntentRef.current = true;
-      setAccessFilter(accessParam);
-    }
-
-    if (readyParam === '1' || readyParam === 'true') {
-      hasUrlSyncIntentRef.current = true;
-      setReadyNowOnly(true);
-    }
-
-    if (
-      sortParam === 'name' ||
-      sortParam === 'pools' ||
-      sortParam === 'context' ||
-      sortParam === 'speed'
-    ) {
-      hasUrlSyncIntentRef.current = true;
-      setSortKey(sortParam);
-      if (dirParam === 'asc' || dirParam === 'desc') {
-        setSortDir(dirParam);
-      } else {
-        setSortDir(sortParam === 'name' ? 'asc' : 'desc');
-      }
-    }
-
-    if (offlineParam === '1' || offlineParam === 'true') {
-      hasUrlSyncIntentRef.current = true;
-      setShowOffline(true);
-    }
-
-    if (modelParam) {
-      const matched = directory.models.find((m) => m.model.id === modelParam);
-      if (matched) {
+      if (tabParam && VALID_TAB_PARAMS.has(tabParam)) {
         hasUrlSyncIntentRef.current = true;
-        setActiveModelId(matched.model.id);
-        setExpandedId(matched.model.id);
-        if (matched.liveAvailable === false) {
-          setShowOffline(true);
+        setCategory(tabParam as CategoryFilter);
+        setSortKey(null);
+      }
+
+      if (qParam !== null && qParam.length > 0) {
+        hasUrlSyncIntentRef.current = true;
+        setSearchQuery(qParam);
+      }
+
+      if (zdrParam === '1' || zdrParam === 'true') {
+        hasUrlSyncIntentRef.current = true;
+        setZdrOnly(true);
+      }
+
+      if (accessParam === 'no-signup' || accessParam === 'oauth' || accessParam === 'api-key') {
+        hasUrlSyncIntentRef.current = true;
+        setAccessFilter(accessParam);
+      }
+
+      if (readyParam === '1' || readyParam === 'true') {
+        hasUrlSyncIntentRef.current = true;
+        setReadyNowOnly(true);
+      }
+
+      if (
+        sortParam === 'name' ||
+        sortParam === 'pools' ||
+        sortParam === 'context' ||
+        sortParam === 'speed'
+      ) {
+        hasUrlSyncIntentRef.current = true;
+        setSortKey(sortParam);
+        if (dirParam === 'asc' || dirParam === 'desc') {
+          setSortDir(dirParam);
+        } else {
+          setSortDir(sortParam === 'name' ? 'asc' : 'desc');
         }
-        if (isNicheLlmEntry(matched)) {
-          setShowAllModels(true);
-        }
-        if (SECONDARY_MODEL_IDS.has(matched.model.id)) {
-          const bk = getModelBrandKey(matched.model);
-          setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
-        }
-      } else {
-        const matchedMedia = MEDIA_MODELS.find((m) => m.id === modelParam);
-        if (matchedMedia) {
+      }
+
+      if (offlineParam === '1' || offlineParam === 'true') {
+        hasUrlSyncIntentRef.current = true;
+        setShowOffline(true);
+      }
+
+      if (modelParam) {
+        const matched = directory.models.find((m) => m.model.id === modelParam);
+        if (matched) {
           hasUrlSyncIntentRef.current = true;
-          setCategory(matchedMedia.tabGroup);
-          setSortKey(null);
-          setExpandedId(matchedMedia.id);
-          setCodeOpenFor(null);
-          if (SECONDARY_MEDIA_MODEL_IDS.has(matchedMedia.id)) {
-            const mediaBrand = getModelBrandKey(matchedMedia.id);
-            setExpandedBrandMore((prev) => ({
-              ...prev,
-              [`media:${matchedMedia.tabGroup}:${mediaBrand}`]: true,
-            }));
-          }
-          if (
-            !evaluateMediaModelAvailability(matchedMedia, {
-              offlineProviders: offlineProviderSet,
-            }).liveAvailable
-          ) {
+          setActiveModelId(matched.model.id);
+          setExpandedId(matched.model.id);
+          if (matched.liveAvailable === false) {
             setShowOffline(true);
           }
-          revealMediaRow(matchedMedia.id);
+          if (isNicheLlmEntry(matched)) {
+            setShowAllModels(true);
+          }
+          if (SECONDARY_MODEL_IDS.has(matched.model.id)) {
+            const bk = getModelBrandKey(matched.model);
+            setExpandedBrandMore((prev) => ({ ...prev, [bk]: true }));
+          }
+        } else {
+          const matchedMedia = MEDIA_MODELS.find((m) => m.id === modelParam);
+          if (matchedMedia) {
+            hasUrlSyncIntentRef.current = true;
+            setCategory(matchedMedia.tabGroup);
+            setSortKey(null);
+            setExpandedId(matchedMedia.id);
+            setCodeOpenFor(null);
+            if (SECONDARY_MEDIA_MODEL_IDS.has(matchedMedia.id)) {
+              const mediaBrand = getModelBrandKey(matchedMedia.id);
+              setExpandedBrandMore((prev) => ({
+                ...prev,
+                [`media:${matchedMedia.tabGroup}:${mediaBrand}`]: true,
+              }));
+            }
+            if (
+              !evaluateMediaModelAvailability(matchedMedia, {
+                offlineProviders: offlineProviderSet,
+              }).liveAvailable
+            ) {
+              setShowOffline(true);
+            }
+            revealMediaRow(matchedMedia.id);
+          }
         }
       }
-    }
 
-    if (compareParam) {
-      const validIds: string[] = [];
-      for (const rawId of compareParam.split(',')) {
-        const clean = rawId.trim();
-        if (!clean || validIds.includes(clean)) continue;
-        if (directory.models.some((m) => m.model.id === clean)) {
-          validIds.push(clean);
-          if (validIds.length >= MAX_PINNED) break;
+      if (compareParam) {
+        const validIds: string[] = [];
+        for (const rawId of compareParam.split(',')) {
+          const clean = rawId.trim();
+          if (!clean || validIds.includes(clean)) continue;
+          if (directory.models.some((m) => m.model.id === clean)) {
+            validIds.push(clean);
+            if (validIds.length >= MAX_PINNED) break;
+          }
+        }
+        if (validIds.length > 0) {
+          hasUrlSyncIntentRef.current = true;
+          setPinnedIds(validIds);
+          setCompareOpen(true);
         }
       }
-      if (validIds.length > 0) {
-        hasUrlSyncIntentRef.current = true;
-        setPinnedIds(validIds);
-        setCompareOpen(true);
-      }
-    }
 
-    urlHydratedRef.current = true;
+      urlHydratedRef.current = true;
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [
     allModels,
     directory.models,

@@ -20,14 +20,7 @@ import { ModalityHubPage, MULTIMODAL_HUB_CONFIGS } from '@/app/free/modality-hub
 describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declutter', () => {
   it('keeps identical 5-item primary rail, highlights Verify on /kyoto and Status on /observatory, and keeps footer intact', () => {
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(AppShellFrame, {
-          pathname: '/guides/free-claude-code-api',
-          children: React.createElement('div', null, 'Guide Content'),
-        }),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname: '/guides/free-claude-code-api' }, React.createElement('div', null, 'Guide Content'))),
     );
 
     expect(html).toContain('data-nav-more="true"');
@@ -42,26 +35,12 @@ describe('V93: More Navigation Menu, 1-Command CLI Guides & Secondary Page Declu
 
     // /kyoto highlights Verify in main rail; /observatory highlights bottom Status
     const kyotoHtml = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(AppShellFrame, {
-          pathname: '/kyoto',
-          children: React.createElement('div', null, 'Kyoto'),
-        }),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname: '/kyoto' }, React.createElement('div', null, 'Kyoto'))),
     );
     expect(kyotoHtml).toMatch(/aria-current="page"[^>]*aria-label="Verify"/);
 
     const obsHtml = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(AppShellFrame, {
-          pathname: '/observatory',
-          children: React.createElement('div', null, 'Observatory'),
-        }),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(AppShellFrame, { pathname: '/observatory' }, React.createElement('div', null, 'Observatory'))),
     );
     expect(obsHtml).toMatch(/aria-current="page"[^>]*aria-label="Live Status"/);
 

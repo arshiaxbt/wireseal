@@ -177,9 +177,9 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
   const [error, setError] = React.useState<string | null>(null);
   const { copiedKey: copiedTemplateId, copy } = useClipboardFeedback();
   const slugManuallyEditedRef = React.useRef(false);
-  const hydratedComboParamRef = React.useRef<string | null>(null);
+  const [hydratedComboParam, setHydratedComboParam] = React.useState<string | null>(null);
 
-  const loadCombos = React.useCallback(async () => {
+  async function loadCombos() {
     setLoading(true);
     try {
       const res = await fetch('/api/combos', { headers: authHeaders() });
@@ -192,27 +192,45 @@ export function ComboBuilder({ authHeaders }: ComboBuilderProps) {
     } finally {
       setLoading(false);
     }
+  }
+
+  React.useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/combos', { headers: authHeaders() })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { combos?: UserRoutingPreset[] };
+        if (!cancelled && Array.isArray(data.combos)) {
+          setCombos(data.combos);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [authHeaders]);
 
-  React.useEffect(() => {
-    void loadCombos();
-  }, [loadCombos]);
-
   // Hydrate `?combo=<base64url>` shared template when arriving from /connect
-  React.useEffect(() => {
-    if (!comboQueryParam || hydratedComboParamRef.current === comboQueryParam) return;
+  if (comboQueryParam && hydratedComboParam !== comboQueryParam) {
     const decoded = decodeComboQueryParam(comboQueryParam);
-    if (!decoded) return;
-    hydratedComboParamRef.current = comboQueryParam;
-    slugManuallyEditedRef.current = true;
-    setEditingId(null);
-    setName(decoded.name);
-    setSlug(decoded.slug);
-    setZdrOnly(decoded.zdrOnly);
-    setSteps(decoded.steps.map((s) => makeEditorStep(s)));
-    setError(null);
-    setEditorOpen(true);
-  }, [comboQueryParam, makeEditorStep]);
+    setHydratedComboParam(comboQueryParam);
+    if (decoded) {
+      setEditingId(null);
+      setName(decoded.name);
+      setSlug(decoded.slug);
+      setZdrOnly(decoded.zdrOnly);
+      setSteps(decoded.steps.map((s, idx) => ({ ...s, _uid: `combo-${idx}-${s.modelId}` })));
+      setError(null);
+      setEditorOpen(true);
+    }
+  }
+  React.useEffect(() => {
+    if (comboQueryParam && hydratedComboParam === comboQueryParam) {
+      slugManuallyEditedRef.current = true;
+    }
+  }, [comboQueryParam, hydratedComboParam]);
 
   function openNewEditor() {
     slugManuallyEditedRef.current = false;

@@ -335,7 +335,14 @@ export const RU_KEYS_UI: KeysUiStrings = {
   multiKeyRotation: 'Ротация ключей ({count} {unit})',
   cfTokenPlaceholder: 'API-токен Cloudflare (или accountId:apiToken)',
   coarenaPreSelectWarning:
-    'Предупреждение о лицензировании данных (Не-ZDR): CoArena логирует и лицензирует промпты для обучения. Не отправляйте секреты · Автоблокировка в :zdr · Для отказа просто не подключайте.',
+    'Без ZDR: CoArena логирует и лицензирует запросы для обучения. Без секретов · блокируется в :zdr.',
+  firstRequestConnected: 'Подключено. ✓',
+  firstRequestReceiptVerified: '✓ Подпись квитанции подтверждена',
+  firstRequestConnectApp: 'Подключить приложение',
+  firstRequestViewProof: 'Посмотреть доказательство',
+  firstRequestRunning: 'Быстрая проверка с вашим ключом...',
+  firstRequestHint: 'Отправьте быструю проверку с новым ключом, чтобы подтвердить маршрутизацию и подписанную квитанцию.',
+  firstRequestRunBtn: 'Выполнить первый запрос',
   focusedProviderTitle: 'Настройка {provider}',
   focusedProviderSignInHint:
     'Войдите в 1 клик справа (или через OpenRouter), чтобы сохранить ключ {provider} в зашифрованном хранилище.',

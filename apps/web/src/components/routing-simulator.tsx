@@ -47,11 +47,13 @@ export function RoutingSimulator({ entry, compact = false, className }: RoutingS
 
   const [primaryTripped, setPrimaryTripped] = React.useState(false);
   const [simZdrOnly, setSimZdrOnly] = React.useState(false);
+  const [prevModelId, setPrevModelId] = React.useState(entry.model.id);
 
   // Reset simulation cleanly when inspected model changes
-  React.useEffect(() => {
+  if (prevModelId !== entry.model.id) {
+    setPrevModelId(entry.model.id);
     setPrimaryTripped(false);
-  }, [entry.model.id]);
+  }
 
   const nodes = React.useMemo(() => deriveRouteNodes(entry), [entry]);
 

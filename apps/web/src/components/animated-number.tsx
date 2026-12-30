@@ -20,9 +20,11 @@ export function AnimatedNumber({ value, format, className }: AnimatedNumberProps
   const reduceMotion = useReducedMotion();
   const ref = React.useRef<HTMLSpanElement | null>(null);
   const formatRef = React.useRef(format);
-  formatRef.current = format;
+  React.useLayoutEffect(() => {
+    formatRef.current = format;
+  }, [format]);
 
-  const initial = React.useRef(value);
+  const [initialValue] = React.useState(value);
   const motionValue = useMotionValue(value);
   const spring = useSpring(motionValue, {
     stiffness: 260,
@@ -60,7 +62,7 @@ export function AnimatedNumber({ value, format, className }: AnimatedNumberProps
 
   return (
     <span ref={ref} dir="ltr" className={className}>
-      {formatValue(reduceMotion ? value : initial.current)}
+      {format ? format(reduceMotion ? value : initialValue) : String(Math.round(reduceMotion ? value : initialValue))}
     </span>
   );
 }

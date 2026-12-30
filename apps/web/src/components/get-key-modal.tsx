@@ -117,9 +117,10 @@ function GetKeyModalDialog({
     (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
   );
 
-  React.useEffect(() => {
-    if (previousOwner.current && owner !== previousOwner.current) setLastMintedKey(null);
-    previousOwner.current = owner;
+  const modalResetKey = `${entry.model.id}|${owner ?? ''}`;
+  const [prevModalResetKey, setPrevModalResetKey] = React.useState(modalResetKey);
+  if (prevModalResetKey !== modalResetKey) {
+    setPrevModalResetKey(modalResetKey);
     setMintedKey(null);
     setCreating(false);
     setMintIntent(false);
@@ -129,6 +130,11 @@ function GetKeyModalDialog({
     setCredentials([]);
     setDisabledZeroSignupPools([]);
     setLoadingKeys(Boolean(owner));
+  }
+
+  React.useEffect(() => {
+    if (previousOwner.current && owner !== previousOwner.current) setLastMintedKey(null);
+    previousOwner.current = owner;
     if (!owner) return;
 
     const controller = new AbortController();
@@ -212,11 +218,11 @@ function GetKeyModalDialog({
     locale,
   );
 
+  const [mountNowMs] = React.useState<number>(() => Date.now());
   const activeVaultProviders = React.useMemo(() => {
-    const nowMs = Date.now();
     const set = new Set<string>();
     for (const c of credentials) {
-      if (c.expiresAt && Date.parse(c.expiresAt) <= nowMs) continue;
+      if (c.expiresAt && Date.parse(c.expiresAt) <= mountNowMs) continue;
       set.add(c.provider);
     }
     if (!zdrOnly) {
@@ -228,7 +234,7 @@ function GetKeyModalDialog({
       }
     }
     return set;
-  }, [credentials, disabledZeroSignupPools, zdrOnly]);
+  }, [credentials, disabledZeroSignupPools, mountNowMs, zdrOnly]);
 
   const connectedModelRoutes = React.useMemo(
     () =>

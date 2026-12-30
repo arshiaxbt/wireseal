@@ -41,6 +41,7 @@ export const tr: Messages = {
     tokensPerSecond: 'tok/sn',
     copy: 'Kopyala',
     copied: 'Kopyalandı',
+    starOnGithub: 'Faydalı mı? GitHub’da Wireseal’e yıldız verin.',
     close: 'Kapat',
     save: 'Kaydet',
     delete: 'Sil',
@@ -362,7 +363,7 @@ export const tr: Messages = {
     refreshBalances: 'Canlı kotayı yenile',
     zeroDollarPledgeBadge: '%100 Gerçekten $0.00 Yenilenen',
     zeroDollarNoticeBanner:
-      'Wireseal yalnızca kartsız yenilenen $0.00 katmanları üzerinden yönlendirir (sınırlı başlangıç kredili sağlayıcılar hariçtir). Tek Tık OAuth (OpenRouter, Kilo, BazaarLink, OrcaRouter) veya aşağıdaki kartsız BYOK havuzlarıyla bağlanın.',
+      'Yalnızca kartsız düzenli $0.00 katmanları — geçici kredi tuzağı yok. Aşağıdan OAuth veya BYOK bağlayın.',
     retiredLegacyTitle: 'Kullanımdan Kalkan Eski Anahtarlar',
     retiredLegacyHint:
       'Bu kayıtlı anahtarlar, %100 gerçekten $0.00 yenilenen politikamız kapsamında emekliye ayrılan sağlayıcılara aittir. Tek tıkla temizleyebilirsiniz.',
@@ -673,6 +674,7 @@ export const tr: Messages = {
       neverStopDesc: 'HTTP 402/429 durumunda seçili amiral gemisi modeller arasında otomatik yönlendirme.',
       peerFailoverDesc:
         'Önce seçtiğiniz modeli dener, 402/429 durumunda uygun eşdeğer modellere otomatik geçer.',
+      customComboDesc: 'En fazla 8 modelden oluşan özel sıralı zincir; yapılandırma:',
       smokeTestLabel: 'Sohbet Anahtarı Duman Testi (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDK’lar',
       baseUrlLabel: 'Base URL',
@@ -897,7 +899,7 @@ export const tr: Messages = {
       modelPlural: 'Model',
       noSignupZdrEmptyTitle: 'Aynı anda hem Kayıtsız hem ZDR koşulunu sağlayan 0 canlı rota var',
       noSignupZdrEmptyBody:
-        'Kayıtsız bulut havuzları (AI Horde, BlockRun, Kilo Gateway) şu anda istemleri kaydeder veya eğitimde kullanır ve Sıfır Veri Saklama sunmaz. ZDR dışı rotaların gizli kalması için ZDR AÇIK tutuluyor.',
+        'Mevcut kayıtsız havuzlar (AI Horde, BlockRun, Kilo Gateway) ZDR sunmuyor. ZDR AÇIK kalır.',
       relaxNoSignupBtn: 'Kayıtsız filtresini kaldır',
       turnOffZdrBtn: 'ZDR’yi kapat',
       hiddenOfflineSingleTemplate:

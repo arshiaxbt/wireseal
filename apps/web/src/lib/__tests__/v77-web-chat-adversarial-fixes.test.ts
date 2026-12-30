@@ -140,15 +140,11 @@ describe('V7.7 Adversarial Cross-Review Fixes (B1, B3, B4-web, B5, B6, B7, B10, 
       };
 
       const html = renderToStaticMarkup(
-        React.createElement(I18nProvider, {
-          initialLocale: 'en',
-          initialMessages: getServerMessages('en'),
-          children: React.createElement(ChatTurn, {
+        React.createElement(I18nProvider, { initialLocale: 'en', initialMessages: getServerMessages('en') }, React.createElement(ChatTurn, {
             message: assistantMsg,
             githubRepoUrl: 'https://github.com/arshiaxbt/wireseal',
             onInspectReceipt: async () => undefined,
-          }),
-        }),
+          })),
       );
 
       expect(html).toContain('href="http://archive.example.org/rfc"');

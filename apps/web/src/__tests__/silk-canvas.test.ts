@@ -5,7 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { OpticalSilkCanvas } from '@/components/optical-silk-canvas';
 import { componentProbe } from './component-probe';
 
-vi.mock('@/components/app-providers', () => ({ useWireseal: () => ({ theme: 'dark' }) }));
+vi.mock('@/components/app-providers', () => ({
+  useWireseal: () => ({ theme: 'dark' }),
+  useWiresealTheme: () => ({ theme: 'dark' }),
+}));
 
 let probe: ReturnType<typeof componentProbe> | undefined;
 afterEach(async () => {

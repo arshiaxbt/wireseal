@@ -70,12 +70,14 @@ export function CommandPalette({ onPresenceChange }: OverlayProps = {}) {
 
   useDialogFocusTrap(dialogRef, paletteOpen, { initialFocusRef: inputRef });
 
-  React.useEffect(() => {
+  const [prevPaletteOpen, setPrevPaletteOpen] = React.useState(paletteOpen);
+  if (prevPaletteOpen !== paletteOpen) {
+    setPrevPaletteOpen(paletteOpen);
     if (paletteOpen) {
       setQuery('');
       setSelectedIndex(0);
     }
-  }, [paletteOpen]);
+  }
 
   React.useEffect(() => {
     if (!paletteOpen) return;
@@ -423,16 +425,11 @@ export function CommandPalette({ onPresenceChange }: OverlayProps = {}) {
     return groups;
   }, [filtered]);
 
-  React.useEffect(() => {
+  const [prevDeferredQuery, setPrevDeferredQuery] = React.useState(deferredQuery);
+  if (prevDeferredQuery !== deferredQuery) {
+    setPrevDeferredQuery(deferredQuery);
     setSelectedIndex(0);
-  }, [deferredQuery]);
-
-  React.useEffect(() => {
-    setSelectedIndex((prev) => {
-      if (filtered.length === 0) return 0;
-      return prev >= filtered.length ? filtered.length - 1 : prev;
-    });
-  }, [filtered.length]);
+  }
 
   function executeItem(item: PaletteAction | undefined) {
     if (!item) return;

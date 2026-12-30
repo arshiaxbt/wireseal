@@ -121,11 +121,7 @@ describe('WIRESEAL-F: LandingLusionFlow Canvas 2D capability guards', () => {
 
   it('renders LandingLusionFlow with all 4 chapters and hero CTAs visible without canvas', () => {
     const html = renderToStaticMarkup(
-      React.createElement(AppProviders, {
-        modelCount: ALL_MODELS.length + MEDIA_MODELS.length,
-        providerCount: UPSTREAM_PROVIDER_IDS.length,
-        children: React.createElement(HomePage),
-      }),
+      React.createElement(AppProviders, { modelCount: ALL_MODELS.length + MEDIA_MODELS.length, providerCount: UPSTREAM_PROVIDER_IDS.length }, React.createElement(HomePage)),
     );
 
     expect(html).toContain('id="chapter-1"');

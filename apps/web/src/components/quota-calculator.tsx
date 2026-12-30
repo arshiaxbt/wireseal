@@ -124,7 +124,10 @@ export function QuotaCalculator({
   const hydratedRef = React.useRef(false);
 
   React.useEffect(() => {
-    if (!hydratedRef.current && connectedProviders && connectedProviders.length > 0) {
+    if (!connectedProviders || connectedProviders.length === 0) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || hydratedRef.current) return;
       const valid = connectedProviders.filter(
         (id): id is UpstreamProviderId =>
           (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) && activeProviderIdSet.has(id),
@@ -132,36 +135,46 @@ export function QuotaCalculator({
       if (valid.length > 0) {
         setSelectedProviders(Array.from(new Set(valid)));
       }
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [connectedProviders, activeProviderIdSet]);
 
   // Hydrate `?calc=openrouter,groq&keys=2&preset=claude-code`
   React.useEffect(() => {
-    if (typeof window === 'undefined' || hydratedRef.current) return;
-    const params = new URLSearchParams(window.location.search);
-    const calcParam = params.get('calc')?.trim();
-    if (calcParam !== undefined) {
-      const parsed = calcParam
-        .split(',')
-        .map((s) => s.trim())
-        .filter(
-          (id): id is UpstreamProviderId =>
-            (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
-            activeProviderIdSet.has(id),
-        );
-      if (parsed.length > 0 || calcParam === '') {
-        setSelectedProviders(Array.from(new Set(parsed)));
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled || hydratedRef.current) return;
+      const params = new URLSearchParams(window.location.search);
+      const calcParam = params.get('calc')?.trim();
+      if (calcParam !== undefined) {
+        const parsed = calcParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter(
+            (id): id is UpstreamProviderId =>
+              (UPSTREAM_PROVIDER_IDS as readonly string[]).includes(id) &&
+              activeProviderIdSet.has(id),
+          );
+        if (parsed.length > 0 || calcParam === '') {
+          setSelectedProviders(Array.from(new Set(parsed)));
+        }
+        const keysParam = Number(params.get('keys'));
+        if (Number.isInteger(keysParam) && keysParam >= 1 && keysParam <= 3) {
+          setKeysPerProvider(keysParam);
+        }
+        const pParam = params.get('preset')?.trim() as WorkloadPresetId | undefined;
+        if (pParam && WORKLOAD_PRESETS.some((p) => p.id === pParam)) {
+          setPresetId(pParam);
+        }
+        hydratedRef.current = true;
       }
-      const keysParam = Number(params.get('keys'));
-      if (Number.isInteger(keysParam) && keysParam >= 1 && keysParam <= 3) {
-        setKeysPerProvider(keysParam);
-      }
-      const pParam = params.get('preset')?.trim() as WorkloadPresetId | undefined;
-      if (pParam && WORKLOAD_PRESETS.some((p) => p.id === pParam)) {
-        setPresetId(pParam);
-      }
-      hydratedRef.current = true;
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [activeProviderIdSet]);
 
   const toggleProvider = (id: UpstreamProviderId) => {

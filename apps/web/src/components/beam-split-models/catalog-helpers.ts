@@ -322,7 +322,7 @@ export const MODELS_UI_COPY: Partial<Record<Locale, ModelsUiCopy>> & {
     modelPlural: 'Models',
     noSignupZdrEmptyTitle: '0 live routes satisfy both No Signup and ZDR simultaneously',
     noSignupZdrEmptyBody:
-      'Zero-signup cloud pools (AI Horde, BlockRun, Kilo Gateway) currently log or train on prompts and do not offer Zero Data Retention. ZDR remains ON so non-ZDR routes stay hidden.',
+      'Current no-signup pools (AI Horde, BlockRun, Kilo Gateway) do not offer Zero Data Retention. ZDR stays ON.',
     relaxNoSignupBtn: 'Relax No Signup',
     turnOffZdrBtn: 'Turn off ZDR',
     hiddenOfflineSearchBanner: (count) =>

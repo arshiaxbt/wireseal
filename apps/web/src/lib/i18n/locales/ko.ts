@@ -41,6 +41,7 @@ export const ko: Messages = {
     tokensPerSecond: 't/s',
     copy: '복사',
     copied: '복사됨',
+    starOnGithub: '도움이 되었나요? GitHub에서 Wireseal에 스타를 눌러주세요.',
     close: '닫기',
     save: '저장',
     delete: '삭제',
@@ -363,7 +364,7 @@ export const ko: Messages = {
     refreshBalances: '실시간 할당량 새로고침',
     zeroDollarPledgeBadge: '100% 지속 $0.00 원칙',
     zeroDollarNoticeBanner:
-      'Wireseal은 지속 $0.00 카드 불필요 티어만 라우팅합니다(유한 체험 크레딧 프로바이더 제외). 원클릭 OAuth(OpenRouter, Kilo, BazaarLink, OrcaRouter) 또는 아래 무료 BYOK 풀을 연결하세요.',
+      '카드 없는 상시 $0.00 무료 티어만 제공(일회성 크레딧 함정 없음). 아래에서 OAuth 또는 BYOK를 연결하세요.',
     retiredLegacyTitle: '종료된 레거시 키',
     retiredLegacyHint:
       '저장된 이 키들은 100% 지속 $0.00 정책에 따라 제외된 프로바이더의 키입니다. 원클릭으로 깔끔하게 삭제할 수 있습니다.',
@@ -673,6 +674,7 @@ export const ko: Messages = {
       failoverModes: '페일오버 모드',
       neverStopDesc: 'HTTP 402/429 발생 시 엄선된 플래그십 모델 간 자동 라우팅.',
       peerFailoverDesc: '선택한 모델을 먼저 시도하고, 402/429 시 사용 가능한 유사 모델로 자동 페일오버.',
+      customComboDesc: '최대 8개 모델의 사용자 지정 순서 체인 설정 위치:',
       smokeTestLabel: '채팅 키 스모크 테스트 (POST /v1/chat/completions):',
       protocolPill: 'OpenAI · Anthropic · MCP · SDK',
       baseUrlLabel: '기본 URL',
@@ -897,7 +899,7 @@ export const ko: Messages = {
       modelPlural: '모델',
       noSignupZdrEmptyTitle: '가입 불필요와 ZDR을 동시에 만족하는 활성 경로가 0개입니다',
       noSignupZdrEmptyBody:
-        '가입 불필요 클라우드 풀(AI Horde, BlockRun, Kilo Gateway)은 현재 프롬프트를 기록하거나 학습에 사용하며 제로 데이터 보존을 지원하지 않습니다. 비-ZDR 경로를 숨기기 위해 ZDR은 켜진 상태를 유지합니다.',
+        '현재 무가입 풀(AI Horde, BlockRun, Kilo Gateway)은 ZDR을 지원하지 않습니다. ZDR은 켜진 상태로 유지됩니다.',
       relaxNoSignupBtn: '가입 불필요 필터 해제',
       turnOffZdrBtn: 'ZDR 끄기',
       hiddenOfflineSingleTemplate:

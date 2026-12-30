@@ -601,19 +601,36 @@ export function UsageDashboard({
   const chartWrapRef = React.useRef<HTMLDivElement | null>(null);
   const [chartPlotWidth, setChartPlotWidth] = React.useState(640);
   const authHeadersRef = React.useRef(authHeaders);
-  authHeadersRef.current = authHeaders;
-
-  // Window changes, automatic refreshes and manual retries share one lifetime.
   React.useEffect(() => {
+    authHeadersRef.current = authHeaders;
+  }, [authHeaders]);
+
+  const selectionKey = `${days}:${metric}`;
+  const [prevSelectionKey, setPrevSelectionKey] = React.useState(selectionKey);
+  if (prevSelectionKey !== selectionKey) {
+    setPrevSelectionKey(selectionKey);
+    setHoveredIdx(null);
+    setFocusedIdx(null);
+  }
+
+  const fetchKey = `${days}:${revision}:${refreshSignal}`;
+  const [prevFetchKey, setPrevFetchKey] = React.useState(fetchKey);
+  if (prevFetchKey !== fetchKey) {
+    setPrevFetchKey(fetchKey);
     setLoadError(false);
     if (hydrated) {
       setSnapshot(hydrated);
       setLoading(false);
-      return;
+    } else {
+      setLoading(true);
     }
+  }
+
+  // Window changes, automatic refreshes and manual retries share one lifetime.
+  React.useEffect(() => {
+    if (hydrated) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setLoading(true);
     const timeout = setTimeout(() => {
       controller.abort();
       setLoading(false);
@@ -647,12 +664,6 @@ export function UsageDashboard({
       controller.abort();
     };
   }, [days, hydrated, refreshSignal, revision]);
-
-  // Reset hover selection when window or metric switches
-  React.useEffect(() => {
-    setHoveredIdx(null);
-    setFocusedIdx(null);
-  }, [days, metric]);
 
   const keyLookup = React.useMemo(() => {
     const map = new Map<string, UsageDashboardKeyRef>();

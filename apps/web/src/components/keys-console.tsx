@@ -710,13 +710,18 @@ export function KeysConsole({
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
   const [focusedProviderDismissed, setFocusedProviderDismissed] = React.useState(false);
 
-  React.useEffect(() => {
+  const linkBannerKey = `${linkedParam ?? ''}|${linkErrorParam ?? ''}`;
+  const [prevLinkBannerKey, setPrevLinkBannerKey] = React.useState(linkBannerKey);
+  if (prevLinkBannerKey !== linkBannerKey) {
+    setPrevLinkBannerKey(linkBannerKey);
     setLinkBannerDismissed(false);
-  }, [linkedParam, linkErrorParam]);
+  }
 
-  React.useEffect(() => {
+  const [prevFocusedProviderParam, setPrevFocusedProviderParam] = React.useState(focusedProviderParam);
+  if (prevFocusedProviderParam !== focusedProviderParam) {
+    setPrevFocusedProviderParam(focusedProviderParam);
     setFocusedProviderDismissed(false);
-  }, [focusedProviderParam]);
+  }
 
   const [consoleTab, setConsoleTab] = React.useState<ConsoleTab>(() => {
     if (tabParam === 'usage') return 'usage';
@@ -1006,9 +1011,17 @@ export function KeysConsole({
 
   // A test only describes the credential and privacy policy that the user chose.
   const testPolicyId = currentKey ? undefined : currentKeyPolicy?.id;
+  const pingContextKey = `${currentKey ?? ''}|${testPolicyId ?? ''}|${strictTest}`;
+  const [prevPingContextKey, setPrevPingContextKey] = React.useState(pingContextKey);
+  if (prevPingContextKey !== pingContextKey) {
+    setPrevPingContextKey(pingContextKey);
+    setPingState({ connected: false });
+    setPinging(false);
+  }
   React.useEffect(() => {
-    resetPing();
-  }, [currentKey, testPolicyId, strictTest, resetPing]);
+    pingRef.current?.abort();
+    pingRef.current = null;
+  }, [currentKey, testPolicyId, strictTest]);
 
   const resetKeyRules = React.useCallback(() => {
     setNewKeyExpiryDays(null);
@@ -1088,8 +1101,15 @@ export function KeysConsole({
     if (viewOwner === effectiveQuotaUserId) return;
     autoMintAttemptedRef.current = false;
     revealRequestedRef.current = false;
-    if (viewOwner) clearAccountViews();
-    setViewOwner(effectiveQuotaUserId);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (viewOwner) clearAccountViews();
+      setViewOwner(effectiveQuotaUserId);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [clearAccountViews, effectiveQuotaUserId, viewOwner]);
 
   const revealFirstKey = React.useCallback((key: string, model?: string | null) => {
@@ -1214,7 +1234,13 @@ export function KeysConsole({
   }, [authHeaders, autoKeyParam, effectiveQuotaUserId, loadPoolSettings, requestedZdrOnly, revealFirstKey, t.getKeyModal.errNetworkMint]);
 
   React.useEffect(() => {
-    void loadConsoleData();
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadConsoleData();
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadConsoleData]);
 
   const openByokRow = React.useCallback((id: UpstreamProviderId) => {
@@ -1249,16 +1275,23 @@ export function KeysConsole({
   );
 
   React.useEffect(() => {
-    if (tabParam === 'usage') {
-      setConsoleTab('usage');
-    } else if (comboParam || tabParam === 'combos') {
-      setConsoleTab('combos');
-    } else if (focusedProviderParam || tabParam === 'sources') {
-      setConsoleTab('sources');
-      if (isByokProviderId(focusedProviderParam)) openByokRow(focusedProviderParam);
-    } else if (tabParam === 'keys') {
-      setConsoleTab('keys');
-    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      if (tabParam === 'usage') {
+        setConsoleTab('usage');
+      } else if (comboParam || tabParam === 'combos') {
+        setConsoleTab('combos');
+      } else if (focusedProviderParam || tabParam === 'sources') {
+        setConsoleTab('sources');
+        if (isByokProviderId(focusedProviderParam)) openByokRow(focusedProviderParam);
+      } else if (tabParam === 'keys') {
+        setConsoleTab('keys');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [comboParam, focusedProviderParam, tabParam, openByokRow]);
 
   React.useEffect(() => {
@@ -1285,8 +1318,11 @@ export function KeysConsole({
 
   React.useEffect(() => {
     const useDemo = Boolean(localDemoAllowed && !session?.user && connectedParam);
+    let cancelled = false;
     if (useDemo) {
-      setDemoSignedIn(true);
+      queueMicrotask(() => {
+        if (!cancelled) setDemoSignedIn(true);
+      });
     }
     if (connectedParam) {
       void invalidateAccountQuotas({
@@ -1295,6 +1331,9 @@ export function KeysConsole({
         ...(useDemo ? { authHeaders: { 'x-wireseal-demo-session': '1' } } : {}),
       });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [connectedParam, localDemoAllowed, session?.user]);
 
   // Consume one-time AES-256-GCM reveal cookie once when arriving with `?auto_key=1`
@@ -3155,7 +3194,7 @@ export function KeysConsole({
                                 >
                                   <span className="inline-flex items-center gap-1.5 font-semibold text-verified">
                                     <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                                    <span>Connected. ✓</span>
+                                    <span>{ui.firstRequestConnected}</span>
                                   </span>
                                   {pingState.latencyMs !== undefined && (
                                     <span
@@ -3175,7 +3214,7 @@ export function KeysConsole({
                                   )}
                                   {pingState.receiptVerified && (
                                     <span className="inline-flex items-center gap-1 font-medium text-verified text-[11px]">
-                                      <span>✓ Receipt signature verified</span>
+                                      <span>{ui.firstRequestReceiptVerified}</span>
                                     </span>
                                   )}
                                 </div>
@@ -3185,7 +3224,7 @@ export function KeysConsole({
                                     prefetch={false}
                                     className="font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    Connect your app
+                                    {ui.firstRequestConnectApp}
                                   </Link>
                                   <Link
                                     href={localizePath(
@@ -3197,7 +3236,7 @@ export function KeysConsole({
                                     prefetch={false}
                                     className="font-medium text-verified hover:underline underline-offset-4"
                                   >
-                                    View proof
+                                    {ui.firstRequestViewProof}
                                   </Link>
                                   <a
                                     href={WIRESEAL_GITHUB_URL}
@@ -3211,7 +3250,7 @@ export function KeysConsole({
                                     className="inline-flex items-center gap-1 text-muted-foreground transition-colors hover:text-foreground"
                                   >
                                     <Github className="size-3 shrink-0" aria-hidden="true" />
-                                    <span>Useful? Star Wireseal on GitHub.</span>
+                                    <span>{t.common.starOnGithub}</span>
                                   </a>
                                 </div>
                               </>
@@ -3223,14 +3262,11 @@ export function KeysConsole({
                                   className="min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
                                 >
                                   {pinging ? (
-                                    <span>Running a fast check with your key...</span>
+                                    <span>{ui.firstRequestRunning}</span>
                                   ) : pingState.error ? (
                                     <span className="text-failed">{pingState.error}</span>
                                   ) : (
-                                    <span>
-                                      Send one fast check with your new key to verify routing and
-                                      its signed receipt.
-                                    </span>
+                                    <span>{ui.firstRequestHint}</span>
                                   )}
                                 </div>
                                 <div className="flex shrink-0 flex-wrap items-center gap-3">
@@ -3245,14 +3281,14 @@ export function KeysConsole({
                                     ) : (
                                       <Zap className="size-3.5" aria-hidden="true" />
                                     )}
-                                    <span>{pinging ? ui.testingBtn : 'Run my first request'}</span>
+                                    <span>{pinging ? ui.testingBtn : ui.firstRequestRunBtn}</span>
                                   </button>
                                   <Link
                                     href={connectGuideHref}
                                     prefetch={false}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    <span>Connect your app</span>
+                                    <span>{ui.firstRequestConnectApp}</span>
                                     <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                                   </Link>
                                 </div>
@@ -6047,7 +6083,7 @@ interface ProviderLedgerRowProps {
   readonly onSave: () => void;
 }
 
-function ProviderLedgerRow({
+const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
   providerMeta,
   displayName,
   shortLimit,
@@ -6461,4 +6497,4 @@ function ProviderLedgerRow({
       </AnimatePresence>
     </div>
   );
-}
+});

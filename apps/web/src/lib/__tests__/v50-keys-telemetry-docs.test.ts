@@ -572,7 +572,7 @@ describe('Wireseal V5.0 Scoped Virtual Keys, Multi-Day Telemetry & Machine Docs'
         expect(url.searchParams.get('userId')).toBe('usr_telemetry_30d');
         expect(url.searchParams.get('days')).toBe('30');
         expect(url.searchParams.get('day')).toBe('2026-12-23');
-        expect((init?.headers as Record<string, string>)['X-Wireseal-Internal-Secret']).toBe(
+        expect((init?.headers as Record<string, string> | undefined)?.['X-Wireseal-Internal-Secret']).toBe(
           'internal_secret_v50',
         );
         return new Response(JSON.stringify(gatewayPayload), {

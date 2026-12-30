@@ -113,9 +113,10 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
   const selectedModelId = proofTarget?.modelEntry.model.id;
   const overrideId = proofTarget?.overrideReceipt?.receiptId;
   const expectedReceiptId = proofTarget?.expectedReceiptId;
-  // Directory hydration and publishing our own receipt rebuild proofTarget.
-  // Only a different selection or closing the drawer ends this challenge.
-  React.useEffect(() => {
+  const targetResetKey = `${selectedModelId ?? ''}|${overrideId ?? ''}|${expectedReceiptId ?? ''}|${zdrOnly}`;
+  const [prevTargetResetKey, setPrevTargetResetKey] = React.useState(targetResetKey);
+  if (prevTargetResetKey !== targetResetKey) {
+    setPrevTargetResetKey(targetResetKey);
     setRunningLive(false);
     setActiveReceipt(null);
     setActivePublicJwk(undefined);
@@ -128,9 +129,15 @@ export function ProofDrawer({ onPresenceChange }: OverlayProps = {}) {
     if (selectedModelId) setNonce(createClientNonce());
     setCustomPrompt('');
     setShowAdvancedChallenge(false);
+  }
+  // Directory hydration and publishing our own receipt rebuild proofTarget.
+  // Only a different selection or closing the drawer ends this challenge.
+  React.useEffect(() => {
+    const verifySeq = verifySeqRef;
+    const liveSeq = liveSeqRef;
     return () => {
-      verifySeqRef.current++;
-      liveSeqRef.current++;
+      verifySeq.current++;
+      liveSeq.current++;
       liveAbortRef.current?.abort();
       liveAbortRef.current = null;
       proofAbortRef.current?.abort();

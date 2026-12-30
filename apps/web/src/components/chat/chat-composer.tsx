@@ -193,9 +193,10 @@ export function ChatComposer({
 
   React.useEffect(() => {
     mountedRef.current = true;
+    const selectionRef = imageSelection;
     return () => {
       mountedRef.current = false;
-      imageSelection.current++;
+      selectionRef.current++;
     };
   }, []);
 

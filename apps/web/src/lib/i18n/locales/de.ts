@@ -617,6 +617,14 @@ export const de: Messages = {
     ch4Subtitle: 'Eine Base-URL tauschen. Jede Antwort ist kryptografisch signiert.',
   },
   extras: {
+    recovery: {
+      zdr: 'Keine ZDR-Route. Unter „Schlüssel“ einen ZDR-Anbieter verbinden oder später erneut versuchen.',
+      credential: 'Keine passenden Zugangsdaten. Unter „Schlüssel“ den Anbieter dieses Modells verbinden.',
+      delay: 'Anfragelimit erreicht. In {seconds} s erneut versuchen.',
+      limited: 'Anfragelimit erreicht. Später erneut versuchen.',
+      quota: 'Kontingentprüfung nicht verfügbar. Gleich erneut versuchen.',
+      tools: 'Ungültiger Tool-Aufruf. Mit einer reinen Textanfrage erneut versuchen.',
+    },
     activation: {
       received: 'Erste Antwort erhalten',
       route: 'Angeforderte Route bestätigt',

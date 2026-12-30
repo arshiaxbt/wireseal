@@ -617,6 +617,14 @@ export const ko: Messages = {
     ch4Subtitle: 'Base URL 하나만 교체하세요. 모든 응답에 암호화 서명이 포함됩니다.',
   },
   extras: {
+    recovery: {
+      zdr: 'ZDR 경로가 없습니다. 키에서 ZDR 제공업체를 연결하거나 나중에 다시 시도하세요.',
+      credential: '사용 가능한 인증 정보가 없습니다. 키에서 이 모델의 제공업체를 연결하세요.',
+      delay: '요청 한도에 도달했습니다. {seconds}초 후 다시 시도하세요.',
+      limited: '요청 한도에 도달했습니다. 나중에 다시 시도하세요.',
+      quota: '할당량을 확인할 수 없습니다. 잠시 후 다시 시도하세요.',
+      tools: '도구 호출이 잘못되었습니다. 텍스트만 보내 다시 시도하세요.',
+    },
     activation: {
       received: '첫 응답 수신',
       route: '요청한 경로 확인 완료',

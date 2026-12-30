@@ -164,7 +164,13 @@ it('keeps recognized provider keys out of the Wireseal authorization field', asy
 it('translates setup failures and the media test explanation across the supported locales', async () => {
   const english = getDefaultMessages().extras.connect;
   for (const locale of SUPPORTED_LOCALES) {
-    const copy = (await loadLocaleMessages(locale)).extras.connect;
+    const { connect: copy, recovery } = (await loadLocaleMessages(locale)).extras;
+    for (const [key, value] of Object.entries(getDefaultMessages().extras.recovery)) {
+      const localized = recovery[key as keyof typeof recovery];
+      expect(localized.trim().length).toBeGreaterThan(0);
+      if (locale !== 'en') expect(localized).not.toBe(value);
+      expect(localized.includes('{seconds}')).toBe(value.includes('{seconds}'));
+    }
     for (const name of ['testTimeout', 'unusableReply', 'missingZdr', 'receiptMismatch', 'mediaTest'] as const) {
       expect(copy[name]?.trim().length).toBeGreaterThan(0);
       if (locale !== 'en') expect(copy[name]).not.toBe(english[name]);
@@ -185,6 +191,42 @@ it.each(['{}', 'null', 'malformed', '{"error":{"message":"Unavailable"}}',
   await submit();
   expect(successful()).toBe(false);
   expect(receipts).not.toHaveBeenCalled();
+});
+
+it.each([
+  [422, 'zdr_route_unavailable', 'zdr'],
+  [400, 'user_credential_required', 'credential'],
+  [403, 'missing_provider_credential', 'credential'],
+  [429, 'user_rpm_exceeded', 'limited'],
+  [503, 'quota_coordinator_unavailable', 'quota'],
+  [502, 'upstream_forged_tool_call_blocked', 'tools'],
+] as const)('guides recovery in place for %s %s without replacing the draft', async (status, code, name) => {
+  const prompt = probe.find('type', 'text')!;
+  await act(async () => { prompt.props.onChange!({ target: { value: 'draft' } }); });
+  gateway.mockResolvedValue(Response.json({ error: { code, message: 'raw provider detail' } }, { status }));
+  await submit();
+  expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
+  expect(probe.find('children', 'raw provider detail')).toBeUndefined();
+  expect(probe.find('value', 'draft')).toBeDefined();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
+it('respects a date-based Retry-After over the body and never silently replays', async () => {
+  vi.useFakeTimers({ now: Date.UTC(2025, 0, 1) });
+  gateway.mockResolvedValue(Response.json({ error: { retry_after: 2 } }, {
+    status: 429, headers: { 'Retry-After': new Date(Date.now() + 17_000).toUTCString() },
+  }));
+  await submit();
+  expect(probe.find('children', 'Rate limit reached. Retry in 17 s.')).toBeDefined();
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
+it('treats a malformed tool response as a failed text test', async () => {
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.TOOL_SAFETY]: 'malformed-json' } }));
+  await submit();
+  expect(successful()).toBe(false);
+  expect(probe.find('children', getDefaultMessages().extras.recovery.tools)).toBeDefined();
 });
 
 it('requires a ZDR acknowledgement for a strict browser request', async () => {

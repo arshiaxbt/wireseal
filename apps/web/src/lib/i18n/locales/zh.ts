@@ -608,6 +608,14 @@ export const zh: Messages = {
     ch4Subtitle: '替换一个基础地址，每条回复均带密码学签名。',
   },
   extras: {
+    recovery: {
+      zdr: '没有可用的 ZDR 路由。请在“密钥”中连接 ZDR 提供商或稍后重试。',
+      credential: '没有匹配的凭据。请在“密钥”中连接该模型的提供商。',
+      delay: '已达到请求上限。请在 {seconds} 秒后重试。',
+      limited: '已达到请求上限。请稍后重试。',
+      quota: '暂时无法检查配额，请稍后重试。',
+      tools: '工具调用无效。请改用纯文本请求重试。',
+    },
     activation: {
       received: '已收到首次响应',
       route: '已确认请求的路由',

@@ -62,6 +62,7 @@ import {
 } from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { activationRecovery } from '@/lib/activation-recovery';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -2439,12 +2440,13 @@ export function ConnectGuide() {
       } catch {
         parsed = null;
       }
-      const reply = parseGatewayTestReply(parsed);
+      const reply = parseGatewayTestReply(parsed, wireHeaders.toolSafety);
       const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
       if (!res.ok || !reply.content || missingZdr) {
-        const errorText = reply.error?.message ?? (!res.ok
-          ? formatMessage(t.proofDrawer.liveFailed, { status: res.status })
-          : missingZdr ? t.extras.connect.missingZdr : t.extras.connect.unusableReply);
+        const errorText = activationRecovery(t.extras.recovery, res, reply.error?.code, reply.error?.retryAfter)
+          ?? (res.ok && missingZdr ? t.extras.connect.missingZdr : undefined)
+          ?? reply.error?.message
+          ?? (res.ok ? t.extras.connect.unusableReply : formatMessage(t.proofDrawer.liveFailed, { status: res.status }));
         setTestResult({ ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders });
         return;
       }

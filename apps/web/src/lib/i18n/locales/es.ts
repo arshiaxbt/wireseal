@@ -619,6 +619,14 @@ export const es: Messages = {
     ch4Subtitle: 'Cambia una sola URL base. Cada respuesta viene firmada.',
   },
   extras: {
+    recovery: {
+      zdr: 'No hay ruta ZDR. Conecta un proveedor ZDR en Claves o vuelve a intentarlo más tarde.',
+      credential: 'Faltan credenciales válidas. Conecta el proveedor del modelo en Claves.',
+      delay: 'Límite de solicitudes alcanzado. Reintenta en {seconds} s.',
+      limited: 'Límite de solicitudes alcanzado. Reintenta más tarde.',
+      quota: 'No se puede comprobar la cuota. Reintenta en breve.',
+      tools: 'Llamada a herramienta no válida. Reintenta con una solicitud de solo texto.',
+    },
     activation: {
       received: 'Primera respuesta recibida',
       route: 'Ruta solicitada confirmada',

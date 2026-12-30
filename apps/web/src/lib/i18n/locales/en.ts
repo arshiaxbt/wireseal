@@ -617,6 +617,14 @@ export const en: Messages = {
     ch4Subtitle: 'Swap one base URL. Every reply is cryptographically signed.',
   },
   extras: {
+    recovery: {
+      zdr: 'No ZDR route. Connect a ZDR provider in Keys or retry later.',
+      credential: 'No eligible credential. Connect this model’s provider in Keys.',
+      delay: 'Rate limit reached. Retry in {seconds} s.',
+      limited: 'Rate limit reached. Retry later.',
+      quota: 'Quota check unavailable. Retry shortly.',
+      tools: 'Invalid tool call. Retry with a text-only request.',
+    },
     activation: {
       received: 'First response received',
       route: 'Requested route confirmed',

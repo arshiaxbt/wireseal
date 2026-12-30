@@ -6,6 +6,8 @@ import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
 import type { WiresealJwks } from '@wireseal/shared/crypto/receipt';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
 import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { activationRecovery } from '@/lib/activation-recovery';
+import { useI18n } from '@/lib/i18n/context';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { formatMessage } from '@/lib/i18n';
 
@@ -23,6 +25,7 @@ interface GatewayPingState {
   readonly requestSha256?: string;
   readonly responseSha256?: string;
   readonly modelRequested?: string;
+  readonly code?: string;
   readonly error?: string;
 }
 
@@ -38,6 +41,7 @@ export function useKeyPing(options: {
   errPingNetwork: string;
 }) {
   const { currentKey, owner, strictTest, firstModel, jwks, apiBaseUrl, errPingFailed, errPingNetwork } = options;
+  const { t } = useI18n();
   const keyId = currentKey ? undefined : options.keyId;
   const pingRef = React.useRef<AbortController | null>(null);
   const [pinging, setPinging] = React.useState(false);
@@ -93,8 +97,8 @@ export function useKeyPing(options: {
           (data.latencyMs !== undefined && (!Number.isFinite(data.latencyMs) || data.latencyMs < 0))) {
         setPingState({
           connected: false,
-          error: typeof data?.error === 'string' && data.error.trim()
-            ? data.error : formatMessage(errPingFailed, { status: res.ok ? 502 : res.status }),
+          error: activationRecovery(t.extras.recovery, res, data?.code) ?? (typeof data?.error === 'string' && data.error.trim()
+            ? data.error : formatMessage(errPingFailed, { status: res.ok ? 502 : res.status })),
         });
         return;
       }

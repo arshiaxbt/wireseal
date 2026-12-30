@@ -617,6 +617,14 @@ export const pt: Messages = {
     ch4Subtitle: 'Troque uma única URL base. Cada resposta é assinada criptograficamente.',
   },
   extras: {
+    recovery: {
+      zdr: 'Sem rota ZDR. Conecte um provedor ZDR em Chaves ou tente mais tarde.',
+      credential: 'Sem credencial compatível. Conecte o provedor deste modelo em Chaves.',
+      delay: 'Limite de solicitações atingido. Tente em {seconds} s.',
+      limited: 'Limite de solicitações atingido. Tente mais tarde.',
+      quota: 'Não foi possível verificar a cota. Tente em instantes.',
+      tools: 'Chamada de ferramenta inválida. Tente uma solicitação só de texto.',
+    },
     activation: {
       received: 'Primeira resposta recebida',
       route: 'Rota solicitada confirmada',

@@ -616,6 +616,14 @@ export const tr: Messages = {
     ch4Subtitle: 'Tek bir Base URL değiştirin. Her yanıt kriptografik olarak imzalanır.',
   },
   extras: {
+    recovery: {
+      zdr: 'ZDR rotası yok. Anahtarlar’da bir ZDR sağlayıcısı bağlayın veya sonra tekrar deneyin.',
+      credential: 'Uygun kimlik bilgisi yok. Anahtarlar’da bu modelin sağlayıcısını bağlayın.',
+      delay: 'İstek sınırına ulaşıldı. {seconds} sn sonra tekrar deneyin.',
+      limited: 'İstek sınırına ulaşıldı. Daha sonra tekrar deneyin.',
+      quota: 'Kota kontrol edilemiyor. Birazdan tekrar deneyin.',
+      tools: 'Geçersiz araç çağrısı. Yalnızca metinle tekrar deneyin.',
+    },
     activation: {
       received: 'İlk yanıt alındı',
       route: 'İstenen rota doğrulandı',

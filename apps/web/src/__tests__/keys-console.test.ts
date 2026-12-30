@@ -987,6 +987,28 @@ describe('First key and test request', () => {
     expect(probe.find('children', 'Inspect proof')).toBeUndefined();
   });
 
+  it.each([
+    [422, 'no_connected_providers', 'No ZDR route. Connect a ZDR provider in Keys or retry later.'],
+    [429, 'user_rpm_exceeded', 'Rate limit reached. Retry in 9 s.'],
+    [503, 'quota_coordinator_unavailable', 'Quota check unavailable. Retry shortly.'],
+  ] as const)('maps a %s in the first-request panel and keeps the selected route', async (status, code, message) => {
+    const model = 'wireseal/auto-code:redact:zdr';
+    fetcher.mockImplementation((url, init) => init?.body && JSON.parse(String(init.body)).action === 'ping'
+      ? Promise.resolve(Response.json({ code, connected: false, error: 'provider detail' }, {
+          status, headers: { 'Retry-After': '9' },
+        }))
+      : respond(url, init));
+    await mount('auto_key=1&model=' + encodeURIComponent(model));
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(probe.find('children', message)).toBeDefined();
+    expect(probe.button('Run my first request')?.props.disabled).toBe(false);
+    expect(probe.find('children', 'Inspect proof')).toBeUndefined();
+    fetcher.mockImplementation(respond);
+    await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
+    expect(requests[0]?.model).toBe(model);
+    expect(probe.find('children', message)).toBeUndefined();
+  });
+
   it('sends the selected model and its privacy modifiers on the first request', async () => {
     const model = 'wireseal/auto-code:redact:ZDR:fast';
     await mount('auto_key=1&model=' + encodeURIComponent(model));

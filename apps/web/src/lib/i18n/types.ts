@@ -663,6 +663,14 @@ export interface Messages {
 }
 
 export interface MessagesExtras {
+  readonly recovery: {
+    readonly zdr: string;
+    readonly credential: string;
+    readonly delay: string;
+    readonly limited: string;
+    readonly quota: string;
+    readonly tools: string;
+  };
   readonly activation: {
     readonly received: string;
     readonly route: string;

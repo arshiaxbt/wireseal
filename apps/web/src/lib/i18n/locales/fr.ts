@@ -617,6 +617,14 @@ export const fr: Messages = {
     ch4Subtitle: 'Changez une URL de base. Chaque réponse est signée cryptographiquement.',
   },
   extras: {
+    recovery: {
+      zdr: 'Aucune route ZDR. Connectez un fournisseur ZDR dans Clés ou réessayez plus tard.',
+      credential: 'Aucun identifiant compatible. Connectez le fournisseur du modèle dans Clés.',
+      delay: 'Limite de requêtes atteinte. Réessayez dans {seconds} s.',
+      limited: 'Limite de requêtes atteinte. Réessayez plus tard.',
+      quota: 'Vérification du quota indisponible. Réessayez dans un instant.',
+      tools: 'Appel d’outil invalide. Réessayez avec du texte seul.',
+    },
     activation: {
       received: 'Première réponse reçue',
       route: 'Route demandée confirmée',

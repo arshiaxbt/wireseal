@@ -441,6 +441,8 @@ async function loadRollingPayloadFromKv(
   } catch {
     // Non-fatal
   }
+  // An empty or unavailable replica must not turn every request into a KV read.
+  if (previous && cachedSnapshot === previous) cachedSnapshot = { payload: previous.payload, loadedAtMs: nowMs };
   return cachedSnapshot?.payload ?? null;
 }
 
@@ -453,7 +455,9 @@ export async function getLiveProviderSpeedMap(
   nowMs: number,
 ): Promise<ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null> {
   expireWindow(nowMs);
-  if (cachedSpeedMap && nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
+  // Local updates keep the synchronous map warm but do not refresh cross-isolate evidence.
+  const loadedAtMs = env.GATEWAY_KV ? cachedSnapshot?.loadedAtMs : cachedSpeedMap?.loadedAtMs;
+  if (cachedSpeedMap && loadedAtMs !== undefined && nowMs - loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSpeedMap.map.size > 0 ? cachedSpeedMap.map : null;
   }
   const payload = await loadRollingPayloadFromKv(env, nowMs);

@@ -233,6 +233,36 @@ describe('observatory window lifetime', () => {
     expect(getLiveTelemetrySnapshotForTests()?.providers.groq?.calls24h).toBe(1);
   });
 
+  it('refreshes cross-isolate speeds on schedule even when local observations keep arriving', async () => {
+    const kv = new MockKVNamespace();
+    const env = { GATEWAY_KV: kv };
+    for (let i = 0; i < 3; i++) {
+      await recordLiveProviderObservation({}, { ...observation, provider: 'blockrun', ttftMs: 2000 });
+    }
+    const remote = getLiveTelemetrySnapshotForTests();
+    resetLiveTelemetryForTests();
+    for (const offset of [0, 10_000, 20_000]) {
+      await recordLiveProviderObservation(env, { ...observation, nowMs: nowMs + offset });
+    }
+    kv.seed(KV_OBSERVATORY_TELEMETRY_KEY, remote);
+    expect((await getLiveProviderSpeedMap(env, nowMs + 29_999))?.has('blockrun')).toBe(false);
+    const fresh = await getLiveProviderSpeedMap(env, nowMs + 30_000);
+    expect(fresh?.get('blockrun')?.p50TtftMs).toBe(2000);
+    expect(fresh?.get('groq')?.observedCalls).toBe(3);
+    await getLiveProviderSpeedMap(env, nowMs + 30_010);
+    expect(kv.getCount).toBe(1);
+  });
+
+  it('debounces empty KV refreshes while keeping recent local speed samples', async () => {
+    const kv = new MockKVNamespace();
+    const env = { GATEWAY_KV: kv };
+    for (let i = 0; i < 3; i++) await recordLiveProviderObservation(env, observation);
+    for (const offset of [31_000, 31_001, 59_999]) {
+      expect((await getLiveProviderSpeedMap(env, nowMs + offset))?.get('groq')?.observedCalls).toBe(3);
+    }
+    expect(kv.getCount).toBe(1);
+  });
+
   it('keeps new measurements when a delayed KV read finishes after the first flush', async () => {
     const kv = new MockKVNamespace();
     const env = { GATEWAY_KV: kv };

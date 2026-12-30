@@ -479,6 +479,17 @@ describe('wireseal-verify audit', () => {
     );
   });
 
+  it('agrees with receipts on pinned shorthands and mapped Haiku requests', () => {
+    const pinned = 'deepseek/deepseek-v4.1:fast:zdr';
+    const served = 'deepseek/deepseek-v4.1-flash-1214';
+    expect(detectModelSwap(pinned, served, null)).toBe(false);
+    expect(detectModelSwap(pinned, 'deepseek/deepseek-v4.1-flash-1017', null)).toBe(true);
+    expect(detectModelSwap(pinned, served, 'true')).toBe(true);
+    expect(detectModelSwap('claude-haiku-4-5', served, null)).toBe(false);
+    expect(detectModelSwap('claude-haiku-4-5', 'unknown/model', null)).toBe(true);
+    expect(detectModelSwap('External/Model', 'external/model', null)).toBe(false);
+  });
+
   it('recognizes Wireseal aliases, combos, and failover modifiers without false-positive swaps (L1) and cancels SSE early (M2)', async () => {
     expect(detectModelSwap('wireseal/flagship', 'openai/gpt-oss-120b', null)).toBe(false);
     expect(detectModelSwap('wireseal/coding', 'qwen/qwen3-coder', null)).toBe(false);

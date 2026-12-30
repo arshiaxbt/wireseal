@@ -126,18 +126,6 @@ const RECEIPT_HEADER_CANDIDATES = [
   HEADER_WIRESEAL_SIGNATURE.toLowerCase(),
 ] as const;
 
-const WIRESEAL_ROUTER_ALIASES = new Set([
-  'wireseal/never-stop',
-  'wireseal/auto-code',
-  'wireseal/fast',
-  'wireseal/reasoning',
-  'wireseal/subagent',
-  'wireseal/auto',
-  'wireseal/flagship',
-  'wireseal/coding',
-  'wireseal/vision',
-]);
-
 function scrubSecret(text: string, secret: string | undefined): string {
   if (!secret || secret.length < 4) return text;
   return text.split(secret).join('[REDACTED]');
@@ -545,17 +533,16 @@ export function detectModelSwap(
   const parsedRequested = parseModelSlugModifiers(requested);
   const reqBase = parsedRequested.baseModelId.trim().toLowerCase();
   if (
-    WIRESEAL_ROUTER_ALIASES.has(reqBase) ||
     reqBase.startsWith('combo/') ||
     parsedRequested.comboSlug !== null ||
     parsedRequested.modifiers.neverStop ||
     parsedRequested.modifiers.fallback ||
-    Boolean(getAliasById(parsedRequested.baseModelId))
+    getAliasById(reqBase)
   ) {
     return false;
   }
   const retBase = parseModelSlugModifiers(returned).baseModelId.trim().toLowerCase();
-  return reqBase !== retBase;
+  return !isValidReceiptModelMatch({ modelRequested: reqBase, modelServed: retBase }).ok;
 }
 
 function decodeInlineReceipt(raw: string): unknown {

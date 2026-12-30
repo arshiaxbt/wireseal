@@ -172,6 +172,12 @@ function expireWindow(nowMs: number): void {
   }
 }
 
+// An older request may resume after a newer window has already been populated.
+function canReadWindow(nowMs: number): boolean {
+  expireWindow(nowMs);
+  return !cachedSnapshot || cachedSnapshot.payload.windowStartMs <= nowMs;
+}
+
 export function resetLiveTelemetryForTests(): void {
   pending = { providers: {}, modelProviders: {} };
   inFlight = null;
@@ -410,7 +416,7 @@ async function loadRollingPayloadFromKv(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<LiveTelemetryStorePayload | null> {
-  expireWindow(nowMs);
+  if (!canReadWindow(nowMs)) return null;
   if (cachedSnapshot && nowMs - cachedSnapshot.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSnapshot.payload;
   }
@@ -419,7 +425,9 @@ async function loadRollingPayloadFromKv(
   try {
     const stored = await env.GATEWAY_KV.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
     // An intervening flush or read has already replaced this request's snapshot.
-    if (cachedSnapshot && cachedSnapshot !== previous) return cachedSnapshot.payload;
+    if (cachedSnapshot && cachedSnapshot !== previous) {
+      return inWindow(cachedSnapshot.payload.windowStartMs, nowMs) ? cachedSnapshot.payload : null;
+    }
     const raw = latestPersisted(stored, nowMs);
     if (raw && raw.version === 1 && raw.providers && typeof raw.providers === 'object') {
       const fresh = inWindow(raw.windowStartMs, nowMs);
@@ -443,7 +451,7 @@ async function loadRollingPayloadFromKv(
   }
   // An empty or unavailable replica must not turn every request into a KV read.
   if (previous && cachedSnapshot === previous) cachedSnapshot = { payload: previous.payload, loadedAtMs: nowMs };
-  return cachedSnapshot?.payload ?? null;
+  return cachedSnapshot && inWindow(cachedSnapshot.payload.windowStartMs, nowMs) ? cachedSnapshot.payload : null;
 }
 
 /**
@@ -454,7 +462,7 @@ export async function getLiveProviderSpeedMap(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null> {
-  expireWindow(nowMs);
+  if (!canReadWindow(nowMs)) return null;
   // Local updates keep the synchronous map warm but do not refresh cross-isolate evidence.
   const loadedAtMs = env.GATEWAY_KV ? cachedSnapshot?.loadedAtMs : cachedSpeedMap?.loadedAtMs;
   if (cachedSpeedMap && loadedAtMs !== undefined && nowMs - loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
@@ -476,7 +484,7 @@ export async function getLiveProviderSpeedMap(
 export function getWarmLiveProviderSpeedMapSync(
   nowMs: number,
 ): ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null {
-  expireWindow(nowMs);
+  if (!canReadWindow(nowMs)) return null;
   if (
     cachedSpeedMap &&
     nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS * 4 &&

@@ -270,14 +270,16 @@ describe('observatory window lifetime', () => {
     const delayed = new Promise<LiveTelemetryStorePayload>((resolve) => { release = resolve; });
     const get = vi.spyOn(kv, 'get').mockImplementationOnce(() => delayed);
     const slow = getLiveProviderSpeedMap(env, nowMs);
-    await recordLiveProviderObservation(env, { ...observation, nowMs: nowMs + 1 }, { flushOnColdStart: true });
+    for (let i = 1; i <= 3; i++) {
+      await recordLiveProviderObservation(env, { ...observation, nowMs: nowMs + i }, { flushOnColdStart: true });
+    }
     get.mockRestore();
     release({
       version: 1, updatedAt: new Date(nowMs - 1).toISOString(),
       windowStartMs: nowMs - 1, providers: {}, modelProviders: {},
     });
-    await slow;
-    expect(getLiveTelemetrySnapshotForTests()?.providers.groq?.calls24h).toBe(1);
+    expect(await slow).toBeNull();
+    expect(getLiveTelemetrySnapshotForTests()?.providers.groq?.calls24h).toBe(3);
   });
 
   it('does not replace a confirmed write with an older read from another replica', async () => {
@@ -293,6 +295,15 @@ describe('observatory window lifetime', () => {
     await recordLiveProviderObservation(env, { ...observation, nowMs: nowMs + 1_000_000 });
     const stored = await kv.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
     expect(stored?.providers.groq?.calls24h).toBe(2);
+  });
+
+  it('does not expose or discard a newer warm window when an earlier request resumes', async () => {
+    const later = nowMs + 1_000;
+    for (let i = 0; i < 3; i++) await recordLiveProviderObservation({}, { ...observation, nowMs: later });
+    expect.soft(getWarmLiveProviderSpeedMapSync(nowMs)).toBeNull();
+    expect.soft(await getLiveProviderSpeedMap({}, nowMs)).toBeNull();
+    expect.soft((await build()).summary.total_observed_calls_24h).toBe(0);
+    expect(getWarmLiveProviderSpeedMapSync(later)?.get('groq')?.observedCalls).toBe(3);
   });
 
   it('rejects future snapshots and keeps the new observation after clock correction', async () => {

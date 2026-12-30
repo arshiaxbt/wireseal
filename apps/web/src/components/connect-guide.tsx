@@ -61,7 +61,7 @@ import {
   type LiveModelAvailability,
 } from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
@@ -1816,33 +1816,7 @@ interface DirectTestResult {
     readonly webSearch: string | null;
     readonly structuredOutput: string | null;
   };
-  readonly verifiedReceipt?: {
-    readonly receipt: WiresealReceipt;
-    readonly webCryptoMs: number;
-  };
-}
-
-async function readTestReceipt(apiBase: string, id: string, signal: AbortSignal) {
-  const encoded = encodeURIComponent(id);
-  for (const url of [`${apiBase}/v1/receipts/${encoded}`, `/api/receipts/${encoded}`]) {
-    signal.throwIfAborted();
-    const timer = new AbortController();
-    const stop = () => timer.abort();
-    const timeout = setTimeout(stop, 3_000);
-    signal.addEventListener('abort', stop, { once: true });
-    try {
-      const res = await fetch(url, { redirect: 'manual', signal: timer.signal });
-      if (!res.ok) continue;
-      const receipt = (await res.json()) as WiresealReceipt;
-      if (receipt) return receipt;
-    } catch {
-      // Persistence can lag. Try the portal lookup before leaving the reply unverified.
-    } finally {
-      clearTimeout(timeout);
-      signal.removeEventListener('abort', stop);
-    }
-  }
-  return null;
+  readonly verifiedReceipt?: Extract<ActivationProof, { state: 'verified' }>;
 }
 
 // The outer provider can restore a local preference while this Suspense boundary is hydrating.
@@ -2474,49 +2448,43 @@ export function ConnectGuide() {
         return;
       }
 
+      clearTimeout(deadline);
+      const received = {
+        ok: true, httpStatus: res.status, durationMs, replyText: reply.content, headers: wireHeaders,
+      };
+      setTestResult(received);
       let verifiedReceipt: DirectTestResult['verifiedReceipt'];
       let errorText: string | undefined;
       if (wireHeaders.receiptId) {
-        const receipt = await readTestReceipt(apiBase, wireHeaders.receiptId, controller.signal);
-        if (receipt) {
-          const { verifyGatewayExchangeInBrowser } = await import('@/lib/verify-client');
-          const check = await verifyGatewayExchangeInBrowser(receipt, directory.jwks, {
-            receiptId: wireHeaders.receiptId,
-            signature: wireHeaders.signature,
-            requestBody,
-            responseBody,
-            requireZdr: zdrEnforcedInSnippet,
-          });
-          if (check.ok) {
-            verifiedReceipt = { receipt, webCryptoMs: check.durationMs };
-          } else {
-            switch (check.code) {
-              case 'missingZdr':
-                errorText = t.extras.connect.missingZdr;
-                break;
-              case 'invalidReceipt':
-              case 'invalidSignature':
-              case 'missingJwk':
-                errorText = t.proofDrawer[check.code];
-                break;
-              default:
-                errorText = t.extras.connect.receiptMismatch;
-            }
+        const proof = await inspectActivation({
+          receiptId: wireHeaders.receiptId,
+          signature: wireHeaders.signature,
+          modelRequested: smokeModelId,
+          modelServed: wireHeaders.modelServed,
+          upstreamProvider: wireHeaders.upstreamProvider,
+          requestBody,
+          responseBody,
+          requireZdr: zdrEnforcedInSnippet || wireHeaders.zdrEnforced === 'true',
+        }, directory.jwks, apiBase, controller.signal);
+        if (proof.state === 'verified') verifiedReceipt = proof;
+        else if (proof.state === 'failed') {
+          switch (proof.code) {
+            case 'missingZdr':
+              errorText = t.extras.connect.missingZdr;
+              break;
+            case 'invalidReceipt':
+            case 'invalidSignature':
+            case 'missingJwk':
+              errorText = t.proofDrawer[proof.code];
+              break;
+            default:
+              errorText = t.extras.connect.receiptMismatch;
           }
         }
       }
-
       if (testController.current !== controller) return;
       controller.signal.throwIfAborted();
-      setTestResult({
-        ok: !errorText,
-        httpStatus: res.status,
-        durationMs,
-        replyText: reply.content,
-        errorText,
-        headers: wireHeaders,
-        verifiedReceipt,
-      });
+      setTestResult({ ...received, ok: !errorText, errorText, verifiedReceipt });
     } catch {
       if (testController.current !== controller) return;
       setTestResult({
@@ -3492,7 +3460,7 @@ export function ConnectGuide() {
                                           <WiresealLogo size={24} verifiedPulse />
                                           {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
                                         </span>
-                                      ) : testResult.ok && testResult.headers.receiptId ? (
+                                      ) : testResult.ok && !testingCall && testResult.headers.receiptId ? (
                                         <span className="text-degraded">{t.workspace.lookupError}</span>
                                       ) : null}
                                     </div>

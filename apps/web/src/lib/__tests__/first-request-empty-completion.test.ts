@@ -30,6 +30,7 @@ vi.mock('@/lib/credentials-store', async (importOriginal) => {
 
 import { POST as postKey } from '@/app/api/keys/route';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/headers';
+import { sha256Hex } from '@wireseal/shared/crypto/receipt';
 
 function firstCall(fields: Record<string, unknown> = {}) {
   return postKey(new Request('https://wireseal.dev/api/keys', {
@@ -87,6 +88,29 @@ describe('First Verified Request empty-completion regression', () => {
     const response = await firstCall({ model });
     expect(response.status).toBe(422);
     expect(calls).toEqual([{ model, strict: 'true', fallback: false }]);
+  });
+
+  it('returns the final exchange hashes without echoing bodies or waiting for receipt storage', async () => {
+    let sent = '';
+    const reply = ' { "choices": [{"message":{"content":"応答"}}]}\n';
+    const id = crypto.randomUUID();
+    const gateway = vi.fn(async (_url: string, init?: RequestInit) => {
+      sent = String(init?.body);
+      return new Response(reply, { headers: {
+        [WIRESEAL_HEADERS.RECEIPT_ID]: id, [WIRESEAL_HEADERS.SIGNATURE]: 'fixture',
+      } });
+    });
+    vi.stubGlobal('fetch', gateway);
+    const model = 'wireseal/auto-code:redact';
+    const response = await firstCall({ model });
+    const body = await response.text();
+    expect(JSON.parse(body)).toMatchObject({
+      connected: true, receiptId: id, modelRequested: model, signature: 'fixture',
+      requestSha256: await sha256Hex(sent), responseSha256: await sha256Hex(reply),
+    });
+    expect(gateway).toHaveBeenCalledOnce();
+    expect(body).not.toContain('Reply with');
+    expect(body).not.toContain('応答');
   });
 
   it('prefers non-reasoning fast models over hybrid reasoning/thinking fast models', () => {

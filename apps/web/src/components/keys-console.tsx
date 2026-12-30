@@ -54,6 +54,7 @@ import {
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
 import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
@@ -245,7 +246,11 @@ interface GatewayPingState {
   readonly zdrEnforced?: boolean;
   readonly receiptId?: string | null;
   readonly receipt?: WiresealReceipt;
-  readonly receiptVerified?: boolean;
+  readonly proof?: ActivationProof;
+  readonly signature?: string | null;
+  readonly requestSha256?: string;
+  readonly responseSha256?: string;
+  readonly modelRequested?: string;
   readonly error?: string;
 }
 
@@ -1723,24 +1728,7 @@ export function KeysConsole({
         });
         return;
       }
-      const verifiedReceipt = data.receiptId && data.receipt?.receiptId === data.receiptId &&
-        typeof data.receipt.modelServed === 'string' ? data.receipt : undefined;
-      let receiptVerified = false;
-      if (verifiedReceipt) {
-        try {
-          const { verifyReceiptProofInBrowser } = await import('@/lib/verify-client');
-          const proof = await verifyReceiptProofInBrowser(
-            verifiedReceipt,
-            directory.jwks,
-            apiBaseUrl,
-          );
-          if (controller.signal.aborted) return;
-          receiptVerified = proof.signature.signatureValid === true;
-        } catch {
-          receiptVerified = false;
-        }
-      }
-      setPingState({
+      const received = {
         connected: true,
         latencyMs: data.latencyMs,
         upstreamProvider: data.upstreamProvider,
@@ -1748,13 +1736,27 @@ export function KeysConsole({
         toolCallSafety: data.toolCallSafety,
         zdrEnforced: data.zdrEnforced,
         receiptId: data.receiptId,
-        receipt: verifiedReceipt,
-        receiptVerified,
-      });
+      };
+      setPingState(received);
+      let proof: ActivationProof | undefined;
+      if (data.receiptId && data.modelRequested && data.requestSha256 && data.responseSha256) {
+        proof = await inspectActivation({
+          receiptId: data.receiptId,
+          signature: data.signature ?? null,
+          modelRequested: (isFirstRequest && firstModel) || data.modelRequested,
+          modelServed: data.modelServed,
+          upstreamProvider: data.upstreamProvider,
+          requireZdr: strictTest || data.zdrEnforced === true,
+          requestSha256: data.requestSha256,
+          responseSha256: data.responseSha256,
+        }, directory.jwks, apiBaseUrl, controller.signal, data.receipt);
+        if (controller.signal.aborted) return;
+        setPingState({ ...received, proof, receipt: proof.state === 'verified' ? proof.receipt : undefined });
+      }
       if (isFirstRequest) {
         void trackFunnelEvent('wireseal_first_gateway_completed', {
           zdrEnforced: Boolean(data.zdrEnforced),
-          receiptVerified,
+          receiptVerified: proof?.state === 'verified',
           ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
         });
       }
@@ -3263,7 +3265,7 @@ export function KeysConsole({
                                       {formatProviderShort(pingState.upstreamProvider)}
                                     </span>
                                   )}
-                                  {pingState.receiptVerified && (
+                                  {pingState.proof?.state === 'verified' && (
                                     <span className="inline-flex items-center gap-1 font-medium text-verified text-[11px]">
                                       <span>{ui.firstRequestReceiptVerified}</span>
                                     </span>
@@ -3324,7 +3326,7 @@ export function KeysConsole({
                                   <button
                                     type="button"
                                     disabled={pingDisabled}
-                                    onClick={() => void handleTestPing({ firstRequest: true })}
+                                    onClick={() => handleTestPing({ firstRequest: true })}
                                     className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 instrument-press"
                                   >
                                     {pinging ? (

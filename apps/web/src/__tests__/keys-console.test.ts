@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
+import { resetClientJwksCacheForTests } from '@/lib/verify-client';
 import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 import { invalidateAccountQuotas, resetAccountQuotasStoreForTests } from '@/hooks/use-account-quotas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +20,7 @@ const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   session: { user: { id: 'a' } } as { user: { id: string } } | null,
   context: {
-    directory: { models: [], offlineProviders: [] },
+    directory: { models: [], offlineProviders: [], jwks: { keys: [] } },
     apiBaseUrl: 'https://api.wireseal.test',
     turnstileSiteKey: '',
     lastMintedKey: null as string | null,
@@ -75,6 +77,7 @@ async function respond(url: string, init?: RequestInit) {
   return new Response(null, { status: 503 });
 }
 beforeEach(() => {
+  resetClientJwksCacheForTests();
   state.context.turnstileSiteKey = '';
   state.context.zdrOnly = false;
   state.context.lastMintedKey = null;
@@ -988,6 +991,41 @@ describe('First key and test request', () => {
     await act(async () => { probe.button('Run my first request')!.props.onClick!(); });
     expect(requests[0]?.model).toBe(model);
     expect(requests[0]?.zdrOnly).toBe(true);
+  });
+
+  it.each(['valid', 'body', 'provider', 'zdr'])('binds the signed proof to the first response (%s)', async mode => {
+    const pair = await generateEd25519KeyPair();
+    const publicKey = await exportPublicJwk(pair.publicKey, 'fixture');
+    const model = 'wireseal/auto-code:zdr';
+    const receipt = await signReceipt({
+      version: '1', receiptId: generateReceiptId(), issuedAt: new Date().toISOString(), keyId: 'fixture',
+      modelRequested: model, modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq',
+      upstreamRequestId: null, proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
+      requestSha256: await sha256Hex('request'), responseSha256: await sha256Hex('reply'),
+      promptTokens: 1, completionTokens: 3, ttftMs: 8, latencyMs: 10,
+      zdrEnforced: mode !== 'zdr', privacyPolicy: 'zdr',
+    }, pair.privateKey);
+    const gateway = {
+      connected: true, modelRequested: model, modelServed: receipt.modelServed, latencyMs: 123,
+      upstreamProvider: mode === 'provider' ? 'other' : receipt.upstreamProvider,
+      signature: receipt.signature, receiptId: receipt.receiptId, zdrEnforced: true,
+      requestSha256: receipt.requestSha256, responseSha256: mode === 'body' ? await sha256Hex('other') : receipt.responseSha256,
+    };
+    const lookup = Promise.withResolvers<Response>();
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === '/api/jwks') return Response.json({ keys: [publicKey] });
+      if (url.includes('/receipts/')) return lookup.promise;
+      if (init?.body && JSON.parse(String(init.body)).action === 'ping') return Response.json(gateway);
+      return respond(url, init);
+    });
+    await mount('auto_key=1&model=' + encodeURIComponent(model));
+    let task: unknown;
+    await act(async () => { task = probe.button(ui.firstRequestRunBtn)!.props.onClick!(); });
+    expect(probe.find('children', ui.firstRequestConnected)).toBeDefined();
+    expect(probe.find('children', ui.firstRequestReceiptVerified)).toBeUndefined();
+    await act(async () => { lookup.resolve(Response.json(receipt)); await task; });
+    expect(Boolean(probe.find('children', ui.firstRequestReceiptVerified))).toBe(mode === 'valid');
+    expect(probe.find('children', ui.firstRequestConnected)).toBeDefined();
   });
 
   it('discards a late result while minting and cancels the previous request', async () => {

@@ -110,6 +110,21 @@ it('retains the chat reply but explicitly reports an unavailable receipt', async
   expect(verified()).toBe(false);
 });
 
+it('shows a real response immediately while receipt storage is still pending', async () => {
+  const pending = Promise.withResolvers<Response>();
+  const id = generateReceiptId();
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: id } }));
+  receipts.mockImplementation(() => pending.promise);
+  let task: unknown;
+  await act(async () => { task = probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  try {
+    expect(probe.find('children', 'hello back')).toBeDefined();
+    expect(verified()).toBe(false);
+  } finally {
+    await act(async () => { pending.resolve(new Response(null, { status: 404 })); await task; });
+  }
+});
+
 it('bounds a stalled browser call and makes the form usable again', async () => {
   vi.useFakeTimers();
   gateway.mockImplementation(({ signal }) => new Promise((_resolve, reject) => {
@@ -180,7 +195,7 @@ it('requires a ZDR acknowledgement for a strict browser request', async () => {
   expect(successful()).toBe(false);
 });
 
-it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
+it.each(['none', 'id', 'signature', 'request', 'response', 'privacy', 'model', 'served', 'provider'])(
   'checks a signed receipt against this call, including exact JSON bytes (mismatch %s)',
   async (mismatch) => {
     const pair = await generateEd25519KeyPair();
@@ -192,7 +207,8 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
       const receiptId = generateReceiptId();
       const receipt = await signReceipt({
         version: '1', receiptId: mismatch === 'id' ? generateReceiptId() : receiptId,
-        issuedAt: new Date().toISOString(), keyId: 'fixture', modelRequested: 'wireseal/auto-code:zdr',
+        issuedAt: new Date().toISOString(), keyId: 'fixture',
+        modelRequested: mismatch === 'model' ? 'wireseal/auto:zdr' : 'wireseal/auto-code:zdr',
         modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq', upstreamRequestId: null,
         proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
         requestSha256: await sha256Hex(mismatch === 'request' ? 'other' : String(body)),
@@ -204,6 +220,8 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
       return new Response(completion, { headers: {
         [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId,
         [WIRESEAL_HEADERS.SIGNATURE]: mismatch === 'signature' ? 'mismatch' : receipt.signature,
+        [WIRESEAL_HEADERS.MODEL_SERVED]: mismatch === 'served' ? 'other' : receipt.modelServed,
+        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: mismatch === 'provider' ? 'other' : receipt.upstreamProvider,
         [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true',
       } });
     });

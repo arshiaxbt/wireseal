@@ -797,14 +797,21 @@ export async function verifyGatewayExchangeInBrowser(
   exchange: {
     readonly receiptId: string;
     readonly signature: string | null;
-    readonly requestBody: string;
-    readonly responseBody: string;
+    readonly modelRequested: string;
+    readonly modelServed?: string | null;
+    readonly upstreamProvider?: string | null;
     readonly requireZdr: boolean;
-  },
+  } & (
+    | { readonly requestBody: string; readonly responseBody: string }
+    | { readonly requestSha256: string; readonly responseSha256: string }
+  ),
 ) {
   const check = await verifyReceiptInBrowser(receipt, jwks);
   if (!check.ok) return check;
   if (receipt.receiptId !== exchange.receiptId || receipt.stream ||
+      receipt.modelRequested !== exchange.modelRequested ||
+      (exchange.modelServed != null && receipt.modelServed !== exchange.modelServed) ||
+      (exchange.upstreamProvider != null && receipt.upstreamProvider !== exchange.upstreamProvider) ||
       (exchange.signature !== null && receipt.signature !== exchange.signature)) {
     return { ok: false as const, code: 'receiptMismatch' as const };
   }
@@ -813,9 +820,9 @@ export async function verifyGatewayExchangeInBrowser(
   }
   const digest = async (text: string) =>
     bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8ToBytes(text))));
-  const [request, response] = await Promise.all([
-    digest(exchange.requestBody), digest(exchange.responseBody),
-  ]);
+  const [request, response] = 'requestBody' in exchange
+    ? await Promise.all([digest(exchange.requestBody), digest(exchange.responseBody)])
+    : [exchange.requestSha256, exchange.responseSha256];
   if (receipt.requestSha256 !== request || receipt.responseSha256 !== response) {
     return { ok: false as const, code: 'receiptMismatch' as const };
   }

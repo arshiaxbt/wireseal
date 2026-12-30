@@ -266,15 +266,16 @@ async function executeGatewayPingCall(options: {
 
   const targetUrl = `${options.apiBase}/v1/chat/completions`;
   const send = gatewayService ? gatewayService.fetch.bind(gatewayService) : fetch;
+  const body = JSON.stringify({
+    model: options.model,
+    messages: [{ role: 'user', content: options.prompt ?? 'Reply with OK.' }],
+    max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
+    stream: false,
+  });
   const { response: res, rawResponseBody } = await fetchBoundedText(send, targetUrl, {
     method: 'POST',
     headers: reqHeaders,
-    body: JSON.stringify({
-      model: options.model,
-      messages: [{ role: 'user', content: options.prompt ?? 'Reply with OK.' }],
-      max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
-      stream: false,
-    }),
+    body,
     signal,
   }, { timeoutMs, maxBytes: 512 * 1024, readErrorBody: true });
   if (res.status >= 300 && res.status < 400) {
@@ -300,7 +301,16 @@ async function executeGatewayPingCall(options: {
     // A non-JSON success is rejected by the same completion check as an empty reply.
   }
   const rawJson = parseGatewayTestReply(payload);
-  return { res, latencyMs: Math.max(1, Date.now() - startedAt), rawJson };
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  if (!res.ok || !rawJson.content || !res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID)) {
+    return { res, latencyMs, rawJson };
+  }
+  // Capture the exact bytes of this attempt, including provider whitespace.
+  const [requestSha256, responseSha256] = await Promise.all([sha256Hex(body), sha256Hex(rawResponseBody)]);
+  return { res, latencyMs, rawJson, exchange: {
+    modelRequested: options.model, signature: res.headers.get(WIRESEAL_HEADERS.SIGNATURE),
+    requestSha256, responseSha256,
+  } };
 }
 
 export async function GET(request: Request) {
@@ -840,8 +850,8 @@ async function handlePost(request: Request) {
       const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';
 
       let persistedReceipt: WiresealReceipt | null = null;
-      // Optional proof enrichment must not hold up an otherwise successful first call.
-      if (receiptId && !request.signal.aborted) {
+      // The first-call UI checks the receipt asynchronously once the reply is visible.
+      if (!isFirstRequest && receiptId && !request.signal.aborted) {
         const lookup = new AbortController();
         const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - attempt.latencyMs);
         if (remaining > 0) {
@@ -865,6 +875,7 @@ async function handlePost(request: Request) {
           toolCallSafety,
           zdrEnforced,
           receiptId,
+          ...attempt.exchange,
           verifyUrl: receiptId ? `/verify?receipt=${encodeURIComponent(receiptId)}` : '/verify',
           ...(persistedReceipt ? { receipt: persistedReceipt } : {}),
         },

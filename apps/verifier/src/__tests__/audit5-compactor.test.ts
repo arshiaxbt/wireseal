@@ -291,6 +291,47 @@ describe('scheduled work with degraded KV', () => {
 });
 
 describe('Audit #5 public challenge state', () => {
+  it('does not inherit another model’s traffic through a miskeyed snapshot', async () => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    await prove(options, NOW - 60_000, true);
+    await runBatchCompaction(options);
+    const other = 'google/gemma-4-31b-it:free';
+    const record = published(options);
+    expect(record.passive.observedCalls24h).toBe(1);
+    kv.store.set(KV_MODELS_STATUS_KEY, JSON.stringify({ [other]: record }));
+    await prove(options, NOW, false, other);
+    const latest = JSON.parse(kv.store.get(KV_MODELS_STATUS_KEY)!);
+    expect(latest[other].passive.observedCalls24h).toBe(0);
+  });
+
+  it.each([1, 2])('does not rewind a newer compaction seen only on KV read %i', async visible => {
+    const options = await fixture();
+    const kv = options.env.GATEWAY_KV;
+    const run = (nowMs: number, live: boolean) => runBatchCompaction({
+      ...options, nowMs,
+      preloadedCatalog: {
+        providers: new Map(), modelLiveOverrides: new Map([[modelId, live]]), quantizations: new Map(),
+      },
+    });
+    await run(NOW, true);
+    const stale = kv.store.get(KV_MODELS_STATUS_KEY)!;
+    await run(NOW + 60_000, false);
+    const newer = kv.store.get(KV_MODELS_STATUS_KEY)!;
+    expect(published(options).verificationState).toBe('offline');
+    let reads = 0;
+    const get = kv.get.bind(kv);
+    const mock = vi.spyOn(kv, 'get').mockImplementation(async key =>
+      key === KV_MODELS_STATUS_KEY && ++reads !== visible ? stale : get(key),
+    );
+    const late = await run(NOW + 30_000, true);
+    expect(late.modelsPublished).toBe(0);
+    expect(kv.store.get(KV_MODELS_STATUS_KEY)).toBe(newer);
+    mock.mockRestore();
+    expect((await run(NOW + 90_000, true)).modelsPublished).toBeGreaterThan(0);
+    expect(published(options).liveAvailable).toBe(true);
+  });
+
   it.each(['before', 'during'])('retains a second model whose proof arrived %s a cold KV write', async when => {
     const options = await fixture();
     const kv = options.env.GATEWAY_KV;

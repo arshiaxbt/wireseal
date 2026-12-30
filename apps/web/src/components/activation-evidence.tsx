@@ -39,12 +39,14 @@ export function ActivationEvidence({ latencyMs, receiptId, proof, jwks, apiBaseU
   const { t } = useI18n();
   const copy = t.extras.activation;
   const receipt = proof?.state === 'verified' ? proof.receipt : null;
-  const [log, setLog] = React.useState<{ id: string; included: boolean } | null>(null);
+  const subject = React.useMemo(() => ({ receipt, jwks, apiBaseUrl }), [receipt, jwks, apiBaseUrl]);
+  const [log, setLog] = React.useState<{ subject: typeof subject; included: boolean } | null>(null);
   React.useEffect(() => {
+    const { receipt, jwks, apiBaseUrl } = subject;
     if (receipt?.merkleIndex == null) return;
     const controller = new AbortController();
     const publish = (included: boolean) => {
-      if (!controller.signal.aborted) setLog({ id: receipt.receiptId, included });
+      if (!controller.signal.aborted) setLog({ subject, included });
     };
     void import('@/lib/verify-client').then(async ({ verifyReceiptMerkleInclusionInBrowser }) => {
       if (controller.signal.aborted) return;
@@ -54,9 +56,9 @@ export function ActivationEvidence({ latencyMs, receiptId, proof, jwks, apiBaseU
       if (result.status === 'verified' || result.status === 'failed') publish(result.status === 'verified');
     }).catch(() => publish(false));
     return () => controller.abort();
-  }, [receipt, jwks, apiBaseUrl]);
+  }, [subject]);
 
-  const included = log && log.id === receipt?.receiptId ? log.included : undefined;
+  const included = log?.subject === subject ? log.included : undefined;
   const confirmed = (text: string) => (
     <span className="inline-flex items-center gap-1 text-verified">
       <Check aria-hidden="true" className="size-3 shrink-0" />

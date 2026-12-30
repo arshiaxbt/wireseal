@@ -24,14 +24,16 @@ it.each(['included', 'unavailable'])('keeps signature evidence visible as the lo
   const leaf = await hashLeaf(canonicalReceiptPayload(core));
   const cp = await signCheckpoint({ origin: 'wireseal.dev/transparency/v1', treeSize: 1, rootHash: leaf },
     key.privateKey, jwk.kid);
+  let apiBaseUrl = 'https://gateway.test';
+  const next = Promise.withResolvers<Response>();
   const pending = Promise.withResolvers<Response>();
   vi.stubGlobal('fetch', async (url: string) => {
-    if (url.endsWith('/checkpoint')) return pending.promise;
+    if (url.endsWith('/checkpoint')) return url.startsWith('https://other.test') ? next.promise : pending.promise;
     if (url === '/api/jwks') return Response.json(jwks);
     return new Response(leaf);
   });
   const probe = componentProbe(() => ActivationEvidence({
-    latencyMs: 1200, receiptId: receipt.receiptId, apiBaseUrl: 'https://gateway.test', jwks,
+    latencyMs: 1200, receiptId: receipt.receiptId, apiBaseUrl, jwks,
     proof: { state: 'verified', receipt, webCryptoMs: 1 },
   }));
   const shown = (text: string) => Boolean(probe.find('children', text));
@@ -51,6 +53,12 @@ it.each(['included', 'unavailable'])('keeps signature evidence visible as the lo
     });
     expect(shown('Receipt signature verified')).toBe(true);
     expect(shown('Transparency included')).toBe(mode === 'included');
+    apiBaseUrl = 'https://other.test';
+    await probe.render();
+    expect(shown('Transparency pending')).toBe(true);
+    expect(shown('Transparency included')).toBe(false);
+    expect(shown('Inclusion unverified')).toBe(false);
+    next.resolve(new Response('invalid'));
   } finally { await probe.unmount(); }
 });
 

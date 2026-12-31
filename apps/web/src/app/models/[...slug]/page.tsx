@@ -25,6 +25,7 @@ import {
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type WiresealModel,
 } from '@wireseal/shared/models';
+import { ARENA_BENCHMARK_META, type ModelBenchmark } from '@wireseal/shared/arena-benchmarks';
 import {
   getMediaModelById,
   MEDIA_MODELS,
@@ -606,6 +607,21 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
   const endpoint = resolved.kind === 'llm' ? '/v1/chat/completions' : resolved.model.endpoint;
   const encodedModelId = encodeURIComponent(model.id);
 
+  const formatArenaSpecDetail = (benchmark?: ModelBenchmark): string => {
+    if (!benchmark || benchmark.status !== 'ranked') return 'Arena: Unranked';
+    const parts: string[] = [];
+    if (benchmark.textElo !== null) parts.push(`Arena ${benchmark.textElo}`);
+    if (benchmark.webdevElo !== null) parts.push(`Code ${benchmark.webdevElo}`);
+    if (benchmark.imageElo !== null) {
+      parts.push(
+        benchmark.imageRank !== null
+          ? `Arena #${benchmark.imageRank} · ${benchmark.imageElo} Elo`
+          : `Arena ${benchmark.imageElo} Elo`,
+      );
+    }
+    return parts.length > 0 ? parts.join(' · ') : 'Arena: Ranked';
+  };
+
   const specs: ReadonlyArray<{
     readonly label: string;
     readonly value: string;
@@ -627,7 +643,7 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
           {
             label: 'Speed',
             value: `~${resolved.model.typicalTokPerSec} tok/s`,
-            detail: `Reasoning ${resolved.model.scores.reasoning} · Code ${resolved.model.scores.coding}`,
+            detail: formatArenaSpecDetail(resolved.model.benchmark),
           },
           {
             label: 'Capabilities',
@@ -647,7 +663,9 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             value: resolved.model.specLabel,
             detail: resolved.model.defaultVoice
               ? `Voice: ${resolved.model.defaultVoice}`
-              : `Power ${resolved.model.powerScore}/100`,
+              : resolved.model.benchmark?.status === 'ranked'
+                ? formatArenaSpecDetail(resolved.model.benchmark)
+                : `Power ${resolved.model.powerScore}/100`,
           },
           {
             label: 'Speed',
@@ -821,6 +839,29 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             </div>
           ))}
         </dl>
+        {(resolved.kind === 'llm' || resolved.model.benchmark?.status === 'ranked') && (
+          <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+            Ranked by{' '}
+            <a
+              href={ARENA_BENCHMARK_META.attributionUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
+            >
+              Arena
+            </a>{' '}
+            (
+            <a
+              href={ARENA_BENCHMARK_META.datasetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
+            >
+              CC BY 4.0
+            </a>
+            ) · Snapshot <span dir="ltr">{ARENA_BENCHMARK_META.publishedAt}</span>
+          </p>
+        )}
       </section>
 
       {/* Interactive Ready-to-Use API Snippets */}

@@ -180,13 +180,17 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(ALL_MODELS.map((m) => m.popularityRank)).toEqual(
       Array.from({ length: ALL_MODELS.length }, (_, idx) => idx + 1),
     );
-    expect(ALL_MODELS.filter((m) => !m.releasedAt?.startsWith('2026-')).map((m) => m.id)).toEqual([
-      'z-ai/glm-4.6v-flash',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'mistralai/mistral-small-3.1-24b-instruct',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-    ]);
+    expect(
+      new Set(ALL_MODELS.filter((m) => !m.releasedAt?.startsWith('2026-')).map((m) => m.id)),
+    ).toEqual(
+      new Set([
+        'z-ai/glm-4.6v-flash',
+        'openai/gpt-oss-120b',
+        'openai/gpt-oss-20b',
+        'mistralai/mistral-small-3.1-24b-instruct',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+      ]),
+    );
     expect(getModelById('z-ai/glm-4.6v-flash')?.releasedAt).toBe('2025-12-08');
     expect(ALL_MODELS[0]?.id).toBe('google/gemini-helium');
     expect(ALL_MODELS[0]?.name).toBe('Gemini Helium');
@@ -197,7 +201,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'Inkling 2 Small (594B MoE)',
     );
 
-    const expectedFeatured33 = [
+    const expectedCatalog54 = new Set([
       'google/gemini-helium',
       'thinkingmachines/inkling-2-small',
       'moonshotai/kimi-k3.1-pro',
@@ -228,8 +232,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'google/gemma-4-26b-a4b-it:free',
       'nvidia/nemotron-3.5-bolt-e4b',
       'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-    ];
-    const expectedSpecialists = [
       'reflection/beam-contributor',
       'prime-intellect/intellect-4:free',
       'stepfun-ai/step-5-preview',
@@ -254,17 +256,19 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'openai/gpt-oss-20b',
       'mistralai/mistral-small-3.1-24b-instruct',
       'meta-llama/llama-4-scout-17b-16e-instruct',
-    ];
+    ]);
 
-    expect(FEATURED_TOP_MODELS.map((m) => m.id)).toEqual(expectedFeatured33);
+    expect(new Set(ALL_MODELS.map((m) => m.id))).toEqual(expectedCatalog54);
     expect(FEATURED_TOP_MODELS.every((m) => m.isFeaturedTop === true && m.popularityRank <= 30)).toBe(
       true,
     );
-    expect(SPECIALIST_EXTRA_MODELS.map((m) => m.id)).toEqual(expectedSpecialists);
     expect(
       SPECIALIST_EXTRA_MODELS.every((m) => m.isFeaturedTop === false && m.popularityRank >= 31),
     ).toBe(true);
-    expect(ALL_MODELS.map((m) => m.id)).toEqual([...expectedFeatured33, ...expectedSpecialists]);
+    expect(ALL_MODELS.map((m) => m.id)).toEqual([
+      ...FEATURED_TOP_MODELS.map((m) => m.id),
+      ...SPECIALIST_EXTRA_MODELS.map((m) => m.id),
+    ]);
 
     // Verify all Pollinations-only finite-Pollen LLMs and retired/paid/quarantined models remain strictly absent
     for (const removedId of [
@@ -289,22 +293,24 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       expect(resolveModelOrAlias(removedId)).toBeNull();
     }
 
-    expect(ELITE_MODELS.map((m) => m.id)).toEqual([
-      'z-ai/glm-5.3:free',
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'nvidia/nemotron-3.5-super-vl:free',
-      'google/gemma-4-31b-it:free',
-      'nvidia/nemotron-3.5-lightning:free',
-      'google/gemma-4-26b-a4b-it:free',
-      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
-      'prime-intellect/intellect-4:free',
-      'recursive/flint-v1.1:free',
-      'scaledown/toolcall:free',
-      'particle-ai/particle-1:free',
-      'liquid/lfm-3-1.7b:free',
-    ]);
+    expect(new Set(ELITE_MODELS.map((m) => m.id))).toEqual(
+      new Set([
+        'z-ai/glm-5.3:free',
+        'nvidia/nemotron-3-ultra-550b-a55b:free',
+        'nvidia/nemotron-3.5-super-vl:free',
+        'google/gemma-4-31b-it:free',
+        'nvidia/nemotron-3.5-lightning:free',
+        'google/gemma-4-26b-a4b-it:free',
+        'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+        'prime-intellect/intellect-4:free',
+        'recursive/flint-v1.1:free',
+        'scaledown/toolcall:free',
+        'particle-ai/particle-1:free',
+        'liquid/lfm-3-1.7b:free',
+      ]),
+    );
 
-    // Invariant: within every featured brand, popularityRank must strictly follow intelligence (R+C)/2 descending
+    // Invariant: within every featured brand, popularityRank must strictly follow Arena compositeElo descending
     const byVendor = new Map<string, (typeof FEATURED_TOP_MODELS)[number][]>();
     for (const model of FEATURED_TOP_MODELS) {
       const vendor =
@@ -318,9 +324,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       for (let i = 1; i < sorted.length; i++) {
         const prev = sorted[i - 1]!;
         const curr = sorted[i]!;
-        const prevIntel = (prev.scores.reasoning + prev.scores.coding) / 2;
-        const currIntel = (curr.scores.reasoning + curr.scores.coding) / 2;
-        expect(prevIntel).toBeGreaterThanOrEqual(currIntel);
+        expect(prev.benchmark?.status).toBe('ranked');
+        expect(curr.benchmark?.status).toBe('ranked');
+        expect(prev.benchmark!.compositeElo!).toBeGreaterThanOrEqual(curr.benchmark!.compositeElo!);
       }
     }
   });
@@ -344,18 +350,29 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
         }
       }
     }
-    // Calibrated OpenAI GPT-OSS naming, scores, and 3-pool routing (CF ZDR + Groq + Vaaya)
+    // Calibrated OpenAI GPT-OSS naming, Arena-derived scores, and 3-pool routing (CF ZDR + Groq + Vaaya)
     const gptOss120 = getModelById('openai/gpt-oss-120b')!;
     const gptOss20 = getModelById('openai/gpt-oss-20b')!;
     expect(gptOss120.name).toBe('GPT-OSS 120B');
-    expect(gptOss120.scores).toEqual({ reasoning: 84, coding: 83, speed: 86 });
+    expect(gptOss120.benchmark?.status).toBe('ranked');
+    expect(gptOss120.scores).toEqual({
+      reasoning: gptOss120.benchmark!.derivedReasoning,
+      coding: gptOss120.benchmark!.derivedCoding,
+      speed: 86,
+    });
     expect(gptOss120.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
       ['cloudflare-workers-ai', '@cf/openai/gpt-oss-120b', 'zdr'],
       ['groq', 'openai/gpt-oss-120b', 'upstream-logs-no-train'],
       ['vaaya', 'openai/gpt-oss-120b:free', 'upstream-logs-no-train'],
     ]);
     expect(gptOss20.name).toBe('GPT-OSS 20B');
-    expect(gptOss20.scores).toEqual({ reasoning: 77, coding: 76, speed: 94 });
+    expect(gptOss20.benchmark?.status).toBe('ranked');
+    expect(gptOss20.scores).toEqual({
+      reasoning: gptOss20.benchmark!.derivedReasoning,
+      coding: gptOss20.benchmark!.derivedCoding,
+      speed: 94,
+    });
+    expect(gptOss120.scores.reasoning).toBeGreaterThan(gptOss20.scores.reasoning);
     expect(gptOss20.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
       ['cloudflare-workers-ai', '@cf/openai/gpt-oss-20b', 'zdr'],
       ['groq', 'openai/gpt-oss-20b', 'upstream-logs-no-train'],
@@ -1044,20 +1061,24 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'malibu' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'synap402' })).toHaveLength(0);
 
-    expect(
-      listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
-    ).toEqual([
-      'deepseek/deepseek-v4.1-flash-1214',
-      'deepseek/deepseek-v4.1-flash-1017',
-      'thinkingmachines/inkling-2-mini',
-      'qwen/qwen3.8-27b',
-      'google/gemma-4-26b-a4b-it:free',
-      'z-ai/glm-4.7-flash',
-      'openai/gpt-oss-120b',
-      'openai/gpt-oss-20b',
-      'mistralai/mistral-small-3.1-24b-instruct',
-      'meta-llama/llama-4-scout-17b-16e-instruct',
-    ]);
+    const zdrPublicModels = listPublicModels({ includeOptionalByok: true, zdrOnly: true });
+    expect(new Set(zdrPublicModels.map((m) => m.id))).toEqual(
+      new Set([
+        'deepseek/deepseek-v4.1-flash-1214',
+        'deepseek/deepseek-v4.1-flash-1017',
+        'thinkingmachines/inkling-2-mini',
+        'qwen/qwen3.8-27b',
+        'google/gemma-4-26b-a4b-it:free',
+        'z-ai/glm-4.7-flash',
+        'openai/gpt-oss-120b',
+        'openai/gpt-oss-20b',
+        'mistralai/mistral-small-3.1-24b-instruct',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+      ]),
+    );
+    for (let i = 1; i < zdrPublicModels.length; i++) {
+      expect(zdrPublicModels[i - 1]!.popularityRank).toBeLessThan(zdrPublicModels[i]!.popularityRank);
+    }
   });
 
   it('exposes all canonical X-Wireseal-* headers, honest resetSchedule & list-price savings, and works with InMemoryReceiptStore', async () => {

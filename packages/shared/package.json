@@ -55,6 +55,10 @@
       "types": "./dist/models.d.ts",
       "import": "./dist/models.js"
     },
+    "./arena-benchmarks": {
+      "types": "./dist/arena-benchmarks.d.ts",
+      "import": "./dist/arena-benchmarks.js"
+    },
     "./media-models": {
       "types": "./dist/media-models.d.ts",
       "import": "./dist/media-models.js"

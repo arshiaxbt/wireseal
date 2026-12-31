@@ -30,6 +30,7 @@
     "lint:oxlint": "oxlint --config .oxlintrc.json --quiet apps packages scripts",
     "knip": "knip --no-exit-code",
     "check:oss": "node scripts/check-oss-boundaries.mjs",
+    "sync:benchmarks": "node scripts/sync-benchmarks.mjs",
     "refresh:assets": "node scripts/render-github-assets.mjs --refresh-live",
     "deploy:staging": "turbo run deploy:staging",
     "deploy:prod": "turbo run deploy:prod"
@@ -37,6 +38,8 @@
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",
     "@vitest/coverage-v8": "4.1.12",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "knip": "^6.58.0",
     "oxlint": "^1.99.0",
     "turbo": "^2.5.0",

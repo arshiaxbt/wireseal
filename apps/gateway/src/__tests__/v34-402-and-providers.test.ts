@@ -284,6 +284,7 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
 
     const nowMs = Date.parse('2026-12-21T20:10:00.000Z');
     let sleepCalls = 0;
+    let includeDepletedGoogle = false;
 
     const makeApp = () =>
       createGatewayApp({
@@ -293,6 +294,16 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
         },
         resolveUserCombos: async () => [comboPreset],
         resolveUserCredentials: async () => [
+          ...(includeDepletedGoogle
+            ? [
+                {
+                  provider: 'google-ai-studio' as const,
+                  keyLabel: 'primary',
+                  apiKey: 'AIza-google-depleted',
+                  quotaSource: 'byok' as const,
+                },
+              ]
+            : []),
           {
             provider: 'nvidia-nim',
             keyLabel: 'primary',
@@ -308,6 +319,12 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
         ],
         fetchImpl: async (input, init) => {
           const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (url.startsWith('https://generativelanguage.googleapis.com/')) {
+            return new Response(
+              JSON.stringify({ error: { message: 'Google AI Studio free quota exhausted' } }),
+              { status: 402, headers: { 'Content-Type': 'application/json' } },
+            );
+          }
           if (url.startsWith('https://integrate.api.nvidia.com/')) {
             return new Response(
               JSON.stringify({ error: { message: 'NVIDIA NIM free credits exhausted' } }),
@@ -373,7 +390,8 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
     // Clear cooldown before testing wireseal/flagship
     await clearProviderCooldown(env, { userId: 'user_v34_cascade', provider: 'nvidia-nim' });
 
-    // (b) wireseal/flagship -> NIM 402 on top connected flagship (inkling-2-small) -> cascades to OpenRouter flagship
+    // (b) wireseal/flagship -> #1 flagship Google AI Studio (gemini-helium) 402 -> cascades to OpenRouter flagship
+    includeDepletedGoogle = true;
     const { executionCtx: ctxB, flushWaitUntil: flushB } = createMockExecutionContext();
     const flagshipRes = await app.fetch(
       new Request('http://api.wireseal.dev/v1/messages', {
@@ -392,6 +410,7 @@ describe('Wireseal V3.4/V4.0 — HTTP 402 Failover, 15m Cooldowns, Zero-Card Ada
       ctxB,
     );
     await flushB();
+    includeDepletedGoogle = false;
     expect(flagshipRes.status).toBe(200);
     expect(Number(flagshipRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT))).toBeGreaterThanOrEqual(1);
     expect(flagshipRes.headers.get(WIRESEAL_HEADERS.FAILOVER_REASON)).toBe(

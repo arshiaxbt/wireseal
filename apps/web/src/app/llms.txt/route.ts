@@ -4,6 +4,7 @@ import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
   ALL_MODELS,
+  ARENA_BENCHMARK_META,
   DECISION_MODELS,
   MAX_COMBO_STEPS,
   MAX_CREDENTIALS_PER_USER,
@@ -151,6 +152,7 @@ export async function GET() {
     `- [Setup and troubleshooting](${appUrl}/guides) — ${ALL_GUIDE_PAGES.length} guides. [Docs MCP](${apiBase}/docs/mcp) is read-only and requires no token.`,
     `- [Agent card](${appUrl}/.well-known/agent-card.json) and [public skills](${appUrl}/.well-known/agent-skills/index.json). Install with \`npx skills add arshiaxbt/wireseal\`.`,
     `- Catalog: ${totalModels} verified models (${ALL_MODELS.length} LLMs: ${formatCategorySummary()}; ${MEDIA_MODELS.length} Multimodal/Decision: ${formatModalitySummary()}) across ${providerCount} zero-card providers.`,
+    `- Benchmarks: LLM and image capability rankings are calibrated from official Arena (${ARENA_BENCHMARK_META.attributionUrl}, dataset ${ARENA_BENCHMARK_META.dataset}, ${ARENA_BENCHMARK_META.license}, snapshot ${ARENA_BENCHMARK_META.publishedAt}); models not yet listed on Arena are marked Unranked.`,
     `- Semantic Aliases (${SEMANTIC_ALIASES.length + MEDIA_SEMANTIC_ALIASES.length}) & Starter Combos (${STARTER_COMBO_TEMPLATES.length}): \`wireseal/never-stop\`, \`wireseal/auto-code\`, \`wireseal/decision\`, plus up to ${MAX_USER_ROUTING_PRESETS} custom combos (${MAX_COMBO_STEPS} steps each).`,
     '- Strict routing excludes Groq and OpenRouter. Check the model’s eligible routes before using `:zdr`.',
     '- Pricing: $0.00/mo with 0% BYOK markup (advance notice provided before any fee policy change), Zero-Operator-AI-Spend, zero credit card required.',

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 export * from './models.js';
+export * from './arena-benchmarks.js';
 export * from './model-identity.js';
 export * from './media-models.js';
 export * from './provider-quotas.js';

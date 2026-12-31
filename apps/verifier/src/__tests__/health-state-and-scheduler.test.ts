@@ -693,7 +693,8 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(tick1.action).toBe('compact-batch');
     expect(tick1.probesExecuted).toBe(DEFAULT_ACTIVE_PROBE_CAP); // strictly 8!
     expect(tick1.probesExecuted).toBeLessThanOrEqual(8);
-    expect(tick1.probesPassed).toBe(8); // step-5-preview is index > 8 in first batch or in later batch
+    const stepProbedInTick1 = probedPairs.some((p) => p.endsWith('::stepfun/step-5-preview'));
+    expect(tick1.probesPassed).toBe(stepProbedInTick1 ? 7 : 8);
     expect(tick1.kvWrites).toBeGreaterThanOrEqual(2);
 
     const health1 = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));

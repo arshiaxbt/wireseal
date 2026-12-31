@@ -7,6 +7,7 @@ import {
   MAX_COMBO_STEPS,
   SEMANTIC_ALIASES,
 } from '@wireseal/shared/models';
+import { ARENA_BENCHMARK_META } from '@wireseal/shared/arena-benchmarks';
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES, type MediaModality } from '@wireseal/shared/media-models';
 import {
   ACCOUNT_HELP, CATALOG, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION,
@@ -2530,7 +2531,7 @@ export async function GET() {
           tags: ['Catalog & Discovery'],
           summary: 'List live-verified free LLMs, Multimodal, and Calibrated Decision models across zero-card providers',
           description:
-            "Returns the OpenAI-compatible live model list enriched with x_verification, x_privacy and routes[].live_available. Unauthenticated requests return the full live catalog across zero-card providers. Authenticated requests (Authorization: Bearer wsl_live_...) automatically return only models immediately usable on the caller's enabled Free Cloud pools and connected OAuth/BYOK credentials (respecting scoped key allowlists and ZDR-only key policies); pass include_unconnected=true (or connected_only=false) to retrieve the full live catalog.",
+            `Returns the OpenAI-compatible live model list enriched with benchmark (official Arena Elo & rank from ${ARENA_BENCHMARK_META.dataset}, ${ARENA_BENCHMARK_META.license}, snapshot ${ARENA_BENCHMARK_META.publishedAt}), x_verification, x_privacy and routes[].live_available. Unauthenticated requests return the full live catalog across zero-card providers. Authenticated requests (Authorization: Bearer wsl_live_...) automatically return only models immediately usable on the caller's enabled Free Cloud pools and connected OAuth/BYOK credentials (respecting scoped key allowlists and ZDR-only key policies); pass include_unconnected=true (or connected_only=false) to retrieve the full live catalog.`,
           security: [{}, { BearerAuth: [] }, { OAuth2: ['mcp:read'] }],
           parameters: [
             {

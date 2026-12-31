@@ -32,6 +32,7 @@ import {
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
+import { ARENA_BENCHMARK_META } from '@wireseal/shared/arena-benchmarks';
 import {
   MEDIA_MODELS,
   type MediaTabGroup,
@@ -112,6 +113,8 @@ import {
   buildMediaSnippet,
   buildUniversalSnippet,
   countUniquePools,
+  formatArenaDetailSummary,
+  formatArenaRowBadge,
   getTrendingRank,
   groupMediaByBrand,
   groupModelsByBrand,
@@ -1692,6 +1695,24 @@ export function BeamSplitModels() {
                   >
                     {displayName}
                   </span>
+                  {(() => {
+                    const arenaBadge = formatArenaRowBadge(model.benchmark);
+                    return (
+                      <span
+                        dir="ltr"
+                        data-arena-badge={arenaBadge.ranked ? 'ranked' : 'unranked'}
+                        title={arenaBadge.title}
+                        className={cn(
+                          'hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums md:inline',
+                          arenaBadge.ranked
+                            ? 'text-secondary-foreground'
+                            : 'text-muted-foreground',
+                        )}
+                      >
+                        {arenaBadge.label}
+                      </span>
+                    );
+                  })()}
                 </div>
                 {model.complianceGate === 'data-sale-optin' && (
                   <span
@@ -1847,6 +1868,13 @@ export function BeamSplitModels() {
                       <span className="text-muted-foreground">{t.home.authenticity}</span>
                       <span dir="ltr" className="text-[11px] text-muted-foreground">
                         · {model.bestFor}
+                      </span>
+                      <span
+                        dir="ltr"
+                        data-arena-detail={model.benchmark?.status ?? 'unranked'}
+                        className="font-mono text-[10.5px] tabular-nums text-secondary-foreground"
+                      >
+                        · {formatArenaDetailSummary(model.benchmark)}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -2274,6 +2302,16 @@ export function BeamSplitModels() {
                 >
                   {displayName}
                 </span>
+                {media.benchmark?.status === 'ranked' && (
+                  <span
+                    dir="ltr"
+                    data-arena-badge="ranked"
+                    title={formatArenaRowBadge(media.benchmark).title}
+                    className="hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-secondary-foreground md:inline"
+                  >
+                    {formatArenaRowBadge(media.benchmark).label}
+                  </span>
+                )}
                 {showCategoryTag && (
                   <span className="hidden shrink-0 rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
                     {getCategoryLabel(media.tabGroup)}
@@ -3954,6 +3992,31 @@ export function BeamSplitModels() {
             )}
           </motion.div>
         </AnimatePresence>
+
+        <p
+          data-arena-attribution="true"
+          className="pt-5 text-center font-mono text-[11px] text-muted-foreground"
+        >
+          Ranked by{' '}
+          <a
+            href={ARENA_BENCHMARK_META.attributionUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
+          >
+            Arena
+          </a>{' '}
+          (
+          <a
+            href={ARENA_BENCHMARK_META.datasetUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
+          >
+            CC BY 4.0
+          </a>
+          ) · Snapshot <span dir="ltr">{ARENA_BENCHMARK_META.publishedAt}</span>
+        </p>
       </div>
 
       {/* Floating Bottom Compare & Auto-Switch Chain Dock */}

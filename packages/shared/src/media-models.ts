@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PrivacyPolicy } from './headers.js';
+import { getModelBenchmark, type ModelBenchmark } from './arena-benchmarks.js';
 import type {
   ComplianceGate,
   ModelAccessMode,
@@ -63,6 +64,8 @@ export interface WiresealMediaModel {
   readonly tabGroup: MediaTabGroup;
   readonly endpoint: MediaEndpointPath;
   readonly bestFor: string;
+  /** Official Arena (lmarena.ai, CC BY 4.0) benchmark metadata when matched (e.g. Text-to-Image), else unranked. */
+  readonly benchmark?: ModelBenchmark;
   /** Benchmark-grounded 0-100 quality rating across its modality. */
   readonly powerScore: number;
   /** Concise output/spec badge (e.g., "5.5B Multi-Ref", "30 Voices", "32K Vec", ".glb 3D"). */
@@ -98,7 +101,7 @@ export interface MediaSemanticAlias {
  * Image [4], Audio TTS/STT [14], 3D/Video [2], RAG/Embeddings/Rerank/OCR [14], and Decision [14]) —
  * strictly Zero-Card, Zero-Finite-Starter-Trap, and 100% Zero-Operator-AI-Spend.
  */
-export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
+const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
   // =========================================================================
   // IMAGE GENERATION & EDITING (4 recurring $0 models)
   // =========================================================================
@@ -1824,7 +1827,12 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     description:
       'OCR.space Engine 2 plain-text OCR (25,000 requests/mo, 500/day/IP, 1 MB max, commercial use allowed, non-ZDR).',
   },
-] as const;
+];
+
+export const MEDIA_MODELS: readonly WiresealMediaModel[] = RAW_MEDIA_MODELS.map((model) => ({
+  ...model,
+  benchmark: getModelBenchmark(model.id),
+}));
 
 /** All 14 live-verified strictly-2026 recurring $0 calibrated Decision / System One models (`tabGroup: 'decision'`). */
 export const DECISION_MODELS: readonly WiresealMediaModel[] = MEDIA_MODELS.filter(

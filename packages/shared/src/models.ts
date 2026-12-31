@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { PrivacyPolicy, ProbeTrack } from './headers.js';
+import { getModelBenchmark, UNRANKED_SCORE_CAP, type ModelBenchmark } from './arena-benchmarks.js';
 import { getMediaModelById, resolveMediaModelOrAlias } from './media-models.js';
 export type { HourlyMetricBucket, RouteComplexityTier } from './header-constants.js';
 
@@ -1289,7 +1290,9 @@ export interface WiresealModel {
   /** Concise 2-3 word use-case label for Beam Split B comparison UI. */
   readonly bestFor: string;
   readonly category: ModelCategory;
-  /** Benchmark-grounded 0-100 comparative scores for UI comparison bars. */
+  /** Official Arena (lmarena.ai, CC BY 4.0) benchmark metadata or explicit unranked status. */
+  readonly benchmark?: ModelBenchmark;
+  /** Benchmark-grounded 0-100 comparative scores calibrated from official Arena leaderboards. */
   readonly scores: ModelComparisonScores;
   /** Representative output throughput in tokens/sec. */
   readonly typicalTokPerSec: number;
@@ -1684,8 +1687,7 @@ export { parseInlineModelChain as parseModelChain };
  * Every route strictly enforces `requiresUserCredential: true` (Zero-Operator-AI-Spend) and
  * recurring `$0.00` quotas across all failover providers.
  */
-export const ELITE_MODELS: readonly WiresealModel[] = (
-  [
+const RAW_ELITE_MODELS: readonly WiresealModel[] = [
     {
       id: 'z-ai/glm-5.3:free',
       name: 'GLM-5.3 (753B MoE)',
@@ -2620,17 +2622,13 @@ export const ELITE_MODELS: readonly WiresealModel[] = (
         },
       ],
     },
-  ] satisfies readonly WiresealModel[]
-)
-  .slice()
-  .sort((a, b) => a.popularityRank - b.popularityRank);
+  ];
 
 /**
  * Tier 2 — Recurring free BYOK, OAuth and zero-signup cloud models.
  * User-supplied credentials only, never pooled, never operator-owned, with explicit privacyPolicy & complianceGate.
  */
-export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
-  [
+const RAW_OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = [
     {
       id: 'google/gemini-helium',
       name: 'Gemini Helium',
@@ -4863,16 +4861,81 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
         },
       ],
     },
-  ] satisfies readonly WiresealModel[]
-)
-  .slice()
-  .sort((a, b) => a.popularityRank - b.popularityRank);
+  ];
 
-/** Recurring free LLMs ranked by popularity. Decision models live in MEDIA_MODELS. */
-export const ALL_MODELS: readonly WiresealModel[] = [
-  ...ELITE_MODELS,
-  ...OPTIONAL_BYOK_MODELS,
-].sort((a, b) => a.popularityRank - b.popularityRank);
+/**
+ * Calibrate LLM reasoning/coding scores and canonical popularityRank strictly from official Arena
+ * (`lmarena-ai/leaderboard-dataset`, CC BY 4.0) snapshots while preserving live speed estimates.
+ * Officially ranked models occupy contiguous ranks `1..N` sorted by `compositeElo` descending;
+ * unbenchmarked models are capped at `<= 70` and strictly follow all ranked models.
+ */
+const CALIBRATED_ALL_MODELS: readonly WiresealModel[] = (() => {
+  const withBenchmarks = [...RAW_ELITE_MODELS, ...RAW_OPTIONAL_BYOK_MODELS].map((model) => {
+    const benchmark = getModelBenchmark(model.id);
+    if (
+      benchmark.status === 'ranked' &&
+      benchmark.derivedReasoning !== null &&
+      benchmark.derivedCoding !== null
+    ) {
+      return {
+        ...model,
+        scores: {
+          reasoning: benchmark.derivedReasoning,
+          coding: benchmark.derivedCoding,
+          speed: model.scores.speed,
+        },
+        benchmark,
+      };
+    }
+    return {
+      ...model,
+      scores: {
+        reasoning: Math.min(model.scores.reasoning, UNRANKED_SCORE_CAP),
+        coding: Math.min(model.scores.coding, UNRANKED_SCORE_CAP),
+        speed: model.scores.speed,
+      },
+      benchmark,
+    };
+  });
+
+  withBenchmarks.sort((a, b) => {
+    const rankedA = a.benchmark.status === 'ranked' ? 0 : 1;
+    const rankedB = b.benchmark.status === 'ranked' ? 0 : 1;
+    if (rankedA !== rankedB) return rankedA - rankedB;
+    if (rankedA === 0) {
+      const compDiff = (b.benchmark.compositeElo ?? 0) - (a.benchmark.compositeElo ?? 0);
+      if (compDiff !== 0) return compDiff;
+    } else {
+      const scoreDiff =
+        b.scores.reasoning + b.scores.coding - (a.scores.reasoning + a.scores.coding);
+      if (scoreDiff !== 0) return scoreDiff;
+    }
+    if (a.popularityRank !== b.popularityRank) return a.popularityRank - b.popularityRank;
+    return a.id.localeCompare(b.id);
+  });
+
+  return withBenchmarks.map((model, index) => {
+    const popularityRank = index + 1;
+    return {
+      ...model,
+      popularityRank,
+      isFeaturedTop: popularityRank <= 30,
+    };
+  });
+})();
+
+/** Tier 1 — OpenRouter Free PKCE (`:free`, zero card, zero KYC) models in Arena rank order. */
+export const ELITE_MODELS: readonly WiresealModel[] = CALIBRATED_ALL_MODELS.filter(
+  (m) => m.isElite,
+);
+
+/** Tier 2 — Recurring free BYOK, OAuth and zero-signup cloud models in Arena rank order. */
+export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = CALIBRATED_ALL_MODELS.filter(
+  (m) => !m.isElite,
+);
+
+/** Recurring free LLMs ranked by official Arena benchmark order. Decision models live in MEDIA_MODELS. */
+export const ALL_MODELS: readonly WiresealModel[] = CALIBRATED_ALL_MODELS;
 
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
 export { ALL_MODELS as CURATED_MODELS };

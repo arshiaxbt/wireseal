@@ -5,6 +5,7 @@ import {
   type ModelCategory,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
+import type { ModelBenchmark } from '@wireseal/shared/arena-benchmarks';
 import {
   type MediaTabGroup,
   type WiresealMediaModel,
@@ -127,6 +128,8 @@ const ESTABLISHED_LLM_BRANDS: ReadonlySet<BrandKey> = new Set([
   'cohere',
   'xiaomi',
   'tencent',
+  'stepfun-ai',
+  'reflection',
 ]);
 
 /**
@@ -170,10 +173,7 @@ export function getTrendingRank(modelId: string): number {
  */
 export const NICHE_LLM_BRANDS: ReadonlySet<string> = new Set([
   'poolside',
-  'stepfun',
-  'stepfun-ai',
   'prime-intellect',
-  'reflection',
   'recursive',
   'upstage',
   'liquid',
@@ -184,10 +184,126 @@ export const NICHE_LLM_BRANDS: ReadonlySet<string> = new Set([
 ]);
 
 export function isNicheLlmEntry(entry: EnrichedModelEntry): boolean {
+  if (entry.model.benchmark?.status === 'ranked') return false;
   const brandKey = getModelBrandKey(entry.model);
   if (NICHE_LLM_BRANDS.has(brandKey)) return true;
   if (ESTABLISHED_LLM_BRANDS.has(brandKey)) return false;
   return !entry.model.isFeaturedTop;
+}
+
+export function formatArenaRowBadge(benchmark?: ModelBenchmark): {
+  readonly label: string;
+  readonly title: string;
+  readonly ranked: boolean;
+} {
+  if (!benchmark || benchmark.status !== 'ranked') {
+    return {
+      label: 'Unranked',
+      title: 'Not yet listed on official Arena leaderboards (lmarena.ai · CC BY 4.0)',
+      ranked: false,
+    };
+  }
+  const parts: string[] = [];
+  if (benchmark.textElo !== null) {
+    parts.push(
+      benchmark.textRank !== null
+        ? `Arena Text #${benchmark.textRank} (${benchmark.textElo} Elo)`
+        : `Arena Text ${benchmark.textElo} Elo`,
+    );
+  }
+  if (benchmark.webdevElo !== null) {
+    parts.push(
+      benchmark.webdevRank !== null
+        ? `WebDev #${benchmark.webdevRank} (${benchmark.webdevElo} Elo)`
+        : `WebDev ${benchmark.webdevElo} Elo`,
+    );
+  }
+  if (benchmark.visionElo !== null) {
+    parts.push(
+      benchmark.visionRank !== null
+        ? `Vision #${benchmark.visionRank} (${benchmark.visionElo} Elo)`
+        : `Vision ${benchmark.visionElo} Elo`,
+    );
+  }
+  if (benchmark.imageElo !== null) {
+    parts.push(
+      benchmark.imageRank !== null
+        ? `Image #${benchmark.imageRank} (${benchmark.imageElo} Elo)`
+        : `Image ${benchmark.imageElo} Elo`,
+    );
+  }
+  const label =
+    benchmark.textElo !== null
+      ? `Arena ${benchmark.textElo}`
+      : benchmark.webdevElo !== null
+        ? `Code ${benchmark.webdevElo}`
+        : benchmark.imageElo !== null
+          ? `Arena ${benchmark.imageElo}`
+          : 'Ranked';
+  return {
+    label,
+    title: `${parts.join(' · ')} · ${benchmark.source} (${benchmark.license}, ${benchmark.publishedAt})`,
+    ranked: true,
+  };
+}
+
+export function formatArenaDetailSummary(benchmark?: ModelBenchmark): string {
+  if (!benchmark || benchmark.status !== 'ranked') {
+    return 'Arena: Unranked';
+  }
+  const parts: string[] = [];
+  if (benchmark.textElo !== null) {
+    parts.push(
+      benchmark.textRank !== null
+        ? `Arena ${benchmark.textElo} (#${benchmark.textRank})`
+        : `Arena ${benchmark.textElo}`,
+    );
+  }
+  if (benchmark.webdevElo !== null) {
+    parts.push(
+      benchmark.webdevRank !== null
+        ? `Code ${benchmark.webdevElo} (#${benchmark.webdevRank})`
+        : `Code ${benchmark.webdevElo}`,
+    );
+  }
+  if (benchmark.visionElo !== null && parts.length < 2) {
+    parts.push(
+      benchmark.visionRank !== null
+        ? `Vision ${benchmark.visionElo} (#${benchmark.visionRank})`
+        : `Vision ${benchmark.visionElo}`,
+    );
+  }
+  if (benchmark.imageElo !== null) {
+    parts.push(
+      benchmark.imageRank !== null
+        ? `Arena ${benchmark.imageElo} (#${benchmark.imageRank})`
+        : `Arena ${benchmark.imageElo}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Arena: Ranked';
+}
+
+function getBestArenaLlmElo(models: readonly EnrichedModelEntry[]): number | null {
+  let best: number | null = null;
+  for (const entry of models) {
+    const b = entry.model.benchmark;
+    if (b?.status === 'ranked' && b.compositeElo !== null) {
+      if (best === null || b.compositeElo > best) best = b.compositeElo;
+    }
+  }
+  return best;
+}
+
+function getBestArenaMediaElo(models: readonly WiresealMediaModel[]): number | null {
+  let best: number | null = null;
+  for (const model of models) {
+    const b = model.benchmark;
+    const elo = b?.status === 'ranked' ? (b.imageElo ?? b.videoElo) : null;
+    if (elo !== null && (best === null || elo > best)) {
+      best = elo;
+    }
+  }
+  return best;
 }
 
 function computeLlmModelStrength(entry: EnrichedModelEntry): number {
@@ -494,6 +610,7 @@ export function groupMediaByBrand(items: readonly WiresealMediaModel[]): readonl
       const minRank = sorted[0]?.popularityRank ?? Number.MAX_SAFE_INTEGER;
       const effectiveRank = computeMediaBrandRank(sorted, minRank);
       const maxPower = sorted.reduce((best, model) => Math.max(best, model.powerScore), 0);
+      const bestArenaMediaElo = getBestArenaMediaElo(sorted);
       return {
         brandKey,
         meta: BRAND_META[brandKey],
@@ -501,9 +618,16 @@ export function groupMediaByBrand(items: readonly WiresealMediaModel[]): readonl
         minRank,
         effectiveRank,
         maxPower,
+        bestArenaMediaElo,
       };
     })
     .sort((a, b) => {
+      const aRanked = a.bestArenaMediaElo !== null;
+      const bRanked = b.bestArenaMediaElo !== null;
+      if (aRanked !== bRanked) return aRanked ? -1 : 1;
+      if (aRanked && bRanked && a.bestArenaMediaElo !== b.bestArenaMediaElo) {
+        return b.bestArenaMediaElo! - a.bestArenaMediaElo!;
+      }
       if (a.effectiveRank !== b.effectiveRank) return a.effectiveRank - b.effectiveRank;
       if (a.minRank !== b.minRank) return a.minRank - b.minRank;
       return b.maxPower - a.maxPower;
@@ -541,25 +665,37 @@ export function groupModelsByBrand(entries: readonly EnrichedModelEntry[]): read
         const secA = SECONDARY_MODEL_IDS.has(a.model.id) ? 1 : 0;
         const secB = SECONDARY_MODEL_IDS.has(b.model.id) ? 1 : 0;
         if (secA !== secB) return secA - secB;
-        const trendA = getTrendingRank(a.model.id);
-        const trendB = getTrendingRank(b.model.id);
-        if (trendA !== trendB) return trendA - trendB;
+        const aRanked = a.model.benchmark?.status === 'ranked' && a.model.benchmark.compositeElo !== null;
+        const bRanked = b.model.benchmark?.status === 'ranked' && b.model.benchmark.compositeElo !== null;
+        if (aRanked !== bRanked) return aRanked ? -1 : 1;
+        if (aRanked && bRanked) {
+          const eloDiff = b.model.benchmark!.compositeElo! - a.model.benchmark!.compositeElo!;
+          if (eloDiff !== 0) return eloDiff;
+        }
         return a.model.popularityRank - b.model.popularityRank;
       });
       const minRank = models.reduce(
         (best, entry) => Math.min(best, entry.model.popularityRank),
         Number.MAX_SAFE_INTEGER,
       );
+      const bestArenaElo = getBestArenaLlmElo(models);
       const brandStrength = computeLlmBrandStrength(models);
       return {
         brandKey,
         meta: BRAND_META[brandKey],
         models: sorted,
         minRank,
+        bestArenaElo,
         brandStrength,
       };
     })
     .sort((a, b) => {
+      const aRanked = a.bestArenaElo !== null;
+      const bRanked = b.bestArenaElo !== null;
+      if (aRanked !== bRanked) return aRanked ? -1 : 1;
+      if (aRanked && bRanked && a.bestArenaElo !== b.bestArenaElo) {
+        return b.bestArenaElo! - a.bestArenaElo!;
+      }
       if (b.brandStrength !== a.brandStrength) return b.brandStrength - a.brandStrength;
       return a.minRank - b.minRank;
     })

@@ -2,6 +2,7 @@
 import {
   ALL_MODELS,
   KV_PROVIDER_MANUAL_PAUSES_KEY,
+  SYNCED_CATALOG_PROVIDER_SPECS,
   bytesToBase64,
   bytesToHex,
   computeMerkleRoot,
@@ -157,9 +158,17 @@ describe('scheduled work with degraded KV', () => {
   it.each(['scheduled', 'direct'])('keeps a short pause out of %s status so it can expire before the next compaction', async mode => {
     const options = await fixture();
     const kv = options.env.GATEWAY_KV;
+    const synced = new Set<string>(SYNCED_CATALOG_PROVIDER_SPECS.map((s) => s.provider));
     const solo = ALL_MODELS.find(m => m.routes.length === 1)!;
-    const multi = ALL_MODELS.find(m => new Set(m.routes.map(r => r.provider)).size > 1 &&
-      m.routes.every(r => r.provider !== solo.routes[0]!.provider))!;
+    const multi = ALL_MODELS.find((m) => {
+      const ordered = [...m.routes].sort((a, b) => a.priority - b.priority);
+      return (
+        m.accessMode === 'free-byok' &&
+        new Set(ordered.map((r) => r.provider)).size > 1 &&
+        !synced.has(ordered[0]!.provider) &&
+        ordered.every((r) => r.provider !== solo.routes[0]!.provider)
+      );
+    })!;
     const primary = [...multi.routes].sort((a, b) => a.priority - b.priority)[0]!;
     const pause = { expiresAtMs: NOW + 60_000 };
     kv.store.set(KV_PROVIDER_MANUAL_PAUSES_KEY, JSON.stringify({

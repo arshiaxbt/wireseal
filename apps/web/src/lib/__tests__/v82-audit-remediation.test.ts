@@ -1489,30 +1489,56 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       const qwenGroup = groups.find((g) => g.brandKey === 'qwen');
       expect(qwenGroup?.models[0]?.model.id).toBe('qwen/qwen4-35b-a3b');
 
-      // Dynamic model-strength brand ordering: stronger labs rise automatically (no hardcoded brand-fame pinning)
-      const brandStrength = (g: (typeof groups)[number]) => {
-        const maxS = Math.max(
-          ...g.models.map(
-            (e) => 0.5 * e.model.scores.reasoning + 0.5 * e.model.scores.coding + 0.03 * e.model.scores.speed,
-          ),
-        );
-        const flags = g.models.filter((e) => e.model.isFlagship).length;
-        return maxS + Math.min(2.0, flags * 0.45);
+      // Official Arena brand ordering: all Arena-ranked labs strictly precede unranked labs,
+      // sorted strictly by each lab's best official Arena compositeElo descending.
+      const bestArenaElo = (g: (typeof groups)[number]) => {
+        const elos = g.models
+          .filter((e) => e.model.benchmark?.status === 'ranked' && e.model.benchmark.compositeElo !== null)
+          .map((e) => e.model.benchmark!.compositeElo!);
+        return elos.length > 0 ? Math.max(...elos) : null;
       };
-      for (let i = 1; i < groups.length; i++) {
-        expect(brandStrength(groups[i - 1]!)).toBeGreaterThanOrEqual(brandStrength(groups[i]!));
+      let seenUnrankedBrand = false;
+      let prevElo = Infinity;
+      for (const g of groups) {
+        const elo = bestArenaElo(g);
+        if (elo === null) {
+          seenUnrankedBrand = true;
+        } else {
+          expect(seenUnrankedBrand, `${g.brandKey} (ranked) must precede unranked labs`).toBe(false);
+          expect(elo).toBeLessThanOrEqual(prevElo);
+          prevElo = elo;
+        }
       }
-      // On calibrated 9d87de1 catalog, stronger frontier labs rank ahead of OpenAI GPT-OSS automatically
-      const openAiIdx = groups.findIndex((g) => g.brandKey === 'openai');
-      const googleIdx = groups.findIndex((g) => g.brandKey === 'google');
-      const deepseekIdx = groups.findIndex((g) => g.brandKey === 'deepseek');
-      expect(openAiIdx).toBeGreaterThan(googleIdx);
-      expect(openAiIdx).toBeGreaterThan(deepseekIdx);
 
-      // If OpenAI gains a stronger active model, it rises to #1 automatically without manual list edits
+      // Verify official Arena top-15 brand hierarchy: Google #1, DeepSeek #2, Z.ai #3 ... Thinking Machines #12, OpenAI #13
+      expect(groups.slice(0, 15).map((g) => g.brandKey)).toEqual([
+        'google',
+        'deepseek',
+        'z-ai',
+        'moonshotai',
+        'qwen',
+        'xiaomi',
+        'tencent',
+        'minimax',
+        'stepfun-ai',
+        'nvidia',
+        'reflection',
+        'thinkingmachines',
+        'openai',
+        'mistralai',
+        'meta',
+      ]);
+
+      // Dynamic reactivity: if OpenAI receives a higher Arena compositeElo, it rises to #1 automatically
       const boosted = entries.map((e) =>
-        e.model.id.startsWith('openai/')
-          ? { ...e, model: { ...e.model, scores: { reasoning: 100, coding: 100, speed: 100 }, isFlagship: true } }
+        e.model.id === 'openai/gpt-6-luna' && e.model.benchmark
+          ? {
+              ...e,
+              model: {
+                ...e.model,
+                benchmark: { ...e.model.benchmark, status: 'ranked' as const, compositeElo: 1650 },
+              },
+            }
           : e,
       );
       expect(groupModelsByBrand(boosted)[0]?.brandKey).toBe('openai');

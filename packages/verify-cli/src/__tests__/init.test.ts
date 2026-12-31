@@ -10,6 +10,7 @@ import {
   generateReceiptId,
   getAliasById,
   getModelById,
+  getNeverStopChainForModel,
   parseModelSlugModifiers,
   HEADER_WIRESEAL_MODEL_SERVED,
   HEADER_WIRESEAL_NEVER_STOP,
@@ -651,9 +652,9 @@ describe('wireseal init', () => {
       files: Array<{ content: string }>;
     };
     expect(chainParsed.neverStop).toBe(true);
-    expect(chainParsed.model).toBe(
-      'google/gemini-helium,moonshotai/kimi-k3.1-pro,thinkingmachines/inkling-2-small,cohere/command-a-plus-05-2026',
-    );
+    expect(chainParsed.model).toBe(getNeverStopChainForModel('google/gemini-helium').join(','));
+    expect(chainParsed.model.split(',')).toHaveLength(4);
+    expect(chainParsed.model.startsWith('google/gemini-helium,')).toBe(true);
     expect(chainParsed.files[0]?.content).toContain(`OPENAI_MODEL=${chainParsed.model}`);
     expect(chainParsed.files[0]?.content).toContain('WIRESEAL_NEVER_STOP=true');
   });

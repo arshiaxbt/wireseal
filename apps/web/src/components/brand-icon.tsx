@@ -781,6 +781,7 @@ export function getModelBrandKey(model: Pick<WiresealModel, 'id'> | string): Bra
     case 'mistralai':
       return 'mistralai';
     case 'meta':
+    case 'meta-llama':
       return 'meta';
     case 'nvidia':
       return 'nvidia';

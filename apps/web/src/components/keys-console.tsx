@@ -54,7 +54,9 @@ import {
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
 import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
+import { resolveConnectTarget } from '@/lib/connect-target';
+import { useKeyPing } from '@/hooks/use-key-ping';
 import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { localizePath } from '@/lib/i18n/routing';
@@ -235,23 +237,6 @@ interface VaultAction {
 interface ProviderTestFeedback {
   readonly status: 'testing' | 'valid' | 'warning' | 'error';
   readonly message: string;
-}
-
-interface GatewayPingState {
-  readonly connected: boolean;
-  readonly latencyMs?: number;
-  readonly upstreamProvider?: string | null;
-  readonly modelServed?: string | null;
-  readonly toolCallSafety?: string | null;
-  readonly zdrEnforced?: boolean;
-  readonly receiptId?: string | null;
-  readonly receipt?: WiresealReceipt;
-  readonly receiptVerified?: boolean;
-  readonly error?: string;
-}
-
-function formatPingLatency(ms: number): string {
-  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
 }
 
 export interface KeysConsoleProps {
@@ -672,10 +657,17 @@ function isByokProviderId(id: string | null): id is UpstreamProviderId {
   return Boolean(id && ALL_BYOK_ID_SET.has(id));
 }
 
-function setupQuery(model: string | null, zdrOnly: boolean): string {
+function inlineOAuthHref(providerId: string, available: OAuthAvailability, query: string) {
+  const card = ENV_GATED_OAUTH_CARDS.find(item => item.providerId === providerId);
+  return card && available[card.availabilityKey] ? card.startPath + query : undefined;
+}
+
+function setupQuery(model: string | null, zdrOnly: boolean, source: Pick<URLSearchParams, 'get'>): string {
+  const client = resolveConnectTarget(source);
   const params = new URLSearchParams();
   if (model && /^[a-zA-Z0-9._:/,-]{1,512}$/.test(model)) params.set('model', model);
   if (zdrOnly) params.set('zdr', '1');
+  if (client) params.set('client', client);
   return params.size ? `?${params}` : '';
 }
 
@@ -716,7 +708,7 @@ export function KeysConsole({
     localZdr || zdrParamRaw === '1' || zdrParamRaw === 'true' ||
     modelParam?.split(',').some((id) => parseModelSlugModifiers(id).modifiers.zdr),
   );
-  const modelQuerySuffix = setupQuery(modelParam, requestedZdrOnly);
+  const modelQuerySuffix = setupQuery(modelParam, requestedZdrOnly, searchParams);
   const authCallbackUrl = localizePath(`/keys${modelQuerySuffix}`, locale);
   const [noticeDismissed, setNoticeDismissed] = React.useState(false);
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
@@ -811,8 +803,6 @@ export function KeysConsole({
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
 
   // Real Gateway Verification Ping state
-  const [pinging, setPinging] = React.useState(false);
-  const [pingState, setPingState] = React.useState<GatewayPingState>({ connected: false });
 
   // Provider Vault, OAuth Availability, Remote Cloud Pools & Collapsible Grouped BYOK
   const [oauthAvailability, setOauthAvailability] = React.useState<OAuthAvailability>(
@@ -876,8 +866,10 @@ export function KeysConsole({
   const currentKeyPolicy = currentKey
     ? keys.find((key) => key.start && currentKey.startsWith(key.start))
     : keys.find((key) => key.enabled !== false && (!key.expiresAt || Date.parse(key.expiresAt) > nowMs));
-  const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr';
-  const connectGuideHref = localizePath(`/connect${setupQuery(autoMintedModel || modelParam, strictTest)}`, locale);
+  const firstModel = modelParam || autoMintedModel;
+  const strictTest = requestedZdrOnly || Boolean(currentKeyPolicy?.zdrOnly) || currentKeyPolicy?.scopePreset === 'zdr' ||
+    Boolean(firstModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
+  const connectGuideHref = localizePath(`/connect${setupQuery(firstModel, strictTest, searchParams)}`, locale);
 
   // Refresh clock once a minute for reset/expiry countdowns (authenticated console only)
   React.useEffect(() => {
@@ -1011,30 +1003,14 @@ export function KeysConsole({
 
   const refreshRef = React.useRef<AbortController | null>(null);
   const keyRevision = React.useRef(0);
-  const pingRef = React.useRef<AbortController | null>(null);
   const activeAccount = React.useRef<string | null>(null);
   const vaultActions = React.useRef(new Map<string, VaultAction>());
   const [viewOwner, setViewOwner] = React.useState(effectiveQuotaUserId);
-  const resetPing = React.useCallback(() => {
-    pingRef.current?.abort();
-    pingRef.current = null;
-    setPinging(false);
-    setPingState({ connected: false });
-  }, []);
-
-  // A test only describes the credential and privacy policy that the user chose.
-  const testPolicyId = currentKey ? undefined : currentKeyPolicy?.id;
-  const pingContextKey = `${currentKey ?? ''}|${testPolicyId ?? ''}|${strictTest}`;
-  const [prevPingContextKey, setPrevPingContextKey] = React.useState(pingContextKey);
-  if (prevPingContextKey !== pingContextKey) {
-    setPrevPingContextKey(pingContextKey);
-    setPingState({ connected: false });
-    setPinging(false);
-  }
-  React.useEffect(() => {
-    pingRef.current?.abort();
-    pingRef.current = null;
-  }, [currentKey, testPolicyId, strictTest]);
+  const { pingState, pinging, resetPing, runPing, mediaNote } = useKeyPing({
+    currentKey, keyId: currentKeyPolicy?.id, owner: effectiveQuotaUserId,
+    strictTest, firstModel, jwks: directory.jwks, apiBaseUrl,
+    errPingFailed: ui.errPingFailed, errPingNetwork: ui.errPingNetwork,
+  });
 
   const resetKeyRules = React.useCallback(() => {
     setNewKeyExpiryDays(null);
@@ -1107,7 +1083,6 @@ export function KeysConsole({
       for (const { controller } of actions.values()) controller.abort();
       actions.clear();
       refreshRef.current?.abort();
-      pingRef.current?.abort();
     };
   }, [effectiveQuotaUserId]);
 
@@ -1696,90 +1671,13 @@ export function KeysConsole({
     : currentKeyPolicy || loadingKeys ? ui.usageEmptyRunPingBtn : ui.testAccountRouting;
 
   async function handleTestPing(options?: { readonly firstRequest?: boolean }) {
-    if (pingDisabled || pingRef.current || !effectiveQuotaUserId ||
+    if (pingDisabled || !effectiveQuotaUserId ||
         activeAccount.current !== effectiveQuotaUserId || pendingMint.current) return;
     if (retryListing) return loadConsoleData();
-    const isFirstRequest = options?.firstRequest === true;
-    const controller = new AbortController();
-    pingRef.current = controller;
-    setPinging(true);
-    setPingState({ connected: false });
-    if (isFirstRequest) {
-      void trackFunnelEvent('wireseal_first_test_started', { zdrEnforced: strictTest });
-    }
-    try {
-      const { response: res, rawResponseBody } = await fetchBoundedText(fetch, '/api/keys', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({
-          action: 'ping',
-          ...(isFirstRequest ? { firstRequest: true } : {}),
-          ...(currentKey ? { apiKey: currentKey } : { keyId: currentKeyPolicy?.id }),
-          ...(strictTest ? { zdrOnly: true } : {}),
-        }),
-      }, { timeoutMs: isFirstRequest ? 25_000 : 60_000, maxBytes: 512 * 1024, readErrorBody: true });
-      if (controller.signal.aborted) return;
-      const data = rawResponseBody ? JSON.parse(rawResponseBody) as GatewayPingState : null;
-      if (!res.ok || data?.connected !== true || (strictTest && data.zdrEnforced !== true) ||
-          [data.upstreamProvider, data.modelServed, data.receiptId].some(v => v != null && typeof v !== 'string') ||
-          (data.latencyMs !== undefined && (!Number.isFinite(data.latencyMs) || data.latencyMs < 0))) {
-        setPingState({
-          connected: false,
-          error: typeof data?.error === 'string' && data.error.trim()
-            ? data.error : formatMessage(ui.errPingFailed, { status: res.ok ? 502 : res.status }),
-        });
-        return;
-      }
-      const verifiedReceipt = data.receiptId && data.receipt?.receiptId === data.receiptId &&
-        typeof data.receipt.modelServed === 'string' ? data.receipt : undefined;
-      let receiptVerified = false;
-      if (verifiedReceipt) {
-        try {
-          const { verifyReceiptProofInBrowser } = await import('@/lib/verify-client');
-          const proof = await verifyReceiptProofInBrowser(
-            verifiedReceipt,
-            directory.jwks,
-            apiBaseUrl,
-          );
-          if (controller.signal.aborted) return;
-          receiptVerified = proof.signature.signatureValid === true;
-        } catch {
-          receiptVerified = false;
-        }
-      }
-      setPingState({
-        connected: true,
-        latencyMs: data.latencyMs,
-        upstreamProvider: data.upstreamProvider,
-        modelServed: data.modelServed,
-        toolCallSafety: data.toolCallSafety,
-        zdrEnforced: data.zdrEnforced,
-        receiptId: data.receiptId,
-        receipt: verifiedReceipt,
-        receiptVerified,
-      });
-      if (isFirstRequest) {
-        void trackFunnelEvent('wireseal_first_gateway_completed', {
-          zdrEnforced: Boolean(data.zdrEnforced),
-          receiptVerified,
-          ...(data.latencyMs !== undefined ? { latencyMs: Math.round(data.latencyMs) } : {}),
-        });
-      }
+    if (await runPing(options?.firstRequest === true, authHeaders())) {
       void loadConsoleData();
       void invalidateAccountQuotas();
       setUsageRefreshSignal((n) => n + 1);
-    } catch {
-      if (controller.signal.aborted) return;
-      setPingState({
-        connected: false,
-        error: ui.errPingNetwork,
-      });
-    } finally {
-      if (pingRef.current === controller) {
-        pingRef.current = null;
-        setPinging(false);
-      }
     }
   }
 
@@ -2282,35 +2180,45 @@ export function KeysConsole({
   // drafts, challenge and telemetry have been cleared for the new session.
   if (viewOwner !== effectiveQuotaUserId) return <ConsoleSkeleton />;
 
+  const connectSource = (
+    <button
+      type="button"
+      onClick={() => {
+        setConsoleTab('sources');
+        document.getElementById('keys-tab-sources')?.focus();
+      }}
+      className="inline-flex cursor-pointer items-center gap-1 text-foreground hover:underline underline-offset-4 instrument-press"
+    >
+      <span>{ui.connectSourceFirst}</span>
+      <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
+    </button>
+  );
+
+  const evidenceProps = {
+    latencyMs: pingState.latencyMs,
+    receiptId: pingState.receiptId,
+    proof: pingState.proof,
+    jwks: directory.jwks,
+    apiBaseUrl,
+  };
   const testResult = (
-    <div role="status" aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
-      {pinging ? (
-        <span className="text-muted-foreground">{t.keys.callingGateway}</span>
+    <div role={pinging || pingState.connected ? undefined : 'status'} aria-atomic="true" className="min-w-0 text-xs [overflow-wrap:anywhere] empty:sr-only">
+      {mediaNote && <p className="text-muted-foreground">{mediaNote}</p>}
+      {pinging && !pingState.connected ? (
+        <ActivationWait onCancel={resetPing} />
       ) : pingState.error ? (
         <span className="text-failed">{pingState.error}</span>
       ) : pingState.connected ? (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span className="inline-flex items-center gap-1.5 font-medium text-verified">
-            <span
-              className="size-1.5 rounded-full bg-verified"
-              aria-hidden="true"
-            />
-            <span>{ui.filterConnected}</span>
-            {pingState.latencyMs !== undefined && (
-              <span dir="ltr" className="font-mono text-[11px] tabular-nums">
-                {pingState.latencyMs}ms
-              </span>
-            )}
-          </span>
+          <ActivationEvidence {...evidenceProps} responseLabel={ui.filterConnected} />
           {(pingState.modelServed || pingState.upstreamProvider) && (
             <span
               dir="ltr"
               className="max-w-full truncate font-mono text-[11px] text-secondary-foreground"
             >
-              {pingState.modelServed ?? 'wireseal/auto'} ·{' '}
-              {pingState.upstreamProvider
-                ? formatProviderShort(pingState.upstreamProvider)
-                : 'gateway'}
+              {pingState.modelServed}
+              {pingState.modelServed && pingState.upstreamProvider && ' · '}
+              {pingState.upstreamProvider && formatProviderShort(pingState.upstreamProvider)}
             </span>
           )}
           {pingState.receiptId && (
@@ -2318,7 +2226,7 @@ export function KeysConsole({
               href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}
               rel="nofollow"
               prefetch={false}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-foreground hover:underline underline-offset-4"
             >
               <ShieldCheck className="size-3" aria-hidden="true" />
               <span>{ui.verifyReceipt}</span>
@@ -3247,65 +3155,32 @@ export function KeysConsole({
                             </div>
                           </div>
 
-                          {/* First Verified Request (<15s) — User-initiated & tool-neutral */}
+                          {mediaNote && <p className="text-xs text-muted-foreground">{mediaNote}</p>}
                           <div
                             data-first-verified-request="true"
                             className="flex flex-col gap-2.5 border-t border-verified-border/45 pt-3 sm:flex-row sm:items-center sm:justify-between"
                           >
                             {pingState.connected ? (
                               <>
-                                <div
-                                  role="status"
-                                  aria-atomic="true"
-                                  className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs"
-                                >
-                                  <span className="inline-flex items-center gap-1.5 font-semibold text-verified">
-                                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                                    <span>{ui.firstRequestConnected}</span>
-                                  </span>
-                                  {pingState.latencyMs !== undefined && (
-                                    <span
-                                      dir="ltr"
-                                      className="font-mono text-[11px] text-secondary-foreground tabular-nums"
-                                    >
-                                      {formatPingLatency(pingState.latencyMs)}
-                                    </span>
-                                  )}
-                                  {pingState.upstreamProvider && (
-                                    <span
-                                      dir="ltr"
-                                      className="font-mono text-[11px] text-muted-foreground"
-                                    >
-                                      {formatProviderShort(pingState.upstreamProvider)}
-                                    </span>
-                                  )}
-                                  {pingState.receiptVerified && (
-                                    <span className="inline-flex items-center gap-1 font-medium text-verified text-[11px]">
-                                      <span>{ui.firstRequestReceiptVerified}</span>
-                                    </span>
-                                  )}
-                                </div>
+                                <ActivationEvidence {...evidenceProps} />
                                 <div className="flex flex-wrap items-center gap-3 text-[11px]">
                                   <Link
                                     href={connectGuideHref}
                                     prefetch={false}
                                     className="font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    {ui.firstRequestConnectApp}
+                                    {t.extras.activation.connect}
                                   </Link>
-                                  <Link
-                                    href={localizePath(
-                                      pingState.receiptId
-                                        ? `/verify?receipt=${encodeURIComponent(pingState.receiptId)}`
-                                        : '/verify',
-                                      locale,
-                                    )}
-                                    rel={pingState.receiptId ? 'nofollow' : undefined}
-                                    prefetch={false}
-                                    className="font-medium text-verified hover:underline underline-offset-4"
-                                  >
-                                    {ui.firstRequestViewProof}
-                                  </Link>
+                                  {pingState.receiptId && (
+                                    <Link
+                                      href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}
+                                      rel="nofollow"
+                                      prefetch={false}
+                                      className="font-medium text-verified hover:underline underline-offset-4"
+                                    >
+                                      {t.extras.activation.inspect}
+                                    </Link>
+                                  )}
                                   <a
                                     href={WIRESEAL_GITHUB_URL}
                                     target="_blank"
@@ -3325,14 +3200,17 @@ export function KeysConsole({
                             ) : (
                               <>
                                 <div
-                                  role="status"
+                                  role={pinging ? undefined : 'status'}
                                   aria-atomic="true"
                                   className="min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
                                 >
                                   {pinging ? (
-                                    <span>{ui.firstRequestRunning}</span>
+                                    <ActivationWait onCancel={resetPing} />
                                   ) : pingState.error ? (
-                                    <span className="text-failed">{pingState.error}</span>
+                                    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+                                      <span className="text-failed">{pingState.error}</span>
+                                      {pingState.needsProvider && connectSource}
+                                    </span>
                                   ) : (
                                     <span>{ui.firstRequestHint}</span>
                                   )}
@@ -3341,22 +3219,22 @@ export function KeysConsole({
                                   <button
                                     type="button"
                                     disabled={pingDisabled}
-                                    onClick={() => void handleTestPing({ firstRequest: true })}
+                                    onClick={() => handleTestPing({ firstRequest: true })}
                                     className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 instrument-press"
                                   >
                                     {pinging ? (
-                                      <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                      <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
                                     ) : (
                                       <Zap className="size-3.5" aria-hidden="true" />
                                     )}
-                                    <span>{pinging ? ui.testingBtn : ui.firstRequestRunBtn}</span>
+                                    <span>{pinging ? ui.testingBtn : t.extras.activation.run}</span>
                                   </button>
                                   <Link
                                     href={connectGuideHref}
                                     prefetch={false}
                                     className="inline-flex items-center gap-1 text-xs font-medium text-foreground hover:underline underline-offset-4"
                                   >
-                                    <span>{ui.firstRequestConnectApp}</span>
+                                    <span>{t.extras.activation.connect}</span>
                                     <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                                   </Link>
                                 </div>
@@ -4237,16 +4115,8 @@ export function KeysConsole({
                         )}
 
                         {testResult}
-                        {!pinging && !pingState.error && !pingState.connected && activeConnectedProviderCount === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setConsoleTab('sources')}
-                            className="inline-flex cursor-pointer items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                          >
-                            <span>{ui.connectSourceFirst}</span>
-                            <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
-                          </button>
-                        ) : null}
+                        {!pinging && (pingState.needsProvider ||
+                          (!pingState.error && !pingState.connected && activeConnectedProviderCount === 0)) && connectSource}
                       </div>
 
                       <button
@@ -5784,15 +5654,7 @@ export function KeysConsole({
                                                 ui={ui}
                                                 renderRemove={renderRemove}
                                                 reduceMotion={reduceMotion}
-                                                inlineOAuthHref={
-                                                  providerMeta.id === 'cloudflare-workers-ai' &&
-                                                  oauthAvailability.cloudflare
-                                                    ? '/api/oauth/cloudflare/start'
-                                                    : providerMeta.id === 'kado' &&
-                                                        oauthAvailability.kado
-                                                      ? '/api/oauth/kado/start'
-                                                      : undefined
-                                                }
+                                                inlineOAuthHref={inlineOAuthHref(providerMeta.id, oauthAvailability, modelQuerySuffix)}
                                                 onToggle={handleToggleProviderRow}
                                                 onInputChange={handleProviderInputChange}
                                                 onKeyLabelChange={handleProviderLabelChange}
@@ -5850,14 +5712,7 @@ export function KeysConsole({
                                     ui={ui}
                                     renderRemove={renderRemove}
                                     reduceMotion={reduceMotion}
-                                    inlineOAuthHref={
-                                      providerMeta.id === 'cloudflare-workers-ai' &&
-                                      oauthAvailability.cloudflare
-                                        ? '/api/oauth/cloudflare/start'
-                                        : providerMeta.id === 'kado' && oauthAvailability.kado
-                                          ? '/api/oauth/kado/start'
-                                          : undefined
-                                    }
+                                    inlineOAuthHref={inlineOAuthHref(providerMeta.id, oauthAvailability, modelQuerySuffix)}
                                     onToggle={handleToggleProviderRow}
                                     onInputChange={handleProviderInputChange}
                                     onKeyLabelChange={handleProviderLabelChange}
@@ -5948,6 +5803,7 @@ export function KeysConsole({
                     onOpenSources={() => setConsoleTab('sources')}
                   >
                     {testResult}
+                    {pingState.needsProvider && connectSource}
                   </UsageDashboard>
                   {Boolean(session?.user) && !demoSignedIn && (
                     <ObservabilityPanel

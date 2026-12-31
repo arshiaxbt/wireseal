@@ -452,6 +452,7 @@ export function syncAccountQuotaSessionUser(
   });
 }
 
+/** @internal */
 export function getAccountQuotasStoreStateForTests(): {
   readonly snapshot: AccountQuotaSnapshot;
   readonly loading: boolean;
@@ -474,6 +475,7 @@ export function getAccountQuotasStoreStateForTests(): {
   };
 }
 
+/** @internal */
 export function resetAccountQuotasStoreForTests(): void {
   quotaRequest?.abort();
   quotaRequest = null;
@@ -514,6 +516,7 @@ export function nextCooldownExpiryMs(
   return earliest;
 }
 
+/** @internal Exposes the cooldown timer predicate for tests. */
 export function hasActiveTickingCooldown(snapshot: AccountQuotaSnapshot, refNowMs: number): boolean {
   return nextCooldownExpiryMs(snapshot, refNowMs) !== null;
 }

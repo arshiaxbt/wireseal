@@ -336,13 +336,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API 토큰 (또는 accountId:apiToken)',
   coarenaPreSelectWarning:
     '비-ZDR: CoArena는 학습용으로 프롬프트를 기록 및 라이선스합니다. 비밀 정보 금지 · :zdr에서 차단.',
-  firstRequestConnected: '연결됨. ✓',
-  firstRequestReceiptVerified: '✓ 영수증 서명 검증됨',
-  firstRequestConnectApp: '앱 연결',
-  firstRequestViewProof: '증명 보기',
-  firstRequestRunning: '키로 빠른 확인을 실행하는 중...',
   firstRequestHint: '새 키로 빠른 확인을 보내 라우팅과 서명된 영수증을 검증하세요.',
-  firstRequestRunBtn: '첫 요청 실행',
   focusedProviderTitle: '{provider} 설정 중',
   focusedProviderSignInHint:
     '오른쪽에서 원클릭(또는 OpenRouter)으로 로그인하면 {provider} 키를 암호화 볼트에 저장할 수 있습니다.',
@@ -399,6 +393,10 @@ export const KO_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuth 토큰 교환에 실패했습니다. 다시 시도해 주세요.',
     invalid_token: '빈 자격 증명이 반환되었습니다. 다시 시도해 주세요.',
     oauth_not_configured: '원클릭 OAuth가 설정되지 않았습니다. 아래에 무료 API 키를 직접 붙여넣으세요.',
+    cloudflare_multiple_accounts:
+      '여러 Cloudflare 계정이 감지되었습니다. 유료 계정은 하루 10,000 Neurons 초과 시 Workers AI 추가 요금이 발생하므로 Wireseal은 accounts[0]을 자동 선택하지 않습니다. 아래에 무료 계정의 "<freeAccountId>:<apiToken>"을 붙여넣거나 ?account_id=<32-hex>로 OAuth를 시작하세요.',
+    invalid_account_id:
+      '유효하지 않은 Cloudflare account_id입니다. 무료 Cloudflare 계정의 32자 소문자 16진수 계정 ID를 입력하세요.',
   },
   complianceByGate: KO_COMPLIANCE_BY_GATE,
 };

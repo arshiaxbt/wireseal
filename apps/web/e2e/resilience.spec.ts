@@ -1,5 +1,62 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+
+async function mockPublication(page: Page) {
+  await page.route('**/v1/transparency/publication', route => {
+    const now = new Date().toISOString();
+    return route.fulfill({ json: {
+      observedAt: now, checkpoint: { treeSize: 1, storedAt: now }, pendingKnown: true, oldestPendingAt: now,
+    } });
+  });
+}
+
+for (const path of ['/', '/status', '/ar/status']) {
+  test(`offers one manual retry without hydration on ${path}`, async ({ page }) => {
+    let blocked = true;
+    await page.route('**/_next/static/chunks/*.js', route =>
+      blocked ? route.fulfill({ status: 404, json: null }) : route.continue());
+    await mockPublication(page);
+    await page.goto(path);
+    const retry = page.getByRole('button', { name: path.startsWith('/ar') ? 'إعادة تحميل الصفحة' : 'Reload page' });
+    await expect(retry).toBeVisible({ timeout: 3000 });
+    await expect(retry).toHaveCount(1);
+    expect(await page.evaluate(() => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming).type)).toBe('navigate');
+    // A partially hydrated React root may intercept clicks before the target.
+    await page.evaluate(() => {
+      document.addEventListener('click', event => event.stopPropagation(), { capture: true, once: true });
+    });
+    blocked = false;
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    if (path === '/') {
+      await expect(page.locator('.lusion-scroll-cue')).toHaveAttribute('data-hidden', 'false');
+    } else {
+      // Wait for a client effect rather than typing into a still-inert SSR input.
+      await expect(page.locator('[data-publication="pending"]')).toBeVisible();
+      await page.locator('input').first().fill('no-matching-model');
+      await expect(page.locator('table tbody td[colspan="7"]')).toBeVisible();
+    }
+  });
+}
+
+test('recovers the key dialog after a late import fails and stays cached', async ({ page }) => {
+  await mockPublication(page);
+  await page.goto('/status');
+  const hydrated = page.locator('[data-publication="pending"]');
+  await expect(hydrated).toBeVisible();
+  let blocked = true;
+  await page.route('**/_next/static/chunks/*.js', route =>
+    blocked ? route.fulfill({ status: 404, json: null }) : route.continue());
+  const open = page.getByRole('button', { name: 'Get Key', exact: true }).first();
+  await open.click();
+  const reload = page.getByRole('button', { name: 'Reload page' });
+  await expect(reload).toBeVisible();
+  blocked = false;
+  await reload.click();
+  await expect(hydrated).toBeVisible();
+  await open.click();
+  await expect(page.locator('[role="dialog"]')).toBeVisible();
+});
 
 test('workspace stays interactive when the browser denies storage access', async ({ page }) => {
   await page.addInitScript(() => {

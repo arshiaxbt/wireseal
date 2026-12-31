@@ -29,6 +29,16 @@ vi.mock('@/lib/credentials-store', async (importOriginal) => {
 });
 
 import { POST as postKey } from '@/app/api/keys/route';
+import { WIRESEAL_HEADERS } from '@wireseal/shared/headers';
+import { sha256Hex } from '@wireseal/shared/crypto/receipt';
+
+function firstCall(fields: Record<string, unknown> = {}) {
+  return postKey(new Request('https://wireseal.dev/api/keys', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'ping', firstRequest: true, apiKey: crypto.randomUUID(), ...fields }),
+  }));
+}
 
 function modelFixture(
   overrides: Partial<WiresealModel> &
@@ -59,6 +69,93 @@ describe('First Verified Request empty-completion regression', () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
+    mockCreds.length = 0;
+  });
+
+  it.each([true, false])('keeps an explicit route and modifiers on failure (first request %s)', async firstRequest => {
+    mockCreds.push({ provider: 'cloudflare-workers-ai', credentialType: 'byok', expiresAt: null });
+    const model = 'qwen/qwen3.8-27b:redact:zdr';
+    const calls: unknown[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      calls.push({
+        model: JSON.parse(String(init.body)).model,
+        strict: headers.get(WIRESEAL_HEADERS.ZDR_ONLY),
+        fallback: headers.get(WIRESEAL_HEADERS.ALLOW_FALLBACK) === 'true',
+      });
+      return Response.json({ error: { code: 'zdr_route_unavailable' } }, { status: 422 });
+    });
+    const response = await firstCall({ model, firstRequest });
+    expect(response.status).toBe(422);
+    expect(calls).toEqual([{ model, strict: 'true', fallback: false }]);
+    expect(await response.json()).toMatchObject({ connected: false, code: 'zdr_route_unavailable' });
+  });
+
+  it.each([
+    [429, 'user_rpm_exceeded', '12', 3, '12', undefined],
+    [429, 'untrusted code', null, 8, '8', undefined],
+    [429, 'untrusted code', 'tomorrow', -2, null, undefined],
+    [503, 'quota_coordinator_unavailable', '1', null, '1', 'quota_coordinator_unavailable'],
+    [400, 'user_credential_required', null, null, null, 'user_credential_required'],
+  ] as const)('forwards only setup failure details (%s %s %s)', async (status, code, retry, seconds, expected, known) => {
+    vi.stubGlobal('fetch', async () => Response.json({ error: { code, retry_after: seconds } }, {
+      status, headers: retry ? { 'Retry-After': retry } : {},
+    }));
+    const response = await firstCall({ model: 'wireseal/auto-code' });
+    expect(response.status).toBe(status);
+    expect(response.headers.get('Retry-After')).toBe(expected);
+    expect((await response.json()).code).toBe(known);
+  });
+
+  it.each([
+    [WIRESEAL_HEADERS.TOOL_SAFETY, 'malformed-json', 'invalid_tool_arguments'],
+    [WIRESEAL_HEADERS.SILENT_SWAP, 'true', 'silent_swap'],
+  ])('does not retry or report a connection for a text reply with %s=%s', async (header, value, code) => {
+    const gateway = vi.fn(async () => Response.json({ choices: [{ message: { content: 'Connected.' } }] }, {
+      headers: { [header]: value },
+    }));
+    vi.stubGlobal('fetch', gateway);
+    const response = await firstCall();
+    expect(response.status).toBe(502);
+    expect(await response.json()).toMatchObject({ connected: false, code });
+    expect(gateway).toHaveBeenCalledOnce();
+  });
+
+  it.each(['failed', 'skipped'])('keeps a successful reply without advertising a %s receipt', async persistence => {
+    vi.stubGlobal('fetch', async () => Response.json({ choices: [{ message: { content: 'Connected.' } }] }, {
+      headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: 'fixture', [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: persistence },
+    }));
+    const response = await firstCall({ model: 'wireseal/auto-code' });
+    expect(response.status).toBe(200);
+    const result = await response.json();
+    expect(result).toMatchObject({ connected: true, receiptId: null });
+    expect(result).not.toHaveProperty('requestSha256');
+    expect(result).not.toHaveProperty('responseSha256');
+  });
+
+  it('returns the final exchange hashes without echoing bodies or waiting for receipt storage', async () => {
+    let sent = '';
+    const reply = ' { "choices": [{"message":{"content":"応答"}}]}\n';
+    const id = crypto.randomUUID();
+    const gateway = vi.fn(async (_url: string, init?: RequestInit) => {
+      sent = String(init?.body);
+      return new Response(reply, { headers: {
+        [WIRESEAL_HEADERS.RECEIPT_ID]: id, [WIRESEAL_HEADERS.SIGNATURE]: 'fixture',
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: 'wireseal/fast',
+      } });
+    });
+    vi.stubGlobal('fetch', gateway);
+    const model = 'wireseal/auto-code:redact';
+    const response = await firstCall({ model });
+    const body = await response.text();
+    expect(JSON.parse(body)).toMatchObject({
+      connected: true, receiptId: id, modelRequested: model, signature: 'fixture',
+      modelRequestedHeader: 'wireseal/fast',
+      requestSha256: await sha256Hex(sent), responseSha256: await sha256Hex(reply),
+    });
+    expect(gateway).toHaveBeenCalledOnce();
+    expect(body).not.toContain('Reply with');
+    expect(body).not.toContain('応答');
   });
 
   it('prefers non-reasoning fast models over hybrid reasoning/thinking fast models', () => {

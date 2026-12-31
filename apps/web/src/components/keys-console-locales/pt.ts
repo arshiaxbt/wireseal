@@ -336,13 +336,7 @@ export const PT_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Token de API Cloudflare (ou accountId:apiToken)',
   coarenaPreSelectWarning:
     'Sem ZDR: CoArena registra e licencia prompts para treino. Evite segredos · bloqueado em :zdr.',
-  firstRequestConnected: 'Conectado. ✓',
-  firstRequestReceiptVerified: '✓ Assinatura do recibo verificada',
-  firstRequestConnectApp: 'Conectar seu app',
-  firstRequestViewProof: 'Ver prova',
-  firstRequestRunning: 'Executando uma verificação rápida com sua chave...',
   firstRequestHint: 'Envie uma verificação rápida com sua nova chave para validar o roteamento e o recibo assinado.',
-  firstRequestRunBtn: 'Executar minha primeira requisição',
   focusedProviderTitle: 'Configurando {provider}',
   focusedProviderSignInHint:
     'Entre em 1 clique à direita (ou via OpenRouter) para salvar sua chave de {provider} no seu cofre criptografado.',
@@ -399,6 +393,10 @@ export const PT_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'Falha na troca do token OAuth. Tente novamente.',
     invalid_token: 'Credencial vazia retornada. Tente novamente.',
     oauth_not_configured: 'OAuth em 1 clique não configurado — cole uma chave de API gratuita abaixo.',
+    cloudflare_multiple_accounts:
+      'Várias contas Cloudflare detectadas. O Wireseal recusa escolher accounts[0] automaticamente porque contas pagas geram cobrança excedente no Workers AI acima de 10.000 Neurons/dia. Cole "<freeAccountId>:<apiToken>" de uma conta gratuita abaixo ou inicie o OAuth com ?account_id=<32-hex>.',
+    invalid_account_id:
+      'account_id da Cloudflare inválido. Informe um ID de conta hexadecimal minúsculo de 32 caracteres de uma conta Cloudflare gratuita.',
   },
   complianceByGate: PT_COMPLIANCE_BY_GATE,
 };

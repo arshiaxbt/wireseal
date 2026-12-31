@@ -5,6 +5,7 @@ import { z } from 'zod';
 import {
   bytesToBase64Url,
   fetchBoundedText,
+  parseModelSlugModifiers,
   sha256Hex,
   WIRESEAL_HEADERS,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
@@ -41,7 +42,7 @@ import { getPublicApiBaseUrl, isRetiredProvider } from '@/lib/utils';
 import { resolvePublicPortalUrls } from '@/lib/ard-catalog';
 import { findReceiptById } from '@/lib/wireseal-data';
 import { resolveWithTimeout } from '@/lib/resolve-with-timeout';
-import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { gatewayRetrySeconds, parseGatewayTestReply } from '@/lib/gateway-test';
 import { selectCompatiblePingModel } from '@/lib/gateway-ping-model';
 import {
   API_KEY_SCOPE_PRESETS,
@@ -171,8 +172,9 @@ const CreateKeySchema = z.object({
   cacheEnabled: z.boolean().optional(),
   /** Optional freshly minted plaintext key in browser memory for direct Gateway ping. */
   apiKey: z.string().trim().min(10).max(200).optional(),
-  /** Fast (<15s) non-reasoning first-verified-request check initiated explicitly by the user. */
+  /** Use the shorter timeout and starter prompt for an explicit first request. */
   firstRequest: z.boolean().optional(),
+  model: z.string().trim().min(1).max(2048).optional(),
   /** Optional Cloudflare Turnstile human-verification token for key creation. */
   turnstileToken: z.string().max(4096).optional(),
 });
@@ -239,6 +241,7 @@ async function executeGatewayPingCall(options: {
   readonly apiBase: string;
   readonly bearerKey: string;
   readonly model: string;
+  readonly allowFallback: boolean;
   readonly zdrOnly: boolean;
   readonly maxTokens?: number;
   readonly prompt?: string;
@@ -255,7 +258,7 @@ async function executeGatewayPingCall(options: {
     Authorization: `Bearer ${options.bearerKey}`,
     'Content-Type': 'application/json',
     [WIRESEAL_HEADERS.PERSIST_RECEIPT]: 'true',
-    [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true',
+    ...(options.allowFallback && { [WIRESEAL_HEADERS.ALLOW_FALLBACK]: 'true' }),
   };
   if (options.zdrOnly) {
     reqHeaders[WIRESEAL_HEADERS.ZDR_ONLY] = 'true';
@@ -263,15 +266,16 @@ async function executeGatewayPingCall(options: {
 
   const targetUrl = `${options.apiBase}/v1/chat/completions`;
   const send = gatewayService ? gatewayService.fetch.bind(gatewayService) : fetch;
+  const body = JSON.stringify({
+    model: options.model,
+    messages: [{ role: 'user', content: options.prompt ?? 'Reply with OK.' }],
+    max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
+    stream: false,
+  });
   const { response: res, rawResponseBody } = await fetchBoundedText(send, targetUrl, {
     method: 'POST',
     headers: reqHeaders,
-    body: JSON.stringify({
-      model: options.model,
-      messages: [{ role: 'user', content: options.prompt ?? 'Reply with OK.' }],
-      max_tokens: options.maxTokens ?? DEFAULT_PING_MAX_TOKENS,
-      stream: false,
-    }),
+    body,
     signal,
   }, { timeoutMs, maxBytes: 512 * 1024, readErrorBody: true });
   if (res.status >= 300 && res.status < 400) {
@@ -283,11 +287,7 @@ async function executeGatewayPingCall(options: {
         { status: 502, headers: { 'Content-Type': 'application/json' } },
       ),
       latencyMs: Math.max(1, Date.now() - startedAt),
-      rawJson: {
-        content: null,
-        hasEmptyChoice: false,
-        error: { message: 'Gateway redirect blocked for key safety.', code: 'redirect_blocked' },
-      },
+      rawJson: parseGatewayTestReply({ error: 'Gateway redirect blocked for key safety.' }),
     };
   }
   let payload: unknown;
@@ -296,8 +296,18 @@ async function executeGatewayPingCall(options: {
   } catch {
     // A non-JSON success is rejected by the same completion check as an empty reply.
   }
-  const rawJson = parseGatewayTestReply(payload);
-  return { res, latencyMs: Math.max(1, Date.now() - startedAt), rawJson };
+  const rawJson = parseGatewayTestReply(payload, res.headers);
+  const latencyMs = Math.max(1, Date.now() - startedAt);
+  if (!res.ok || !rawJson.content || !rawJson.lookupId) {
+    return { res, latencyMs, rawJson };
+  }
+  // Capture the exact bytes of this attempt, including provider whitespace.
+  const [requestSha256, responseSha256] = await Promise.all([sha256Hex(body), sha256Hex(rawResponseBody)]);
+  return { res, latencyMs, rawJson, exchange: {
+    modelRequested: options.model, modelRequestedHeader: res.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED),
+    signature: res.headers.get(WIRESEAL_HEADERS.SIGNATURE),
+    requestSha256, responseSha256,
+  } };
 }
 
 export async function GET(request: Request) {
@@ -561,7 +571,9 @@ async function handlePost(request: Request) {
       ),
     );
 
-    let zdrOnly = Boolean(parsed.data.zdrOnly);
+    const selectedModel = parsed.data.model;
+    let zdrOnly = Boolean(parsed.data.zdrOnly ||
+      selectedModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr));
     let pingMetadata: ApiKeyMetadata = {};
     let pingRpm = DEFAULT_USER_API_KEY_RPM;
     let pingExpiry = Date.now() + 60_000;
@@ -619,7 +631,7 @@ async function handlePost(request: Request) {
           connected: false,
           code: 'no_connected_providers',
           error: zdrOnly
-            ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider (or disable ZDR-Only) before running a live Gateway test ping.'
+            ? 'No active ZDR provider credentials connected yet. Connect a ZDR free provider before running a live Gateway test ping.'
             : 'All zero-signup pools are disabled and no free provider credentials are connected yet. Enable a zero-signup pool or connect a $0.00 provider below.',
         },
         { status: zdrOnly ? 422 : 400, headers: { 'Cache-Control': 'no-store' } },
@@ -717,7 +729,6 @@ async function handlePost(request: Request) {
         }
       }
 
-      // First try canonical `wireseal/auto` with safe token headroom (512)
       const selectedKey = bearerKey;
       const isFirstRequest = parsed.data.firstRequest === true;
       const timeoutBudgetMs = isFirstRequest ? PING_FIRST_REQUEST_TIMEOUT_MS : PING_GATEWAY_TIMEOUT_MS;
@@ -730,6 +741,7 @@ async function handlePost(request: Request) {
         executeGatewayPingCall({
           apiBase,
           bearerKey: selectedKey,
+          allowFallback: !selectedModel,
           model,
           zdrOnly,
           maxTokens,
@@ -739,9 +751,9 @@ async function handlePost(request: Request) {
           startedAt,
           signal: request.signal,
         });
-      const initialModel = isFirstRequest
+      const initialModel = selectedModel ?? (isFirstRequest
         ? selectCompatiblePingModel(activeProviderIds, zdrOnly, pingMetadata)?.id ?? 'wireseal/fast'
-        : 'wireseal/auto';
+        : 'wireseal/auto');
       let attempt = await runAttempt(initialModel);
 
       // If caller's connected providers don't include wireseal/auto's routes (e.g. Groq-only,
@@ -749,7 +761,7 @@ async function handlePost(request: Request) {
       // reasoning model returned HTTP 200 with empty visible content, transparently retry
       // with a compatible alternate model and higher token headroom.
       const emptySuccess = isFirstRequest && attempt.res.ok && attempt.rawJson.hasEmptyChoice;
-      if (!attempt.res.ok || emptySuccess) {
+      if (!selectedModel && attempt.rawJson.error?.code !== 'invalid_tool_arguments' && (!attempt.res.ok || emptySuccess)) {
         const errCode = attempt.rawJson.error?.code;
         const tokenLimitErr = isOutputTokenLimitError(attempt.res.status, attempt.rawJson);
         if (emptySuccess) {
@@ -782,7 +794,7 @@ async function handlePost(request: Request) {
             // empty visible content on HTTP 200, retry once with 1024 tokens on an alternate model.
             if (
               (!attempt.res.ok && isOutputTokenLimitError(attempt.res.status, attempt.rawJson)) ||
-              (attempt.res.ok && !attempt.rawJson.content)
+              (attempt.res.ok && attempt.rawJson.hasEmptyChoice)
             ) {
               const altModel = selectCompatiblePingModel(
                 activeProviderIds,
@@ -802,7 +814,9 @@ async function handlePost(request: Request) {
         }
       }
 
-      if (!attempt.res.ok) {
+      const failure = attempt.rawJson.error;
+      if (!attempt.res.ok || failure?.code) {
+        const retry = gatewayRetrySeconds(attempt.res.headers, failure?.retryAfter);
         const rawErrMsg =
           attempt.rawJson.error?.message ?? `Gateway test ping failed (HTTP ${attempt.res.status}).`;
         const errMsg = scrubSecretFromText(rawErrMsg, bearerKey, parsed.data.apiKey);
@@ -810,9 +824,13 @@ async function handlePost(request: Request) {
           {
             connected: false,
             latencyMs: attempt.latencyMs,
+            code: failure?.code,
             error: errMsg,
           },
-          { status: attempt.res.status >= 400 && attempt.res.status < 600 ? attempt.res.status : 502, headers: { 'Cache-Control': 'no-store' } },
+          {
+            status: attempt.res.status >= 400 && attempt.res.status < 600 ? attempt.res.status : 502,
+            headers: { 'Cache-Control': 'no-store', ...(retry !== undefined && { 'Retry-After': String(retry) }) },
+          },
         );
       }
 
@@ -829,16 +847,16 @@ async function handlePost(request: Request) {
           error: 'The gateway did not return a usable chat completion.',
         }, { status: 502 });
       }
-      const receiptId = attempt.res.headers.get(WIRESEAL_HEADERS.RECEIPT_ID) ?? null;
+      const receiptId = attempt.rawJson.lookupId;
       const upstreamProvider = attempt.res.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER) ?? null;
       const modelServed = attempt.res.headers.get(WIRESEAL_HEADERS.MODEL_SERVED) ?? null;
       const toolCallSafety = attempt.res.headers.get(WIRESEAL_HEADERS.TOOL_SAFETY) ?? 'no-tools';
 
       let persistedReceipt: WiresealReceipt | null = null;
-      // Optional proof enrichment must not hold up an otherwise successful first call.
-      if (receiptId && !request.signal.aborted) {
+      // The first-call UI checks the receipt asynchronously once the reply is visible.
+      if (!isFirstRequest && receiptId && !request.signal.aborted) {
         const lookup = new AbortController();
-        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - attempt.latencyMs);
+        const remaining = Math.min(PING_RECEIPT_TIMEOUT_MS, timeoutBudgetMs - Math.max(0, Date.now() - startedAt));
         if (remaining > 0) {
           try {
             persistedReceipt = await resolveWithTimeout(
@@ -860,6 +878,7 @@ async function handlePost(request: Request) {
           toolCallSafety,
           zdrEnforced,
           receiptId,
+          ...attempt.exchange,
           verifyUrl: receiptId ? `/verify?receipt=${encodeURIComponent(receiptId)}` : '/verify',
           ...(persistedReceipt ? { receipt: persistedReceipt } : {}),
         },

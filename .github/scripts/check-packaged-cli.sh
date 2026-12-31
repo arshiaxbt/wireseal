@@ -26,6 +26,14 @@ for name in verify-cli cli; do
       jq -e --arg target "$target" 'any(.files[], .instructions[]; .client == $target)' preview.json >/dev/null ||
         { echo "::error::$name tarball lacks init support for $target."; exit 1; }
     done
-    echo "$name@$version packaged init previews passed."
+    env -i HOME="$dir" PATH="$PATH" node "$bin" doctor --client opencode --report \
+      --url https://offline.invalid/v1 --key offline-placeholder > doctor.json
+    jq -es 'length == 1 and (.[0] |
+      .schema == "wireseal.doctor/v1" and .ok and .mode == "offline" and .client == "opencode" and
+      .local.fixtures == "pass" and .live.inference == "not_run" and
+      .verification.receipt == "not_run" and .verification.checkpoint == "not_run" and
+      all(.. | strings; test("offline-placeholder|offline\\.invalid|://") | not))' doctor.json >/dev/null ||
+      { echo "::error::$name expected one private, offline compatibility report."; exit 1; }
+    echo "$name@$version packaged init previews and offline doctor passed."
   )
 done

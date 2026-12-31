@@ -1315,6 +1315,7 @@ function startDirectoryRefresh(): Promise<WiresealDirectoryPayload> {
     });
 }
 
+/** @internal */
 export function resetWiresealDirectoryCacheForTests(): void {
   globalThis.__wiresealDirectoryCache = undefined;
   globalThis.__wiresealDirectoryRetryAfterMs = undefined;

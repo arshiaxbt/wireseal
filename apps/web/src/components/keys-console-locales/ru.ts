@@ -336,13 +336,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'API-токен Cloudflare (или accountId:apiToken)',
   coarenaPreSelectWarning:
     'Без ZDR: CoArena логирует и лицензирует запросы для обучения. Без секретов · блокируется в :zdr.',
-  firstRequestConnected: 'Подключено. ✓',
-  firstRequestReceiptVerified: '✓ Подпись квитанции подтверждена',
-  firstRequestConnectApp: 'Подключить приложение',
-  firstRequestViewProof: 'Посмотреть доказательство',
-  firstRequestRunning: 'Быстрая проверка с вашим ключом...',
   firstRequestHint: 'Отправьте быструю проверку с новым ключом, чтобы подтвердить маршрутизацию и подписанную квитанцию.',
-  firstRequestRunBtn: 'Выполнить первый запрос',
   focusedProviderTitle: 'Настройка {provider}',
   focusedProviderSignInHint:
     'Войдите в 1 клик справа (или через OpenRouter), чтобы сохранить ключ {provider} в зашифрованном хранилище.',
@@ -399,6 +393,10 @@ export const RU_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'Ошибка обмена токена OAuth. Повторите попытку.',
     invalid_token: 'Получены пустые учётные данные. Повторите попытку.',
     oauth_not_configured: 'OAuth в 1 клик не настроен — вставьте бесплатный API-ключ ниже.',
+    cloudflare_multiple_accounts:
+      'Обнаружено несколько аккаунтов Cloudflare. Wireseal не выбирает accounts[0] автоматически, так как платные аккаунты тарифицируют Workers AI сверх 10 000 Neurons/день. Вставьте ниже "<freeAccountId>:<apiToken>" бесплатного аккаунта или запустите OAuth с ?account_id=<32-hex>.',
+    invalid_account_id:
+      'Недопустимый Cloudflare account_id. Укажите 32-символьный hex-идентификатор в нижнем регистре от бесплатного аккаунта Cloudflare.',
   },
   complianceByGate: RU_COMPLIANCE_BY_GATE,
 };

@@ -67,6 +67,7 @@ const statusIsolateCache = new Map<string, IsolateJsonCacheEntry>();
 const incidentsIsolateCache = new Map<string, IsolateJsonCacheEntry>();
 const observatoryIsolateCache = new Map<string, IsolateJsonCacheEntry>();
 
+/** @internal */
 export function resetStatusRouteCacheForTests(): void {
   statusIsolateCache.clear();
   incidentsIsolateCache.clear();

@@ -8,6 +8,7 @@ const SMOKE_ROUTES = [
   '/keys',
   '/connect',
   '/verify',
+  '/status',
   '/kyoto',
   '/developers/reference',
   '/observatory',

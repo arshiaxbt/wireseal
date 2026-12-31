@@ -332,17 +332,11 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   reloadPools: '重新加载资源池设置',
   poolUnknown: '暂不可用',
   catalogReachable: '目录可访问',
-  multiKeyRotation: '多密钥轮换（{count} 个槽位）',
+  multiKeyRotation: '多密钥轮换（{count} {unit}）',
   cfTokenPlaceholder: 'Cloudflare API Token（或 accountId:apiToken）',
   coarenaPreSelectWarning:
     '非 ZDR：CoArena 会记录并授权提示词用于训练。勿传机密 · :zdr 自动拦截。',
-  firstRequestConnected: '已连接。✓',
-  firstRequestReceiptVerified: '✓ 收据签名已验证',
-  firstRequestConnectApp: '连接应用',
-  firstRequestViewProof: '查看证明',
-  firstRequestRunning: '正在使用你的密钥进行快速检测...',
   firstRequestHint: '用新密钥发送一次快速检测，以验证路由和签名收据。',
-  firstRequestRunBtn: '运行首次请求',
   focusedProviderTitle: '正在配置 {provider}',
   focusedProviderSignInHint:
     '请在右侧一键登录（或通过 OpenRouter 登录），将 {provider} 密钥安全保存至加密保险库。',
@@ -398,6 +392,10 @@ export const ZH_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuth 令牌交换失败，请重试。',
     invalid_token: '返回了空凭证，请重试。',
     oauth_not_configured: '未配置一键 OAuth — 请在下方粘贴免费 API 密钥。',
+    cloudflare_multiple_accounts:
+      '检测到多个 Cloudflare 账号。由于付费账号超出每日 10,000 Neurons 会产生 Workers AI 超额费用，Wireseal 拒绝自动选择 accounts[0]。请在下方粘贴免费账号的 "<freeAccountId>:<apiToken>"，或使用 ?account_id=<32-hex> 发起 OAuth。',
+    invalid_account_id:
+      '无效的 Cloudflare account_id。请提供来自免费 Cloudflare 账号的 32 位小写十六进制账号 ID。',
   },
   complianceByGate: ZH_COMPLIANCE_BY_GATE,
 };

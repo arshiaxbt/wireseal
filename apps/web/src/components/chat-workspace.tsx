@@ -54,6 +54,7 @@ import {
 import {
   CHAT_STREAM_INTERRUPTED,
   CHAT_CONTEXT_LIMIT,
+  buildChatModelSlug,
   DEFAULT_CHAT_MODIFIERS,
   generateWiresealImage,
   isVirtualRouterModel,
@@ -830,6 +831,8 @@ export function ChatWorkspace() {
     };
   }, [zdrOnly, initialModelParam]);
 
+  const restoringKey = keyOwner === undefined && !effectiveApiKey;
+
   // Clear opt-in tab-scoped API key whenever signed-in user signs out or changes identity
   const switchingAccount = !sessionPending && keyOwner !== undefined && keyOwner !== owner;
   React.useLayoutEffect(() => {
@@ -1143,8 +1146,14 @@ export function ChatWorkspace() {
   function handleOpenMintKeyModal() {
     setKeyError(null);
     setKeyPopoverOpen(false);
+    let requestedModelId = buildChatModelSlug(selectedModelId, modifiers);
+    // Chat sends these flags as headers. The key test carries them in the slug.
+    for (const key of ['zdr', 'redact', 'compact', 'online', 'cache'] as const) {
+      if (modifiers[key] && !selection.some(part => part.modifiers[key])) requestedModelId += ':' + key;
+    }
     openKeyModal(isVirtualRouterModel(selectedModelId) ? undefined : selectedModelId, {
       requireZdr: modifiers.zdr,
+      requestedModelId,
     });
   }
 
@@ -2596,8 +2605,9 @@ export function ChatWorkspace() {
                       <button
                         key={idx}
                         type="button"
+                        disabled={restoringKey}
                         onClick={() => handleStarterPrompt(item.text, item.online)}
-                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors hover:border-border-strong hover:bg-surface-hover hover:text-foreground instrument-press"
+                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors enabled:hover:border-border-strong enabled:hover:bg-surface-hover enabled:hover:text-foreground disabled:cursor-wait disabled:text-muted-foreground instrument-press"
                       >
                         <Icon
                           className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"
@@ -2703,7 +2713,7 @@ export function ChatWorkspace() {
         )}
         <ChatComposer
           key={generation}
-          disabled={loadingHistory}
+          disabled={loadingHistory || restoringKey}
           value={input}
           history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
           onChange={setInput}

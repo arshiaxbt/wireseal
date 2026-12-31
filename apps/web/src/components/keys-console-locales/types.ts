@@ -247,13 +247,7 @@ export interface KeysUiStrings {
   readonly multiKeyRotation: string;
   readonly cfTokenPlaceholder: string;
   readonly coarenaPreSelectWarning: string;
-  readonly firstRequestConnected: string;
-  readonly firstRequestReceiptVerified: string;
-  readonly firstRequestConnectApp: string;
-  readonly firstRequestViewProof: string;
-  readonly firstRequestRunning: string;
   readonly firstRequestHint: string;
-  readonly firstRequestRunBtn: string;
   readonly focusedProviderTitle: string;
   readonly focusedProviderSignInHint: string;
   readonly focusedProviderJumpBtn: string;

@@ -1,10 +1,39 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { boundaryReport } from '@/lib/error-report';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { boundaryReport, isStaleDeployChunkError } from '@/lib/error-report';
+import { BOUNDARY_COPY, RELOAD_PAGE } from '@/lib/i18n/recovery';
+import { localizePath, parseLocalizedPathname } from '@/lib/i18n/routing';
+import { DEFAULT_LOCALE, getLocaleDirection } from '@/lib/i18n/types';
 
-export function useReportBoundaryError(
+const subscribe = () => () => {};
+const currentLocale = () => parseLocalizedPathname(window.location.pathname).locale;
+
+// Neither the root layout nor its locale provider is guaranteed to have mounted.
+export function useBoundaryRecovery(
+  error: Error & { digest?: string },
+  source: 'global-error-boundary' | 'route-error-boundary',
+  reset: () => void,
+) {
+  useReportBoundaryError(error, source);
+  const locale = useSyncExternalStore(subscribe, currentLocale, () => DEFAULT_LOCALE);
+  const [title, detail, chunk, retry, back] = BOUNDARY_COPY[locale];
+  let reload = false;
+  try {
+    reload = isStaleDeployChunkError(error.name, error.message, error.stack);
+  } catch {
+    // Preserve the ordinary retry even for a throwing error getter.
+  }
+  return {
+    locale, dir: getLocaleDirection(locale), title, back, href: localizePath('/models', locale),
+    message: reload ? chunk : detail,
+    label: reload ? RELOAD_PAGE[locale] : retry,
+    onRetry: reload ? () => window.location.reload() : reset,
+  };
+}
+
+function useReportBoundaryError(
   error: Error & { digest?: string },
   source: 'global-error-boundary' | 'route-error-boundary',
 ) {

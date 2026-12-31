@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { getModelById } from '@wireseal/shared';
+import { createEmptyPassiveModelMetrics, getModelById } from '@wireseal/shared';
+import { createGatewayApp } from '../index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
+import { KV_MODELS_HEALTH_KEY, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import {
   KV_OBSERVATORY_TELEMETRY_KEY,
   resetLiveTelemetryForTests,
@@ -10,13 +11,30 @@ import {
   executeRoutedInference,
   FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS,
   FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS,
+  KV_MODELS_STATUS_KEY,
   planRouteExecution,
   resetModelStatusCacheForTests,
   resetSessionAffinityCacheForTests,
   type RouteCandidate,
   type RoutePlan,
 } from '../lib/router.js';
+import { hedgeDelayMs } from '../lib/hedging.js';
 import { createBaseTestEnv, MockKVNamespace } from './helpers.js';
+
+const pairedModel = 'nvidia/nemotron-3.5-lightning:free';
+const poolProviders = ['kilo-gateway', 'blockrun'] as const;
+const routeTime = Date.UTC(2026, 3, 5);
+function poolPlan(kv: MockKVNamespace, overrides: Partial<Parameters<typeof planRouteExecution>[0]> = {}) {
+  return planRouteExecution({
+    requestedModel: pairedModel + ':fast', allowFallback: false, env: createBaseTestEnv({ GATEWAY_KV: kv }),
+    principal: { userId: 'local', apiKeyId: 'local', isPlayground: false, isLiveProof: false, zdrOnly: false },
+    nowMs: routeTime,
+    resolveUserCredentials: async () => poolProviders.map(provider => ({
+      provider, keyLabel: 'keyless', apiKey: crypto.randomUUID(), quotaSource: 'zero-signup-cloud' as const,
+    })),
+    ...overrides,
+  });
+}
 
 function makeOkResponse(model: string): Response {
   return new Response(
@@ -196,6 +214,51 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
     expect(pinnedAbortedAt).toBe(40_000);
   });
 
+  it('ranks speed above a soft hint but keeps explicit pool order on a pinned model', async () => {
+    const kv = new MockKVNamespace();
+    const preferred = await poolPlan(kv, {
+      principal: { userId: 'local', apiKeyId: 'local', isPlayground: false, isLiveProof: false,
+        zdrOnly: false, preferredProvider: 'blockrun' },
+    });
+    const ordered = await poolPlan(kv, { providerPrefs: { order: ['blockrun'] } });
+    expect(preferred.candidates.map(c => c.route.provider)).toEqual(['kilo-gateway', 'blockrun']);
+    expect(ordered.candidates.map(c => c.route.provider)).toEqual(['blockrun', 'kilo-gateway']);
+    for (const plan of [preferred, ordered]) {
+      expect(plan.candidates.every(c => c.model.id === pairedModel)).toBe(true);
+      expect(plan.fast).toBe(true);
+    }
+  });
+
+  it.each(['synthetic-zero-signup', 'passive-gateway'])('does not re-promote a degraded pool under :fast (%s)', async checkSource => {
+    const kv = new MockKVNamespace();
+    const lastCheckedAt = new Date(routeTime).toISOString();
+    const health = { consecutivePasses: 0, consecutiveFailures: 2, lastCheckedAt };
+    const routes = Object.fromEntries(getModelById(pairedModel)!.routes
+      .filter(r => poolProviders.some(id => r.provider === id))
+      .map(r => {
+        const routeKey = r.provider + ':' + r.upstreamModelId;
+        return [routeKey, { ...health, routeKey, state: r.provider === 'kilo-gateway' ? 'degraded' : 'healthy',
+          checkSource, credentialClass: 'zero-signup', lastLatencyMs: r.provider === 'kilo-gateway' ? 12_000 : 80 }];
+      }));
+    kv.seed(KV_MODELS_HEALTH_KEY, {
+      version: 1, updatedAt: lastCheckedAt, probesExecuted: 1,
+      models: { [pairedModel]: { ...health, modelId: pairedModel, state: 'healthy', healthyRoutes: 1, totalRoutes: 2, routes } },
+    });
+    const plan = await poolPlan(kv);
+    expect(plan.candidates.map(c => c.healthState)).toEqual(['healthy', 'degraded']);
+    expect(plan.candidates.map(c => c.route.provider)).toEqual(['blockrun', 'kilo-gateway']);
+    if (checkSource === 'synthetic-zero-signup') {
+      expect(plan.candidates.map(c => c.estimatedTtftMs)).toEqual([undefined, undefined]);
+      expect(plan.candidates.map(c => hedgeDelayMs(c))).toEqual([2200, 4500]);
+    }
+    const aged = await poolPlan(kv, { nowMs: routeTime + 86_400_000 });
+    expect(aged.candidates.map(c => c.healthState)).toEqual(['healthy', 'degraded']);
+    expect(aged.candidates.map(c => c.estimatedTtftMs)).toEqual([undefined, undefined]);
+    expect(aged.candidates.map(c => hedgeDelayMs(c))).toEqual([2200, 2200]);
+    await expect(poolPlan(kv, { requestedModel: pairedModel + ':fast:zdr' }))
+      .rejects.toMatchObject({ status: 422, code: 'zdr_route_unavailable' });
+  });
+
   it('prefers fast live-telemetry providers over slow OpenRouter on wireseal/never-stop', async () => {
     const kv = new MockKVNamespace();
     const nowMs = Date.parse('2026-12-27T08:50:00.000Z');
@@ -252,5 +315,31 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
     expect(plan.candidates.length).toBeGreaterThan(1);
     expect(plan.candidates[0]!.route.provider).toBe('kado');
     expect(plan.candidates[0]!.route.provider).not.toBe('openrouter');
+  });
+
+  it.each([
+    [3, 0, 0, null], [2, 80, 0, null], [3, 80, -1, null], [3, 80, 86_400_000, null],
+    [3, 1_800, 86_399_999, 1_800],
+  ] as const)('checks model timing before hedging (%i calls, %i ms, age %i)', async (calls, ttft, age, expected) => {
+    const kv = new MockKVNamespace();
+    const now = new Date(routeTime).toISOString();
+    kv.seed(KV_MODELS_STATUS_KEY, { updatedAt: now, [pairedModel]: {
+      modelId: pairedModel, activeProvider: poolProviders[0], verificationState: 'traffic-observed',
+      liveAvailable: true, trustScore: null, quantization: null, latestReceiptId: null, latestReceiptAt: now,
+      passive: { ...createEmptyPassiveModelMetrics(), observedCalls24h: calls, successCount24h: calls,
+        p50TtftMs: ttft, lastObservedAt: new Date(routeTime - age).toISOString() },
+    } });
+    const plan = await poolPlan(kv);
+    expect(plan.candidates).toHaveLength(2);
+    expect.soft(plan.candidates[0]?.estimatedTtftMs).toBe(expected ?? undefined);
+    expect.soft(hedgeDelayMs(plan.candidates[0]!)).toBe(expected ?? 2_200);
+    if (expected !== null) {
+      const expired = await poolPlan(kv, { nowMs: routeTime + 1 });
+      expect.soft(expired.candidates[0]?.estimatedTtftMs).toBeUndefined();
+    }
+    const app = createGatewayApp({ now: () => routeTime, fetchImpl: async () => new Response(null, { status: 503 }) });
+    const res = await app.request('/v1/models?include_offline=true', {}, createBaseTestEnv({ GATEWAY_KV: kv }));
+    const { data } = await res.json() as { data: { id: string; x_live_ttft_ms: number | null }[] };
+    expect(data.find(row => row.id === pairedModel)?.x_live_ttft_ms).toBe(expected);
   });
 });

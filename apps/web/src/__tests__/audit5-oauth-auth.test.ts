@@ -14,7 +14,7 @@ import {
   decryptUserProviderCredentialForModel, deleteUserCredential, serializeStoredOAuthEnvelope,
   upsertEncryptedCredential, invalidateGatewayApiKey,
 } from '../lib/credentials-store';
-import { verifyPkceStateCookie } from '../lib/oauth-pkce';
+import { sanitizeReturnModel, verifyPkceStateCookie } from '../lib/oauth-pkce';
 import { GET as start } from '../app/api/oauth/openrouter/start/route';
 import { GET as callback } from '../app/api/oauth/openrouter/callback/route';
 import { GET as resume } from '../app/api/oauth/mcp/authorize/route';
@@ -212,11 +212,18 @@ async function beginFlow(path = '', query = '') {
 }
 
 describe('Provider login', () => {
+  it('only carries bounded, well-formed model chains', () => {
+    for (const model of ['a,,b', 'a,b?', 'a,b&client=x', 'a,'.repeat(9) + 'b', 'a,' + 'b'.repeat(161)]) {
+      expect(sanitizeReturnModel(model)).toBeNull();
+    }
+  });
+
   it.each([
-    ['wireseal/auto:ZDR:fast', '', true],
-    ['wireseal/auto', '&zdr=1', true],
-    ['wireseal/auto:fast', '', false],
-  ] as const)('carries routing intent through signup and back to Keys for %s%s', async (model, query, strict) => {
+    ['wireseal/auto:ZDR:fast', '&client=cursor', true, 'cursor'],
+    ['wireseal/auto', '&zdr=1&client=unknown', true, null],
+    ['wireseal/auto:fast', '', false, null],
+    ['wireseal/auto-code:ZDR,wireseal/fast:redact', '&client=open-code', true, 'opencode'],
+  ] as const)('carries routing intent through signup and back to Keys for %s%s', async (model, query, strict, client) => {
     getSession.mockResolvedValue(null);
     const { state, cookie } = await beginFlow('', 'model=' + encodeURIComponent(model) + query);
     vi.stubGlobal('fetch', async () => Response.json({ key: crypto.randomUUID(), user_id: 8675 }));
@@ -227,6 +234,7 @@ describe('Provider login', () => {
     expect(target.pathname).toBe('/keys');
     expect(target.searchParams.get('auto_key')).toBe('1');
     expect(target.searchParams.get('model')).toBe(model);
+    expect(target.searchParams.get('client')).toBe(client);
     const [row] = await store.db.select({ metadata: apikey.metadata }).from(apikey);
     expect(Boolean(JSON.parse(row?.metadata ?? '{}').zdrOnly)).toBe(strict);
     expect(target.searchParams.get('zdr')).toBe(strict ? '1' : null);

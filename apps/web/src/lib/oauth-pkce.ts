@@ -7,11 +7,13 @@ import {
   constantTimeEqual,
   decryptSecret,
   encryptSecret,
+  MAX_COMBO_STEPS,
   parseModelSlugModifiers,
   resolveModelOrAlias,
   utf8ToBytes,
   type EncryptedEnvelope,
 } from '@wireseal/shared';
+import { parseConnectClient, type ConnectTarget } from './connect-target';
 import { MAX_MCP_RETURN_BYTES, saveMcpAuthorizeRequest } from './mcp-oauth';
 import { getVaultMasterKey } from './credentials-store';
 
@@ -45,6 +47,7 @@ interface SealedPkceCookiePayload {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel: string | null;
+  readonly returnClient?: ConnectTarget;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
   readonly cloudflareAccountId?: string | null;
@@ -65,7 +68,13 @@ const SAFE_MODEL_SLUG_RE = /^[a-zA-Z0-9._:/-]{1,160}$/;
 export function sanitizeReturnModel(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 160) return null;
+  if (!trimmed || trimmed.length > 512) return null;
+  if (trimmed.includes(',')) {
+    const steps = trimmed.split(',');
+    return steps.length <= MAX_COMBO_STEPS && steps.every(step => SAFE_MODEL_SLUG_RE.test(step))
+      ? trimmed : null;
+  }
+  if (trimmed.length > 160) return null;
 
   const resolved = resolveModelOrAlias(trimmed);
   if (resolved) {
@@ -208,6 +217,7 @@ export async function sealPkceStateCookie(input: {
   readonly state: string;
   readonly codeVerifier: string;
   readonly returnModel?: string | null;
+  readonly returnClient?: string | null;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
   readonly cloudflareAccountId?: string | null;
@@ -218,6 +228,7 @@ export async function sealPkceStateCookie(input: {
   const safeReturnTo = sanitizeOAuthReturnTo(input.returnTo);
   const rawCfAccount = input.cloudflareAccountId?.trim().toLowerCase() ?? null;
   const safeCfAccount = rawCfAccount && /^[a-f0-9]{32}$/.test(rawCfAccount) ? rawCfAccount : null;
+  const returnClient = parseConnectClient(input.returnClient);
   const payload: SealedPkceCookiePayload = {
     v: 1,
     provider: input.provider,
@@ -225,6 +236,7 @@ export async function sealPkceStateCookie(input: {
     state: input.state,
     codeVerifier: input.codeVerifier,
     returnModel: sanitizeReturnModel(input.returnModel),
+    ...(returnClient ? { returnClient } : {}),
     ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
     ...(input.zdrOnly ? { zdrOnly: true } : {}),
     ...(safeCfAccount ? { cloudflareAccountId: safeCfAccount } : {}),
@@ -246,6 +258,7 @@ export type VerifyPkceCookieResult =
       readonly codeVerifier: string;
       readonly cookieUserId: string | null;
       readonly returnModel: string | null;
+      readonly returnClient: ConnectTarget | null;
       readonly returnTo: string | null;
       readonly zdrOnly: boolean;
       readonly cloudflareAccountId: string | null;
@@ -350,10 +363,11 @@ export async function verifyPkceStateCookie(input: {
       codeVerifier: parsed.codeVerifier,
       cookieUserId,
       returnModel,
+      returnClient: parseConnectClient(typeof parsed.returnClient === 'string' ? parsed.returnClient : null),
       returnTo: sanitizeOAuthReturnTo(
         typeof parsed.returnTo === 'string' ? parsed.returnTo : null,
       ),
-      zdrOnly: Boolean(parsed.zdrOnly) || parseModelSlugModifiers(returnModel ?? '').modifiers.zdr,
+      zdrOnly: Boolean(parsed.zdrOnly || returnModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr)),
       cloudflareAccountId: parsedCfAccount,
     };
   } catch {
@@ -437,6 +451,7 @@ export function redirectAfterProviderLogin(
   const params: Record<string, string> = { connected: provider };
   if (provisioned.autoKeyMinted) params.auto_key = '1';
   if (verified.returnModel) params.model = verified.returnModel;
+  if (verified.returnClient) params.client = verified.returnClient;
   if (verified.zdrOnly) params.zdr = '1';
   return redirectToKeys(requestUrl, params, options);
 }

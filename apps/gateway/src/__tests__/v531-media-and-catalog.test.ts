@@ -3,9 +3,10 @@ import { ALL_MODELS, computeTrustScore, getModelById, MEDIA_MODELS } from '@wire
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import {
-  BLOCKRUN_MODELS_API_URL, CATALOG_SYNC_TTL_MS, fetchLiveProviderCatalogIds,
+  CATALOG_SYNC_TTL_MS, fetchLiveProviderCatalogIds,
   recordProviderMaintenanceOutage, resetCatalogSyncCacheForTests,
 } from '../lib/catalog-sync.js';
+import { BLOCKRUN_MODELS_API_URL } from './catalog-fixtures.js';
 import { resetFallbackQuotaLimiterForTests, setProviderCooldown } from '../lib/quota-do.js';
 import { redactNormalizedChatRequest, unmaskOpenAiCompletion } from '../lib/redact-shield.js';
 import { KV_MODELS_STATUS_KEY, resetModelStatusCacheForTests } from '../lib/router.js';

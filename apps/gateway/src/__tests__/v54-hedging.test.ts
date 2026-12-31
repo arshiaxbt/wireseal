@@ -107,7 +107,12 @@ afterEach(() => {
 
 describe(':fast before first response', () => {
   it('uses the live p95 for the primary, even with an explicit order, and bounds both tails', async () => {
-    expect([undefined, 80, 1750, 9000].map(hedgeDelayMs)).toEqual([2200, 1200, 1750, 4500]);
+    expect([undefined, 80, 1750, 9000].map(estimatedTtftMs => hedgeDelayMs({ estimatedTtftMs })))
+      .toEqual([2200, 1200, 1750, 4500]);
+    expect(hedgeDelayMs({ probeLatencyMs: 8900, estimatedTtftMs: 1800 })).toBe(1800);
+    for (const invalid of [0, -1, NaN, Infinity]) {
+      expect(hedgeDelayMs({ estimatedTtftMs: invalid, probeLatencyMs: invalid })).toBe(2200);
+    }
     for (const ttftMs of [100, 500, 1777]) {
       await recordLiveProviderObservation(env, {
         provider: 'munito',

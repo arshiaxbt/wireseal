@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act, type ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { GetKeyModal } from '@/components/get-key-modal';
@@ -7,7 +9,7 @@ import { en } from '@/lib/i18n/locales/en';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
-  owner: '', pending: false, site: '', strict: false, blocked: false,
+  route: '', owner: '', pending: false, site: '', strict: false, blocked: false,
   save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(),
 }));
 const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
@@ -16,7 +18,7 @@ vi.mock('@/components/app-providers', () => ({
     apiBaseUrl: 'https://gateway.test', setLastMintedKey: state.save, turnstileSiteKey: state.site,
     directory: { offlineProviders: [] }, zdrOnly: false, setZdrOnly: state.setZdrOnly,
     keyModalModel: {
-      model, liveAvailable: true, requireZdr: state.strict,
+      model, liveAvailable: true, client: 'cursor', requireZdr: state.strict, requestedModelId: state.route || undefined,
       offlineRouteKeys: state.blocked
         ? model.routes.filter(r => r.privacyPolicy === 'zdr').map(r => r.provider + ':' + r.upstreamModelId)
         : [],
@@ -45,6 +47,7 @@ const reveal = () => probe.all().some(({ type, props }) => type === 'code' && pr
 beforeEach(() => {
   state.owner = crypto.randomUUID();
   state.strict = false;
+  state.route = '';
   state.blocked = false;
   state.pending = false;
   state.site = '';
@@ -80,6 +83,92 @@ it('carries a strict handoff through creation and blocks it when the live pool d
   expect(posts()[0]?.[1]?.redirect).toBe('manual');
   expect(reveal()).toBe(true);
   expect(state.event.mock.calls.length).toBe(1);
+});
+
+it('keeps the editor on provider setup links before sign-in', async () => {
+  state.owner = '';
+  state.route = model.id + ':redact';
+  await probe.render();
+  const link = probe.all().find(el => String(el.props.href).startsWith('/api/oauth/openrouter/start'))!;
+  const params = new URL(String(link.props.href), 'https://wireseal.test').searchParams;
+  expect(params.get('model')).toBe(state.route);
+  expect(params.get('client')).toBe('cursor');
+});
+
+it('lets the user run an explicit model-scoped first call from a new key without leaving the dialog', async () => {
+  state.strict = true;
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({
+    connected: true, latencyMs: 736, receiptId: 'fixture', zdrEnforced: true,
+  }));
+  await probe.render();
+  await click();
+  expect(posts()).toHaveLength(1);
+  const run = probe.button(en.extras.activation.run)!;
+  await act(async () => { run.props.onClick!(); run.props.onClick!(); });
+  expect(posts()).toHaveLength(2);
+  const request = JSON.parse(String(posts()[1]![1]?.body));
+  expect(request.action).toBe('ping');
+  expect(request.model).toBe(model.id + ':zdr');
+  expect(request.firstRequest).toBe(true);
+  expect(request.zdrOnly).toBe(true);
+  expect(request.apiKey === state.save.mock.calls[0]?.[0]).toBe(true);
+  const evidence = renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence)!);
+  expect(evidence).toContain('736ms');
+  expect(evidence).toContain(en.extras.activation.pending);
+  expect(probe.find('href', '/verify?receipt=fixture')).toBeDefined();
+  expect(probe.find('children', en.extras.activation.connect)).toBeDefined();
+  state.owner = crypto.randomUUID();
+  await probe.render();
+  expect(probe.find('href', '/verify?receipt=fixture')).toBeUndefined();
+});
+
+it('keeps an alias, redaction and strict routing in the test and Connect handoff', async () => {
+  state.route = 'wireseal/auto-code:ZDR:fast:redact';
+  state.strict = true;
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({ connected: true, zdrEnforced: true }));
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  expect(JSON.parse(String(posts()[1]![1]?.body)).model).toBe(state.route);
+  const connect = probe.find('children', en.extras.activation.connect)!;
+  const target = new URL(String(connect.props.href), 'https://wireseal.test');
+  expect(target.searchParams.get('model')).toBe(state.route);
+  expect(target.searchParams.get('client')).toBe('cursor');
+  expect(target.searchParams.get('zdr')).toBe('1');
+});
+
+it('keeps the reveal open while setting up a missing credential for the selected route', async () => {
+  state.strict = true;
+  state.route = 'wireseal/auto-code:redact:zdr';
+  create.mockResolvedValueOnce(reply(true)).mockResolvedValueOnce(Response.json({
+    code: 'user_credential_required',
+  }, { status: 400 }));
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  const setup = probe.find('children', en.status.connectInKeys);
+  const target = new URL(String(setup?.props.href), 'https://wireseal.test');
+  expect(target.searchParams.get('model')).toBe(state.route);
+  expect(target.searchParams.get('tab')).toBe('sources');
+  expect(target.searchParams.get('zdr')).toBe('1');
+  expect(setup?.props.target).toBe('_blank');
+  expect(setup?.props.onClick).toBeUndefined();
+  expect(reveal()).toBe(true);
+});
+
+it('cancels the first request without discarding the newly minted key', async () => {
+  const pending = Promise.withResolvers<Response>();
+  create.mockResolvedValueOnce(reply(false)).mockReturnValueOnce(pending.promise);
+  await probe.render();
+  await click();
+  await act(async () => { probe.button(en.extras.activation.run)!.props.onClick!(); });
+  const wait = probe.all().find(el => el.type === ActivationWait);
+  expect(wait).toBeDefined();
+  await act(async () => { (wait!.props.onCancel as () => void)(); });
+  expect(posts()[1]![1]?.signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json({ connected: true, receiptId: 'stale' })));
+  expect(probe.find('href', '/verify?receipt=stale')).toBeUndefined();
+  expect(probe.button(en.extras.activation.run)?.props.disabled).toBe(false);
 });
 
 it('prevents a repeated submit even before the next render', async () => {

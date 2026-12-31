@@ -31,6 +31,7 @@ function isBlockedIpv4Octets(octets: readonly [number, number, number, number]):
   return isPrivateOrReservedIpv4Octets(octets);
 }
 
+/** @internal IPv4 classification helper for conformance tests. */
 export function isBlockedIpv4(host: string): boolean {
   const normalized = host.trim().toLowerCase().replace(/\.+$/, '');
   if (!NUMERIC_OR_SHORTHAND_IPV4_RE.test(normalized)) return false;
@@ -41,6 +42,7 @@ export function isBlockedIpv4(host: string): boolean {
  * Parses an IPv6 literal (with optional surrounding `[...]` and embedded dotted-quad IPv4 suffix)
  * into exactly 8 16-bit integer hextets (`0x0000..0xffff`). Returns `null` on invalid syntax or
  * `%zone` identifiers.
+ * @internal Parser exposed for address conformance tests.
  */
 export function parseIpv6Hextets(rawHost: string): readonly number[] | null {
   return parseCanonicalIpv6Hextets(rawHost);
@@ -53,6 +55,7 @@ export function parseIpv6Hextets(rawHost: string): readonly number[] | null {
  * benchmarking `2001:2::/48`, documentation `2001:db8::/32`, 6to4 `2002::/16`,
  * ULA `fc00::/7`, link-local `fe80::/10`, deprecated site-local `fec0::/10`,
  * multicast `ff00::/8`, and failing closed on malformed literals or `%zone` identifiers).
+ * @internal IPv6 classification helper for conformance tests.
  */
 export function isBlockedIpv6(host: string): boolean {
   if (!host.includes(':')) return false;

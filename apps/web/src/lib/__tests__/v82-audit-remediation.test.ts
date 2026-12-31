@@ -105,7 +105,6 @@ import {
   groupModelsByBrand,
   isTrendingModelId,
   LLM_CATEGORIES,
-  MODELS_UI_COPY,
   modelMatchesSingleRouteFilters,
   SECONDARY_MEDIA_MODEL_IDS,
   SECONDARY_MODEL_IDS,
@@ -914,14 +913,16 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(readme).toContain('remain open source forever');
     });
 
-    it('distinguishes Catalog Live vs Signed response vs Saved receipt in verify-ledger and proof-drawer', () => {
-      const verifySrc = readFileSync(
-        resolve(WEB_ROOT, 'src/components/verify-ledger.tsx'),
-        'utf8',
-      );
-      expect(verifySrc).toContain('Catalog Live');
-      expect(verifySrc).toContain('Signed response (100%)');
-      expect(verifySrc).toContain('Saved receipt (7 days)');
+    it('separates route availability, signature delivery and receipt retention in the guide', () => {
+      const copy = enMessages.extras.verify;
+      expect(copy.catalogAvailability).toBe('Catalog availability');
+      expect(copy.signedResponse).toBe('Signed response');
+      expect(copy.signedDescription).toContain('headers');
+      expect(copy.signedDescription).toContain('SSE comment');
+      expect(copy.savedReceipt).toBe('Saved receipt (7 days)');
+      expect(copy.savedDescription).toContain('1%');
+      expect(copy.savedDescription).toContain('inclusion');
+      expect(enMessages.proofDrawer.noSavedBody).not.toContain('Every API response');
     });
   });
 
@@ -1209,8 +1210,8 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
     });
 
     it('verifies BeamSplitModels singular grammar, ZDR empty state, URL sync, hidden offline banner, and :zdr snippets without never-stop', () => {
-      expect(MODELS_UI_COPY.en.modelSingular).toBe('Model');
-      expect(MODELS_UI_COPY.en.modelPlural).toBe('Models');
+      expect(enMessages.extras.modelsUi.modelSingular).toBe('Model');
+      expect(enMessages.extras.modelsUi.modelPlural).toBe('Models');
 
       const zdrSnippet = buildUniversalSnippet(
         'deepseek/deepseek-v4.1-flash-1214',

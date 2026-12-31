@@ -229,14 +229,17 @@ export function invalidateApiKeyIsolateCache(keyHash?: string): void {
   }
 }
 
+/** @internal */
 export function getFailedApiKeyKvWriteCountForTests(): number {
   return failedApiKeyKvWriteCount;
 }
 
+/** @internal */
 export function resetFailedApiKeyKvWriteCountForTests(): void {
   failedApiKeyKvWriteCount = 0;
 }
 
+/** @internal */
 export function getInvalidApiKeyIsolateCacheSizeForTests(): number {
   return invalidApiKeyIsolateCache.size;
 }
@@ -249,10 +252,12 @@ export function invalidateEncryptedCredsIsolateCache(userId?: string): void {
   }
 }
 
+/** @internal */
 export function resetApiKeyUsageBufferForTests(): void {
   pendingApiKeyUsage.clear();
 }
 
+/** @internal */
 export function getPendingApiKeyUsageCountForTests(apiKeyId: string): number {
   return pendingApiKeyUsage.get(apiKeyId)?.delta ?? 0;
 }
@@ -356,6 +361,7 @@ export function invalidatePoolPreferencesCache(userId?: string): void {
   }
 }
 
+/** @internal */
 export function resetAuthCachesForTests(): void {
   apiKeyIsolateCache.clear();
   invalidApiKeyIsolateCache.clear();
@@ -743,6 +749,7 @@ async function flushUsage(env: GatewayBindings, entry: PendingApiKeyUsageEntry):
   }
 }
 
+/** @internal Explicit drain for usage retry tests. */
 export async function flushPendingApiKeyUsage(env: GatewayBindings): Promise<number> {
   let flushed = 0;
   for (const id of Array.from(pendingApiKeyUsage.keys())) {

@@ -336,13 +336,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'توكن Cloudflare API (أو accountId:apiToken)',
   coarenaPreSelectWarning:
     'غير ZDR: تسجل CoArena الطلبات وترخصها للتدريب. تجنب الأسرار · محظورة في :zdr.',
-  firstRequestConnected: 'تم الاتصال. ✓',
-  firstRequestReceiptVerified: '✓ تم التحقق من توقيع الإيصال',
-  firstRequestConnectApp: 'اربط تطبيقك',
-  firstRequestViewProof: 'عرض الإثبات',
-  firstRequestRunning: 'جارٍ تنفيذ فحص سريع بمفتاحك...',
   firstRequestHint: 'أرسل فحصاً سريعاً بمفتاحك الجديد للتحقق من التوجيه والإيصال الموقّع.',
-  firstRequestRunBtn: 'تشغيل أول طلب',
   focusedProviderTitle: 'إعداد {provider}',
   focusedProviderSignInHint:
     'سجّل الدخول بنقرة واحدة (أو عبر OpenRouter) لحفظ مفتاح {provider} في خزنتك المشفرة.',
@@ -399,6 +393,10 @@ export const AR_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'فشل تبادل توكن OAuth. يرجى المحاولة مجدداً.',
     invalid_token: 'تمت إعادة بيانات اعتماد فارغة. يرجى المحاولة مجدداً.',
     oauth_not_configured: 'مصادقة OAuth بنقرة واحدة غير مُعدّة — ألصق مفتاح API مجانياً أدناه.',
+    cloudflare_multiple_accounts:
+      'تم اكتشاف عدة حسابات Cloudflare. يرفض Wireseal اختيار الحساب الأول تلقائياً لأن الحسابات المدفوعة تتحمل رسوماً إضافية لـ Workers AI بعد 10,000 Neurons يومياً. ألصق "<freeAccountId>:<apiToken>" لحساب مجاني أدناه أو ابدأ OAuth مع ?account_id=<32-hex>.',
+    invalid_account_id:
+      'معرف حساب Cloudflare غير صالح. أدخل معرف حساب مكوناً من 32 حرفاً سداسياً عشرياً صغيراً من حساب Cloudflare مجاني.',
   },
   complianceByGate: AR_COMPLIANCE_BY_GATE,
 };

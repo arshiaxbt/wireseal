@@ -5,7 +5,7 @@ import { GET as getBalances } from '@/app/api/credentials/balances/route';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
 import { getServerMessages } from '@/lib/i18n/server';
 import { getAllGuidePageBySlug } from '@/app/guides/guides-catalog';
-import { getComparePageBySlug } from '@/lib/seo-guides-data';
+import { getAllComparePageBySlug } from '@/app/compare/compare-catalog';
 import { computeProviderQuotaStatus, createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 
 const { rows, resolveSlot } = vi.hoisted(() => ({
@@ -207,7 +207,7 @@ describe('OpenRouter free request counters', () => {
 
   it('distinguishes credits purchased from current balance in the guide and comparison', () => {
     const guide = getAllGuidePageBySlug('openrouter-50-requests-per-day-limit');
-    const page = getComparePageBySlug('openrouter-vs-wireseal');
+    const page = getAllComparePageBySlug('openrouter-vs-wireseal');
     expect(guide?.tldr).toContain('free_model_daily_requests');
     expect(page?.masterSummary?.freeTierCeiling).toContain('credits purchased');
   });

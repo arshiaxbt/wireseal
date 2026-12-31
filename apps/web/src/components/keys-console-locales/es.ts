@@ -101,8 +101,8 @@ export const ES_KEYS_UI: KeysUiStrings = {
   copyBaseUrl: 'Copiar Base URL',
   baseUrlLabel: 'Base URL',
   noCardTag: '$0 · Sin tarjeta',
-  oneClickDescPrefix: '1 clic crea tu clave gratis',
-  oneClickDescSuffix: '',
+  oneClickDescPrefix: 'Un clic crea tu clave',
+  oneClickDescSuffix: 'gratis.',
   emailAria: 'Correo de desarrollador',
   previewTag: '(Vista previa)',
   magicLinkSentPrefix: 'Enlace enviado a',
@@ -336,13 +336,7 @@ export const ES_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Token API de Cloudflare (o accountId:apiToken)',
   coarenaPreSelectWarning:
     'Sin ZDR: CoArena registra y licencia prompts para entrenamiento. Evita secretos · bloqueado en :zdr.',
-  firstRequestConnected: 'Conectado. ✓',
-  firstRequestReceiptVerified: '✓ Firma del recibo verificada',
-  firstRequestConnectApp: 'Conecta tu app',
-  firstRequestViewProof: 'Ver prueba',
-  firstRequestRunning: 'Ejecutando una comprobación rápida con tu clave...',
   firstRequestHint: 'Envía una comprobación rápida con tu nueva clave para verificar el enrutamiento y el recibo firmado.',
-  firstRequestRunBtn: 'Ejecutar mi primera solicitud',
   focusedProviderTitle: 'Configurando {provider}',
   focusedProviderSignInHint:
     'Inicia sesión en 1 clic a la derecha (o con OpenRouter) para guardar tu clave de {provider} en tu bóveda cifrada.',
@@ -399,6 +393,10 @@ export const ES_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'Falló el intercambio OAuth. Reintenta.',
     invalid_token: 'Credencial vacía recibida. Reintenta.',
     oauth_not_configured: 'OAuth en 1 clic no configurado — pega tu clave API abajo.',
+    cloudflare_multiple_accounts:
+      'Se detectaron varias cuentas de Cloudflare. Wireseal no selecciona automáticamente accounts[0] porque las cuentas de pago generan cargos de Workers AI tras 10.000 Neurons/día. Pega "<freeAccountId>:<apiToken>" de una cuenta gratuita abajo o inicia OAuth con ?account_id=<32-hex>.',
+    invalid_account_id:
+      'account_id de Cloudflare no válido. Introduce un ID de cuenta hexadecimal en minúsculas de 32 caracteres de una cuenta gratuita de Cloudflare.',
   },
   complianceByGate: ES_COMPLIANCE_BY_GATE,
 };

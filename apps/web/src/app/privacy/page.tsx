@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { MinimalDisclosure } from '@/components/minimal-disclosure';
+import { SETUP_ANALYTICS_DISCLOSURE, WIRESEAL_FUNNEL_EVENTS } from '@/lib/analytics';
 import { proseLayout, pageTitle, pageSubtitle } from '@/lib/page-layout';
 import type { Metadata } from 'next';
 import Link from 'next/link';
@@ -122,14 +124,24 @@ export default function PrivacyPage() {
         <section className="space-y-2 py-5">
           <h2 className="text-sm font-semibold text-foreground">Analytics (Microsoft Clarity &amp; Cookieless PostHog), Retention &amp; Opt-Out Controls</h2>
           <p className="max-w-[68ch] text-xs leading-relaxed text-secondary-foreground">
-            On public production documentation and catalog pages, Wireseal uses two privacy-bounded analytics systems strictly for aggregate UX, onboarding funnel, and performance diagnostics:
+            Wireseal uses analytics in production to measure setup completion, page performance and usability.
           </p>
           <ul className="max-w-[68ch] list-disc space-y-1.5 ps-5 text-xs leading-relaxed text-secondary-foreground">
             <li>
               <strong className="font-medium text-foreground">Microsoft Clarity (pre-injection DNT/GPC opt-out &amp; sensitive-route isolation):</strong> The Clarity tag is never injected on <Link href="/keys" className="text-foreground underline underline-offset-4">/keys</Link>, <Link href="/chat" className="text-foreground underline underline-offset-4">/chat</Link>, or <code className="font-mono text-foreground">/admin</code>, and is skipped entirely before script injection whenever your browser signals Do Not Track (<code className="font-mono text-foreground">DNT: 1</code>) or Global Privacy Control (<code className="font-mono text-foreground">GPC</code>). Note that if Clarity loads on a public marketing page and you subsequently navigate to an excluded route in the same SPA session, Microsoft&apos;s script remains loaded in the tab with consent revoked until a full page reload.
             </li>
             <li>
-              <strong className="font-medium text-foreground">Cookieless PostHog Funnel Analytics (US / EU endpoints):</strong> When configured in production, Wireseal emits query-stripped, cookieless events (<code className="font-mono text-foreground">$pageview</code>, <code className="font-mono text-foreground">wireseal_oauth_started</code>, <code className="font-mono text-foreground">wireseal_key_minted</code>, <code className="font-mono text-foreground">wireseal_connect_copied</code>, <code className="font-mono text-foreground">wireseal_receipt_verified</code>) directly to PostHog (<code className="font-mono text-foreground">us.i.posthog.com</code> or <code className="font-mono text-foreground">eu.i.posthog.com</code>) using RAM-only ephemeral IDs, <code className="font-mono text-foreground">$process_person_profile: false</code>, <code className="font-mono text-foreground">$ip: null</code>, and <code className="font-mono text-foreground">credentials: &apos;omit&apos;</code>.
+              <strong className="font-medium text-foreground">Cookieless PostHog analytics.</strong>{' '}
+              {SETUP_ANALYTICS_DISCLOSURE} Events omit query strings and credentials and use temporary in-memory IDs.
+              Wireseal sets <code>$process_person_profile: false</code> and <code>$ip: null</code>.
+              <MinimalDisclosure
+                compact
+                title="Event names and endpoints"
+                summaryClassName="flex min-h-9 items-center gap-2"
+              >
+                <code className="[overflow-wrap:anywhere]">{WIRESEAL_FUNNEL_EVENTS.join(', ')}</code>
+                <p>US and EU endpoints include us.i.posthog.com and eu.i.posthog.com.</p>
+              </MinimalDisclosure>
             </li>
             <li>
               <strong className="font-medium text-foreground">Retention &amp; Opt-Out:</strong> Clarity session data is governed by Microsoft&apos;s retention schedule (up to 13 months for aggregated telemetry, 30 days for session replays). You may opt out via DNT/GPC headers, script/cookie blockers, or{' '}

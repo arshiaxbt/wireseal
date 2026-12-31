@@ -72,6 +72,8 @@
     }
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^3.0.0",
+    "ai": "^6.0.0",
     "typescript": "^5.8.0",
     "vitest": "^4.1.12"
   }

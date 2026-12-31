@@ -18,6 +18,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { formatMessage } from '@/lib/i18n';
+import { LogPublication } from './log-publication';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
 import { getModelPageHref } from '@/lib/model-href';
@@ -377,7 +378,7 @@ export function ObservatoryView({
   }
 
   const summary = data?.summary;
-  const totalProviders = summary?.total_providers ?? data?.providers.length ?? 0;
+  const totalProviders = summary?.total_providers ?? 0;
   const observedProviders = summary?.observed_providers_24h ?? 0;
   const totalObservedCalls = summary?.total_observed_calls_24h ?? 0;
   const isBelowGlobalThreshold =
@@ -404,7 +405,7 @@ export function ObservatoryView({
         >
           <RefreshCw
             aria-hidden="true"
-            className={cn('size-3.5 shrink-0', loading && 'animate-spin')}
+            className={cn('size-3.5 shrink-0', loading && 'motion-safe:animate-spin')}
           />
           <span>{t.observatory.refresh}</span>
         </button>
@@ -424,12 +425,14 @@ export function ObservatoryView({
         {t.observatory.subtitleSuffix}
       </p>
 
+      <LogPublication />
+
       {error && rows.length > 0 && (
         <p role="alert" className="text-xs text-degraded">{error}</p>
       )}
 
       {/* KPI Strip with Explicit Denominators, Coverage & Neutral Below-Threshold State */}
-      <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
+      <section aria-busy={loading && !data} className="grid grid-cols-2 gap-3 sm:grid-cols-4 rtl:text-right">
         <div className="min-w-0 rounded-2xl border border-border bg-surface p-3 rtl:text-right">
           <div className="text-[11px] text-muted-foreground">{t.observatory.kpiObservedCalls}</div>
           <div
@@ -439,7 +442,7 @@ export function ObservatoryView({
             {data ? totalObservedCalls.toLocaleString(locale) : '—'}
           </div>
           <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {formatMessage(t.observatory.kpiProvidersObservedTemplate, {
+            {totalProviders > 0 && formatMessage(t.observatory.kpiProvidersObservedTemplate, {
               observed: observedProviders.toLocaleString(locale),
               total: totalProviders.toLocaleString(locale),
             })}
@@ -453,14 +456,14 @@ export function ObservatoryView({
             dir="ltr"
             className="mt-1 font-mono text-lg font-semibold tabular-nums text-foreground"
           >
-            {observedProviders}/{totalProviders}
+            {totalProviders > 0 ? <>{observedProviders}/{totalProviders}</> : '—'}
           </div>
           <div className="mt-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {formatMessage(t.observatory.kpiCoverageBreakdownTemplate, {
-              zdr: summary?.zdr_providers ?? 0,
-              oauth: summary?.oauth_providers ?? 0,
+            {summary && totalProviders > 0 ? formatMessage(t.observatory.kpiCoverageBreakdownTemplate, {
+              zdr: summary.zdr_providers,
+              oauth: summary.oauth_providers,
               total: totalProviders,
-            })}
+            }) : t.extras.publication.unknown}
           </div>
         </div>
         <div className="min-w-0 rounded-2xl border border-border bg-surface p-3 rtl:text-right">
@@ -479,7 +482,7 @@ export function ObservatoryView({
               : `${summary.global_success_rate_pct}%`}
           </div>
           <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-            {isBelowGlobalThreshold
+            {!data ? null : isBelowGlobalThreshold
               ? formatMessage(t.observatory.kpiBelowThresholdTemplate, {
                   min: MIN_GLOBAL_OBSERVATORY_SAMPLES,
                 })
@@ -502,9 +505,9 @@ export function ObservatoryView({
               ? '—'
               : `${summary.global_429_rate_pct}%`}
           </div>
-          <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-            {isBelowGlobalThreshold
-              ? data?.data_source === 'catalog-baseline'
+          <div className="mt-0.5 min-h-4 font-mono text-[10px] text-muted-foreground">
+            {!data ? null : isBelowGlobalThreshold
+              ? data.data_source === 'catalog-baseline'
                 ? t.observatory.kpiCatalogBaseline
                 : formatMessage(t.observatory.kpiMinSamplesTemplate, {
                     count: totalObservedCalls.toLocaleString(locale),
@@ -729,7 +732,7 @@ export function ObservatoryView({
               <tr>
                 <td colSpan={8} className="h-32 px-3 py-5 text-center text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-2">
-                    <Loader2 className="size-3.5 animate-spin" />
+                    <Loader2 className="size-3.5 motion-safe:animate-spin" />
                     <span>{t.extras.observatory.loadingTelemetry}</span>
                   </span>
                 </td>

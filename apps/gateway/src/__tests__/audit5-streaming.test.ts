@@ -6,6 +6,7 @@ import { createGatewayApp } from '../index.js';
 import { createOpenAiToAnthropicSseStream } from '../lib/anthropic-translator.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
+import { translateOpenAiSse } from '../lib/openai-sse.js';
 import { createReceiptHashingStream, stripWiresealReceiptTrailer } from '../lib/receipt-stream.js';
 import { resetModelStatusCacheForTests } from '../lib/router.js';
 import * as signing from '../lib/signing.js';
@@ -286,6 +287,44 @@ describe('tool and stream lifecycles', () => {
     expect(output).toContain('"error"');
     expect((await safe.reportPromise).midStreamErrorStatus).toBe(502);
     expect(cancel).toHaveBeenCalledOnce();
+    expect(source.locked).toBe(false);
+  });
+
+  it.each([
+    ['receipt', 'disconnect'], ['receipt', 'terminal'],
+    ['egress', 'disconnect'], ['egress', 'terminal'],
+  ] as const)('releases a terminated translator with queued bytes in %s on %s', async (stage, mode) => {
+    let translated!: () => void;
+    const ready = new Promise<void>(resolve => { translated = resolve; });
+    const source = translateOpenAiSse(stream([done]), () => {}, controller => {
+      controller.enqueue(encoder.encode(mode === 'disconnect' ? text('first') : done));
+      controller.enqueue(encoder.encode(done));
+      translated();
+    });
+    if (stage === 'egress') {
+      const safe = createSafeEgressOpenAiSseStream({
+        source, receiptId: 'rcpt_test', declaredTools: new Set(), canonicalModelId: model,
+        upstreamModelRequested: model,
+      });
+      await ready;
+      if (mode === 'disconnect') await safe.readable.cancel('client left');
+      else expect(await new Response(safe.readable).text()).toBe(done);
+      await safe.reportPromise;
+      expect(source.locked).toBe(false);
+      return;
+    }
+    const sign = vi.fn(async () => null);
+    const hashed = createReceiptHashingStream({ source, startedAtMs: 1, now: () => 2, signFinalReceipt: sign });
+    await ready;
+    if (mode === 'disconnect') {
+      await hashed.readable.cancel('client left');
+      expect((await hashed.telemetryPromise).aborted).toBe(true);
+      expect(sign).not.toHaveBeenCalled();
+    } else {
+      expect(await new Response(hashed.readable).text()).toBe(done);
+      expect((await hashed.telemetryPromise).aborted).not.toBe(true);
+      expect(sign).toHaveBeenCalledOnce();
+    }
     expect(source.locked).toBe(false);
   });
 

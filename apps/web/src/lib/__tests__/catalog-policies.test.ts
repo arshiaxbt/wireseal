@@ -23,6 +23,7 @@ import { getModelPageHref, modelIdToSlugSegments } from '../model-slugs';
 import { buildSearchCorpus } from '../site-search-corpus';
 import { stripHtmlTags } from './strip-html-tags';
 import PrivacyPage from '@/app/privacy/page';
+import { WIRESEAL_FUNNEL_EVENTS } from '../analytics';
 import TermsPage from '@/app/terms/page';
 import { renderRouteMarkdown } from '../markdown-pages';
 import { getLiveCatalogStats, getProviderAccessLabel } from '../seo-guides-data';
@@ -54,6 +55,17 @@ describe('catalog policy in public examples', () => {
   ] as const)('avoids offering account-dependent providers as strict routes in %s', (_, pages) => {
     const stale = JSON.stringify(pages).match(/Groq(?: Free)? (?:in )?ZDR|OpenRouter(?: Free OAuth)? \(?ZDR|Groq Free \([^)]*ZDR|daily ZDR requests|ZDR providers? \(such as (?:Groq|OpenRouter)|verify Groq Data Controls|ZDR (?:on|across) Groq/gi);
     expect(stale).toBeNull();
+  });
+
+  it('discloses each activation event and the Keys page-view exclusion in HTML and Markdown', async () => {
+    const privacy = stripHtmlTags(renderToStaticMarkup(React.createElement(PrivacyPage)));
+    for (const body of [privacy, renderRouteMarkdown('/privacy').markdown]) {
+      expect(body.includes('skips page views on /keys')).toBe(true);
+      for (const name of WIRESEAL_FUNNEL_EVENTS) expect(body.includes(name), name).toBe(true);
+    }
+    for (const body of [await (await llms()).text(), await (await llmsFull()).text()]) {
+      expect(body.includes('PostHog')).toBe(true);
+    }
   });
 
   it('keeps strict provider lists consistent across Terms, Privacy, the setup guide and discovery text', async () => {
@@ -108,6 +120,14 @@ describe('catalog claims and machine parity', () => {
           expect.soft(line?.includes('POST ' + alias.endpoint), prefix + alias.id).toBe(true);
         }
       }
+    }
+  });
+
+  it('lists the actual storage outcomes in both machine-readable gateway guides', async () => {
+    for (const get of [llms, llmsFull]) {
+      const guide = await (await get()).text();
+      const contract = guide.split('\n').find(line => line.includes('X-Wireseal-Receipt-Persistence'));
+      for (const state of ['pending', 'confirmed', 'failed', 'skipped']) expect.soft(contract).toContain(state);
     }
   });
 

@@ -62,6 +62,7 @@ export interface ArdTrustManifestRecord {
     readonly description: string;
   }>;
   readonly extensions: {
+    readonly publicationStatus: string;
     readonly repository: string;
     readonly license: string;
   };
@@ -128,6 +129,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
         },
       ],
       extensions: {
+        publicationStatus: `${apiBase}/v1/transparency/publication`,
         repository: 'https://github.com/arshiaxbt/wireseal',
         license: 'AGPL-3.0-only / Apache-2.0',
       },
@@ -361,6 +363,11 @@ export function buildAiCatalogManifest(urls: PublicPortalUrls) {
         type: 'jwks',
         name: 'Wireseal Public Ed25519 Verification Keys',
         url: `${appUrl}/.well-known/wireseal-jwks.json`,
+      },
+      {
+        type: 'transparency-publication',
+        name: 'Wireseal Transparency Log Publication Status',
+        url: `${apiBase}/v1/transparency/publication`,
       },
       {
         type: 'transparency-log',

@@ -79,6 +79,7 @@ const isolateObsCache = new Map<
 // Keep counters only while a read can still populate a cache.
 const activeObsReads = new Map<string, { generation: number; readers: number }>();
 
+/** @internal Clears isolate state between delivery tests. */
 export function invalidateObservabilityIsolateCache(userId?: string): void {
   if (userId) {
     const active = activeObsReads.get(userId);
@@ -679,21 +680,4 @@ export async function broadcastObservabilityEvents(options: {
   } catch {
     // Strictly non-fatal inside ctx.waitUntil()
   }
-}
-
-/**
- * Dispatches a single zero-PII trace or smart alert to all enabled user observability targets.
- */
-export async function broadcastObservabilityEvent(options: {
-  readonly env: GatewayBindings;
-  readonly fetchImpl: typeof globalThis.fetch;
-  readonly event: ObservabilityBroadcastEvent;
-  readonly nowMs?: number;
-}): Promise<void> {
-  return broadcastObservabilityEvents({
-    env: options.env,
-    fetchImpl: options.fetchImpl,
-    events: [options.event],
-    nowMs: options.nowMs,
-  });
 }

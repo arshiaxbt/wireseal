@@ -254,22 +254,7 @@ export function BeamSplitModels() {
   } = useWireseal();
   const { liveError, isLiveLoading, retryLiveFeed } = useDirectory();
   const { isRtl, t, locale } = useI18n();
-  const ui = React.useMemo(() => {
-    const m = t.extras.modelsUi;
-    return {
-      ...m,
-      hiddenOfflineSearchBanner: (count: number) =>
-        formatMessage(count === 1 ? m.hiddenOfflineSingleTemplate : m.hiddenOfflinePluralTemplate, {
-          count,
-        }),
-      catalogScopeLabel: (total: number, llms: number, media: number) =>
-        formatMessage(m.catalogScopeTemplate, { total, llms, media }),
-      matchingCountLabel: (count: number) =>
-        formatMessage(count === 1 ? m.matchingCountSingleTemplate : m.matchingCountPluralTemplate, {
-          count,
-        }),
-    };
-  }, [t.extras.modelsUi]);
+  const ui = t.extras.modelsUi;
   const reduceMotion = useReducedMotion();
   const { data: session, isPending: sessionPending } = useSession();
 
@@ -2937,7 +2922,10 @@ export function BeamSplitModels() {
               >
                 <span className="flex items-center gap-2">
                   <AlertTriangle className="size-3.5 shrink-0 text-degraded" aria-hidden="true" />
-                  <span>{ui.hiddenOfflineSearchBanner(hiddenOfflineSearchCount)}</span>
+                  <span>{formatMessage(
+                    hiddenOfflineSearchCount === 1 ? ui.hiddenOfflineSingleTemplate : ui.hiddenOfflinePluralTemplate,
+                    { count: hiddenOfflineSearchCount },
+                  )}</span>
                 </span>
                 <button
                   type="button"

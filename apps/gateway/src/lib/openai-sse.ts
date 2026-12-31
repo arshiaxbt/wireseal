@@ -124,6 +124,16 @@ export function* openAiEvents(frame: string): Generator<OpenAiEvent> {
   yield { fields, data, payload };
 }
 
+/** Release the lock immediately even if an upstream cancellation hangs or fails. */
+export function cancelSseReader(reader: ReadableStreamDefaultReader<Uint8Array>, reason?: unknown): void {
+  try {
+    void reader.cancel(reason).catch(() => {});
+  } catch {
+    // Node can throw synchronously when a terminated translator still has queued frames.
+  }
+  reader.releaseLock();
+}
+
 type Controller = TransformStreamDefaultController<Uint8Array>;
 
 /** Both public translators share event framing, terminal guards and transport EOF handling. */

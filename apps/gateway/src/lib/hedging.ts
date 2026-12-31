@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { UpstreamHttpError, type UpstreamInvocationResult } from './upstreams/index.js';
 
-export function hedgeDelayMs(estimatedTtftMs?: number): number {
-  if (estimatedTtftMs === undefined || !Number.isFinite(estimatedTtftMs)) return 2_200;
-  return Math.min(4_500, Math.max(1_200, Math.round(estimatedTtftMs)));
+/** A slow probe can defer a hedge, but a fast probe cannot accelerate one. */
+export function hedgeDelayMs({ estimatedTtftMs = 0, probeLatencyMs = 0 }: {
+  readonly estimatedTtftMs?: number;
+  readonly probeLatencyMs?: number;
+}): number {
+  const ms = estimatedTtftMs > 0 && Number.isFinite(estimatedTtftMs)
+    ? estimatedTtftMs
+    : Math.max(2_200, Number.isFinite(probeLatencyMs) ? probeLatencyMs : 0);
+  return Math.min(4_500, Math.max(1_200, Math.round(ms)));
 }
 
 export interface HopResponse {

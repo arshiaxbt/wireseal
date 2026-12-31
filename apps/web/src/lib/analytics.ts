@@ -15,6 +15,9 @@ export const WIRESEAL_FUNNEL_EVENTS = [
   'wireseal_github_outbound',
 ] as const;
 
+export const SETUP_ANALYTICS_DISCLOSURE =
+  'Wireseal skips page views on /keys. When enabled, PostHog can receive key setup events, including first-call timing and ZDR enforcement. Wireseal sends no PostHog events from /chat or /admin.';
+
 export const GITHUB_OUTBOUND_SOURCES = [
   'landing',
   'developers',
@@ -182,6 +185,7 @@ export function getEphemeralDistinctId(): string {
 
 /**
  * Test-only helper to clear the in-memory session identifier between test cases.
+ * @internal
  */
 export function resetAnalyticsStateForTests(): void {
   ephemeralDistinctId = null;

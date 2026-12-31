@@ -4,11 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   CATALOG_SYNC_MAX_STALE_MS,
   CATALOG_SYNC_TTL_MS,
-  COARENA_MODELS_API_URL,
   fetchLiveMultiProviderCatalogSync,
   KV_CATALOG_LIVE_KEY,
   KV_PROVIDER_OUTAGES_KEY,
-  NVIDIA_NIM_MODELS_API_URL,
   OPENROUTER_MODELS_API_URL,
   readActiveProviderOutages,
   readCachedCatalogSyncV2,
@@ -16,6 +14,7 @@ import {
   resetCatalogSyncCacheForTests,
   SYNCED_CATALOG_PROVIDERS,
 } from '../lib/catalog-sync.js';
+import { COARENA_MODELS_API_URL, NVIDIA_NIM_MODELS_API_URL } from './catalog-fixtures.js';
 import { compactNormalizedMessages } from '../lib/context-compactor.js';
 import {
   buildSyntheticOpenAiSseFromCachedCompletion,
@@ -660,8 +659,8 @@ describe('route selection', () => {
     'preserves explicit throughput order under :fast on %s', async (model) => {
       const metrics = { observedCalls: 9, successRate: 1, rateLimit429Rate: 0, p95TtftMs: null };
       vi.spyOn(telemetry, 'getLiveProviderSpeedMap').mockResolvedValue(new Map([
-        ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10, compositeRankMs: 100 }],
-        ['waterfall', { ...metrics, provider: 'waterfall', p50TtftMs: 900, p50TokPerSec: 100, compositeRankMs: 900 }],
+        ['openrouter', { ...metrics, provider: 'openrouter', p50TtftMs: 100, p50TokPerSec: 10 }],
+        ['waterfall', { ...metrics, provider: 'waterfall', p50TtftMs: 900, p50TokPerSec: 100 }],
       ] as const));
       const firstRoute = async (sort?: 'latency' | 'throughput') => {
         const plan = await planRouteExecution({

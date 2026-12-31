@@ -328,6 +328,7 @@ export const MAX_NEW_USERS_PER_IP_24H = 5;
 const magicLinkIpHits = new Map<string, number[]>();
 const magicLinkEmailHits = new Map<string, number[]>();
 
+/** @internal */
 export function resetMagicLinkGuardForTests(): void {
   magicLinkIpHits.clear();
   magicLinkEmailHits.clear();

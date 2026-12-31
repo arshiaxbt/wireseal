@@ -466,27 +466,24 @@ export function reconcileModelHealthSnapshot(
     if (activelyProbedKeys.has(`${obs.modelId}::${obs.routeKey}`)) {
       continue;
     }
+    // A future failure would outrank subsequent successful probes. An expired
+    // rolling bucket must not start a fresh prune after the 24-hour window.
+    const obsMs = Date.parse(obs.lastObservedAt);
+    const obsAgeMs = nowMs - obsMs;
+    if (!Number.isFinite(obsAgeMs) || obsAgeMs < 0 || obsAgeMs >= 86_400_000) continue;
     let rMap = routesByModel.get(obs.modelId);
     if (!rMap) {
       rMap = new Map<string, RouteHealthEntry>();
       routesByModel.set(obs.modelId, rMap);
     }
     const prevRoute = rMap.get(obs.routeKey);
-    const obsMs = Date.parse(obs.lastObservedAt);
-    if (prevRoute) {
-      const prevMs = Date.parse(prevRoute.lastCheckedAt);
-      if (Number.isFinite(prevMs) && Number.isFinite(obsMs) && obsMs <= prevMs) {
-        continue;
-      }
-    }
+    if (prevRoute && obsMs <= Date.parse(prevRoute.lastCheckedAt)) continue;
 
     const personal = obs.quotaSource && obs.quotaSource !== 'zero-signup-cloud';
     if (personal && obs.consecutiveFailures > 0 &&
         /^(upstream_(402|429|rate_limited|balance_exhausted)|quota_exhausted)/.test(obs.lastErrorCode ?? '')) continue;
     const isSharedZeroSignup = !personal && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(obs.provider);
     const credentialClass = isSharedZeroSignup ? 'zero-signup' : 'personal';
-    const obsAgeMs =
-      Number.isFinite(nowMs) && Number.isFinite(obsMs) ? Math.max(0, nowMs - obsMs) : 0;
 
     const noRecentSuccessSinceFailures =
       obs.hasExplicitConsecutive ? obs.consecutiveFailures > 0 : obs.successes24h === 0;

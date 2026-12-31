@@ -63,6 +63,19 @@ Each check reports `PASS`, `WARN` or `FAIL`. Missing environment keys, unreadabl
 
 Use `--json` for one JSON object on stdout. Read `ok` for the overall result and `checks` for each check's `name`, lowercase `status` and `detail`.
 
+### Share compatibility results
+
+```sh
+wireseal doctor --report --client opencode
+wireseal doctor --report --client opencode --live
+```
+
+`--report` emits one `wireseal.doctor/v1` JSON object. The first command builds local requests, replays completion and streaming fixtures through the CLI parsers, and counts configuration files that explicitly target the selected gateway. Inherited endpoints count as warnings. It makes no requests. The default profile is OpenCode. Configuration counts are available for OpenCode, Claude Code and Cline. A null count means that check was skipped.
+
+Only add `--live` when you intend to use your configured key. It checks public discovery, sends a short non-streaming request and a streaming request for the profile’s primary protocol, and requests strict ZDR. A `zdr_refused` outcome means the gateway declined the request. It gives no evidence that inference worked. Check `live` for each outcome and `verification.receipt` for a signed match to the non-streaming exchange. `ok` alone does not establish verification.
+
+Share the `--report` output. It omits prompts, replies, secrets, URLs, paths, receipt identifiers, headers and diagnostic text. The existing `--json` output includes details for local troubleshooting.
+
 ## Shell completion
 
 With `wireseal` on your PATH, run the line for your shell to enable Tab completion in the current session.

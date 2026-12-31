@@ -1,11 +1,14 @@
 'use client';
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { fetchBoundedText, readBoundedText } from '@wireseal/shared/bounded-fetch';
 import { isValidReceiptModelMatch } from '@wireseal/shared/models';
 import {
   buildInclusionProofFromTiles,
   hashLeaf,
   hashNode,
+  MERKLE_HASH_BYTES,
+  TILE_WIDTH,
   verifyCheckpoint,
   verifyInclusionProof,
 } from '@wireseal/shared/crypto/merkle';
@@ -502,6 +505,7 @@ const CLIENT_JWKS_CACHE_TTL_MS = 5 * 60_000;
 let cachedClientJwks: { readonly keys: readonly Ed25519PublicJwk[]; readonly fetchedAt: number } | null = null;
 let inFlightClientJwks: Promise<readonly Ed25519PublicJwk[]> | null = null;
 
+/** @internal */
 export function resetClientJwksCacheForTests(): void {
   cachedClientJwks = null;
   inFlightClientJwks = null;
@@ -518,14 +522,12 @@ async function fetchClientJwksMemoized(forceRefresh = false): Promise<readonly E
   if (forceRefresh) {
     cachedClientJwks = null;
   }
-  const promise = fetch('/api/jwks', {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(4_000),
-    ...(forceRefresh ? { cache: 'no-store', headers: { 'cache-control': 'no-cache' } } : {}),
-  })
-    .then(async (res) => {
-      if (!res.ok) return [] as readonly Ed25519PublicJwk[];
-      const { keys } = publicSigningKeys(await res.json());
+  const promise = fetchBoundedText(fetch, '/api/jwks',
+    forceRefresh ? { cache: 'no-store', headers: { 'cache-control': 'no-cache' } } : {},
+    { timeoutMs: 4_000, maxBytes: 256 * 1024 })
+    .then(({ response, rawResponseBody }) => {
+      if (!response.ok) return [] as readonly Ed25519PublicJwk[];
+      const { keys } = publicSigningKeys(JSON.parse(rawResponseBody));
       if (keys.length > 0) {
         cachedClientJwks = { keys, fetchedAt: Date.now() };
       }
@@ -797,14 +799,23 @@ export async function verifyGatewayExchangeInBrowser(
   exchange: {
     readonly receiptId: string;
     readonly signature: string | null;
-    readonly requestBody: string;
-    readonly responseBody: string;
+    readonly modelRequested: string;
+    readonly modelRequestedHeader?: string | null;
+    readonly modelServed?: string | null;
+    readonly upstreamProvider?: string | null;
     readonly requireZdr: boolean;
-  },
+  } & (
+    | { readonly requestBody: string; readonly responseBody: string }
+    | { readonly requestSha256: string; readonly responseSha256: string }
+  ),
 ) {
   const check = await verifyReceiptInBrowser(receipt, jwks);
   if (!check.ok) return check;
   if (receipt.receiptId !== exchange.receiptId || receipt.stream ||
+      receipt.modelRequested !== exchange.modelRequested ||
+      (exchange.modelRequestedHeader != null && receipt.modelRequested !== exchange.modelRequestedHeader) ||
+      (exchange.modelServed != null && receipt.modelServed !== exchange.modelServed) ||
+      (exchange.upstreamProvider != null && receipt.upstreamProvider !== exchange.upstreamProvider) ||
       (exchange.signature !== null && receipt.signature !== exchange.signature)) {
     return { ok: false as const, code: 'receiptMismatch' as const };
   }
@@ -813,9 +824,9 @@ export async function verifyGatewayExchangeInBrowser(
   }
   const digest = async (text: string) =>
     bytesToHex(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8ToBytes(text))));
-  const [request, response] = await Promise.all([
-    digest(exchange.requestBody), digest(exchange.responseBody),
-  ]);
+  const [request, response] = 'requestBody' in exchange
+    ? await Promise.all([digest(exchange.requestBody), digest(exchange.responseBody)])
+    : [exchange.requestSha256, exchange.responseSha256];
   if (receipt.requestSha256 !== request || receipt.responseSha256 !== response) {
     return { ok: false as const, code: 'receiptMismatch' as const };
   }
@@ -885,6 +896,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
   const started = performance.now();
   const { signature: _sig, merkleIndex, merkleRoot: _root, ...core } = receiptToVerify;
   let leafHashB64 = '';
+  let transport: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => transport?.abort();
 
   try {
     const leafHash = await hashLeaf(canonicalReceiptPayload(core));
@@ -900,24 +914,36 @@ export async function verifyReceiptMerkleInclusionInBrowser(
     // 1. Verify inline supplied signed checkpoint + inclusion proof first (avoids false failure
     //    when the public /v1/transparency/checkpoint edge cache lags behind a freshly minted proof).
     const origin = getPublicTransparencyOrigin();
-    const suppliedProof = supplied?.merkleProof;
-    if (suppliedProof && suppliedProof.checkpointNote && candidates.length > 0) {
-      let verifiedSuppliedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
-      for (const jwk of candidates) {
-        try {
-          const res = await verifyCheckpoint(suppliedProof.checkpointNote, jwk, origin);
-          if (res.valid) {
-            verifiedSuppliedCp = res;
-            break;
-          }
-        } catch {
-          // Try next candidate JWK
+    // A checkpoint can rotate to a newer signer while the receipt's key is still cached.
+    // The note only hints when to refresh. Always verify against the trusted key set.
+    let canRefresh = candidates.some(key => key.kid === receiptToVerify.keyId);
+    async function checkCheckpoint(note: string) {
+      async function tryKeys(keys: readonly Ed25519PublicJwk[]) {
+        for (const key of keys) {
+          const result = await verifyCheckpoint(note, key, origin);
+          if (result.valid) return result;
         }
       }
-
+      const verified = await tryKeys(candidates);
+      if (verified || !canRefresh || !note.startsWith(origin + '\n')) return verified;
+      const signer = /\n\n— (\S+) /.exec(note)?.[1];
+      if (!signer || candidates.some(key => key.kid === signer)) return;
+      canRefresh = false;
+      signal?.throwIfAborted();
+      transport?.signal.throwIfAborted();
+      const fresh = await fetchClientJwksMemoized(true);
+      signal?.throwIfAborted();
+      transport?.signal.throwIfAborted();
+      const known = new Set(candidates.map(key => key.x));
+      const added = dedupeAndOrderJwks(fresh, signer).filter(key => !known.has(key.x));
+      candidates.push(...added);
+      return tryKeys(added);
+    }
+    const suppliedProof = supplied?.merkleProof;
+    if (suppliedProof?.checkpointNote && candidates.length > 0) {
+      const verifiedSuppliedCp = await checkCheckpoint(suppliedProof.checkpointNote);
       if (
         verifiedSuppliedCp &&
-        verifiedSuppliedCp.valid &&
         verifiedSuppliedCp.treeSize !== undefined &&
         suppliedProof.treeSize === verifiedSuppliedCp.treeSize &&
         (!suppliedProof.origin || suppliedProof.origin === verifiedSuppliedCp.origin) &&
@@ -977,10 +1003,11 @@ export async function verifyReceiptMerkleInclusionInBrowser(
 
     const apiBase = (apiBaseUrlOverride || getPublicApiBaseUrl()).replace(/\/+$/, '');
     // Bound the entire checkpoint + tile read, independent of the shared JWKS request.
-    const deadline = AbortSignal.timeout(8_000);
-    const proofSignal = signal && typeof AbortSignal.any === 'function'
-      ? AbortSignal.any([signal, deadline]) : signal ?? deadline;
-    proofSignal.throwIfAborted();
+    signal?.throwIfAborted();
+    transport = new AbortController();
+    const proofSignal = transport.signal;
+    signal?.addEventListener('abort', cancel, { once: true });
+    timer = setTimeout(cancel, 8_000);
     const checkpointRes = await fetch(`${apiBase}/v1/transparency/checkpoint`, {
       method: 'GET',
       redirect: 'manual',
@@ -988,6 +1015,7 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       headers: { Accept: 'text/plain' },
     });
     if (!checkpointRes.ok) {
+      void checkpointRes.body?.cancel().catch(() => undefined);
       return {
         status: 'failed',
         leafHashB64,
@@ -996,7 +1024,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       };
     }
 
-    const checkpointNote = await checkpointRes.text();
+    const { rawResponseBody: checkpointNote } = await readBoundedText(checkpointRes, {
+      maxBytes: 64 * 1024, signal: proofSignal,
+    });
 
     if (candidates.length === 0) {
       return {
@@ -1007,26 +1037,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
       };
     }
 
-    let verifiedCp: Awaited<ReturnType<typeof verifyCheckpoint>> | null = null;
-    for (const jwk of candidates) {
-      try {
-        const res = await verifyCheckpoint(
-          checkpointNote,
-          jwk,
-          origin,
-        );
-        if (res.valid) {
-          verifiedCp = res;
-          break;
-        }
-      } catch {
-        // Try next candidate JWK
-      }
-    }
-
+    const verifiedCp = await checkCheckpoint(checkpointNote);
     if (
       !verifiedCp ||
-      !verifiedCp.valid ||
       verifiedCp.treeSize === undefined ||
       !verifiedCp.rootHash ||
       !verifiedCp.origin
@@ -1056,11 +1069,20 @@ export async function verifyReceiptMerkleInclusionInBrowser(
         redirect: 'manual',
         signal: proofSignal,
       });
-      if (tileRes.status === 404) return null;
-      if (!tileRes.ok) {
+      if (!tileRes.ok || !tileRes.body) {
+        void tileRes.body?.cancel().catch(() => undefined);
+        if (tileRes.status === 404) return null;
         throw new Error(`Tile fetch failed (${tilePath}: HTTP ${tileRes.status})`);
       }
-      return new Uint8Array(await tileRes.arrayBuffer());
+      let remaining = TILE_WIDTH * MERKLE_HASH_BYTES;
+      const bounded = tileRes.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          remaining -= chunk.byteLength;
+          if (remaining < 0) throw new RangeError('C2SP tile exceeded the byte limit.');
+          controller.enqueue(chunk);
+        },
+      }), { signal: proofSignal });
+      return new Uint8Array(await new Response(bounded).arrayBuffer());
     };
 
     const proof = await buildInclusionProofFromTiles(
@@ -1107,5 +1129,9 @@ export async function verifyReceiptMerkleInclusionInBrowser(
           ? err.message
           : 'Unable to verify RFC 6962 C2SP tile inclusion proof in browser.',
     };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+    cancel(); // Also stop concurrent tile requests when another tile failed.
   }
 }

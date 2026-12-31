@@ -26,13 +26,19 @@ export interface ProofDrawerTarget {
   readonly expectedReceiptId?: string;
 }
 
-export interface KeyModalRequest {
-  readonly modelId?: string;
+interface KeyModalOptions {
   readonly requireZdr?: boolean;
+  /** Keep the actual inference slug separate from the catalog entry used for provider setup. */
+  readonly requestedModelId?: string;
+  readonly client?: import('@/lib/connect-target').ConnectTarget;
 }
 
-export type KeyModalTarget = EnrichedModelEntry & { readonly requireZdr?: boolean };
-type OpenKeyModal = (modelId?: string, options?: Pick<KeyModalRequest, 'requireZdr'>) => void;
+export interface KeyModalRequest extends KeyModalOptions {
+  readonly modelId?: string;
+}
+
+export type KeyModalTarget = EnrichedModelEntry & KeyModalOptions;
+type OpenKeyModal = (modelId?: string, options?: KeyModalOptions) => void;
 
 export interface ProofTargetRequest {
   readonly modelId: string;

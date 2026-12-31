@@ -13,6 +13,25 @@ test.use({
   reducedMotion: 'reduce',
 });
 
+test('starter text keeps full contrast while the chat session resolves', async ({ page }) => {
+  const session = Promise.withResolvers<void>();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.route('**/api/auth/get-session*', async route => {
+    await session.promise;
+    await route.fulfill({ json: null });
+  });
+  const starter = page.getByRole('button', { name: getServerMessages('en').chat.starterCode });
+  try {
+    await page.goto('/chat', { waitUntil: 'domcontentloaded' });
+    await expect(starter).toBeVisible();
+    // A disabled opacity would fade through low contrast after the button becomes interactive.
+    expect(await starter.evaluate(button => [button.matches(':disabled'), getComputedStyle(button).opacity]))
+      .toEqual([true, '1']);
+  } finally {
+    session.resolve();
+  }
+});
+
 for (const locale of E2E_CHAT_LOCALES) {
   test(`${locale} /chat preserves a stopped reply and fits technical text at 375px`, async ({
     page,

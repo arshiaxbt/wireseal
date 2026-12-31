@@ -38,6 +38,7 @@ Manage keys at [Keys](${appUrl}/keys). A full account returns HTTP 400 \`max_act
    - \`GET https://sandbox.wireseal.dev\` & \`POST https://sandbox.wireseal.dev/v1/chat/completions\` (docs at \`${appUrl}/sandbox\`, also mirrored at \`${apiBase}/v1/sandbox\`) — Zero-spend deterministic sandbox environment (no API key required, optional \`Bearer wsl_test_sandbox\`, real Ed25519 receipts, isolated from production quotas)
    - \`GET ${apiBase}/v1/status\` — Real-time route health, TTFT, and quantization status
    - \`GET ${apiBase}/.well-known/wireseal-jwks.json\` — Public Ed25519 receipt verification keys
+   - \`GET ${apiBase}/v1/transparency/publication\` — Signed tree size and pending receipt status
    - \`GET ${apiBase}/v1/transparency/checkpoint\` — RFC 6962 C2SP Merkle transparency checkpoint
    - \`POST ${apiBase}/docs/mcp\` — Zero-auth read-only Documentation & Catalog MCP server
    - \`GET ${appUrl}/ask?query=...\` — Zero-auth NLWeb v0.55 search & ask endpoint

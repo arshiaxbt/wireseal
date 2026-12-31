@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { SETUP_ANALYTICS_DISCLOSURE, WIRESEAL_FUNNEL_EVENTS } from '@/lib/analytics';
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import {
   ACCOUNT_HELP,
@@ -170,7 +171,7 @@ ${ROUTING_HELP} ${EXHAUSTION_HELP}
 - **Agent Authentication Spec:** ${APP_URL}/auth.md
 - **Self-Serve Key Generation:** ${APP_URL}/keys (Scoped Virtual Keys, expiry \`1..365d\`, \`1..120 RPM\`, model allowlists, auto-modifiers)
 - **Verified Model Catalog:** ${APP_URL}/models
-- **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`
+- **Zero-Auth Public Endpoints:** \`GET ${API_URL}/v1/models\`, \`GET ${API_URL}/v1/status\`, \`GET ${API_URL}/.well-known/wireseal-jwks.json\`, \`GET ${API_URL}/v1/transparency/checkpoint\`, \`GET ${API_URL}/v1/transparency/publication\`
 
 ## Quickstart (cURL)
 \`\`\`bash
@@ -548,6 +549,7 @@ ${ALL_GUIDE_PAGES.map((g) => `- [${g.title}](${APP_URL}/guides/${g.slug}): ${g.m
 
 - **Canonical URL:** ${APP_URL}/observatory
 - **Live JSON Telemetry API:** \`GET ${API_URL}/v1/observatory\`
+- **Log publication and pending receipts:** \`GET ${API_URL}/v1/transparency/publication\`
 - **Portal Status & Sparklines:** ${APP_URL}/status
 - **Zero-Card Providers (${PROVIDER_LIST.length}):** ${APP_URL}/providers
 - **Verified Model Catalog:** ${APP_URL}/models
@@ -757,11 +759,11 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       },
       '/verify': {
         title: 'Wireseal Ed25519 Receipt & C2SP Merkle Verifier',
-        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint. Inspect each sibling hash and compare the computed root with the signed checkpoint. [The Kyoto Test](${APP_URL}/kyoto) exercises byte-level SSE decoding.`,
+        summary: `Verify Ed25519 cryptographic receipts and RFC 6962 C2SP Merkle tile inclusion proofs offline against ${API_URL}/.well-known/wireseal-jwks.json and ${API_URL}/v1/transparency/checkpoint. Check pending receipts at ${API_URL}/v1/transparency/publication. Inspect each sibling hash and compare the computed root with the signed checkpoint. [The Kyoto Test](${APP_URL}/kyoto) exercises byte-level SSE decoding.`,
       },
       '/status': {
         title: 'Wireseal Live Model Registry & Uptime Telemetry',
-        summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status.`,
+        summary: `Real-time availability, 24h uptime sparklines, p50 TTFT, quantization state, and ZDR posture across ${ALL_MODELS.length + MEDIA_MODELS.length} models. Machine JSON: ${API_URL}/v1/status. Check log freshness at ${API_URL}/v1/transparency/publication.`,
       },
       '/security': {
         title: 'Wireseal Security Architecture',
@@ -771,7 +773,8 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/privacy': {
         title: 'Wireseal Privacy Policy',
         summary:
-          'Effective December 27, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact/stream), local IndexedDB /chat storage, DNT/GPC-honoring Clarity & cookieless PostHog EU/US analytics disclosure, separate 7-day receipt vs public cache vs transparency-log metadata retention, session IP/user-agent disclosure, and privacy@wireseal.dev contact. Loops or Resend may deliver one-time links. Contact sync sends verified email and first name when available. New Loops contacts are subscribed by default. Updates preserve opt-outs. Sentry may receive error classes, page sections, numeric references and bundle positions. Wireseal excludes Groq and OpenRouter from :zdr routing.',
+          'Effective December 27, 2026. Zero server-side prompt logging, ciphertext-only credential caching, optional :cache (bypassed on :zdr/:redact/stream), local IndexedDB /chat storage, DNT/GPC-honoring Clarity & cookieless PostHog EU/US analytics disclosure, separate 7-day receipt vs public cache vs transparency-log metadata retention, session IP/user-agent disclosure, and privacy@wireseal.dev contact. Loops or Resend may deliver one-time links. Contact sync sends verified email and first name when available. New Loops contacts are subscribed by default. Updates preserve opt-outs. Sentry may receive error classes, page sections, numeric references and bundle positions. Wireseal excludes Groq and OpenRouter from :zdr routing. ' +
+          SETUP_ANALYTICS_DISCLOSURE + ' Event names include ' + WIRESEAL_FUNNEL_EVENTS.join(', ') + '.',
       },
       '/terms': {
         title: 'Wireseal Terms of Service',

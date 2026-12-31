@@ -60,6 +60,7 @@ import {
   HEADER_WIRESEAL_WEB_SOURCES,
   HEADER_WIRESEAL_ZDR_ENFORCED,
   InMemoryReceiptStore,
+  MemoryReceiptStore,
   isComboModelId,
   isInlineModelChain,
   isValidReceiptModelMatch,
@@ -160,11 +161,17 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     }
   });
 
+  it('keeps the public compatibility names bound to the same values', () => {
+    expect(CURATED_MODELS).toBe(ALL_MODELS);
+    expect(parseRoutingModifiers).toBe(parseModelSlugModifiers);
+    expect(parseModelChain).toBe(parseInlineModelChain);
+    expect(MemoryReceiptStore).toBe(InMemoryReceiptStore);
+  });
+
   it('ranks featured and specialist models across both access tiers', () => {
     expect(ELITE_MODELS).toHaveLength(12);
     expect(OPTIONAL_BYOK_MODELS).toHaveLength(42);
     expect(ALL_MODELS).toHaveLength(54);
-    expect(CURATED_MODELS).toBe(ALL_MODELS);
     expect(FEATURED_TOP_MODELS).toHaveLength(30);
     expect(SPECIALIST_EXTRA_MODELS).toHaveLength(24);
 
@@ -776,7 +783,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['zro', 'deepseek-v4.1-flash', 'upstream-trains'],
       ['amd-token-factory', 'DeepSeek-V4.1-Flash-1214', 'upstream-logs-no-train'],
       ['modelscope', 'deepseek-ai/DeepSeek-V4.1-Flash-1214', 'upstream-trains'],
-      ['malibu', 'deepseek-v4.1-flash-1214-free', 'upstream-logs-no-train'],
     ]);
     expect(getModelById('qwen/qwen4-35b-a3b')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'qwen/qwen4-35b-a3b'],
@@ -1035,7 +1041,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'merkium' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'opentyphoon' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'plugsky' })).toHaveLength(0);
-    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(2);
+    expect(listPublicModels({ provider: 'malibu' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'synap402' })).toHaveLength(0);
 
     expect(
@@ -1951,7 +1957,6 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     });
 
     // parseModelChain alias + inline chains carrying V5.0 modifiers across multiple steps
-    expect(parseModelChain).toBe(parseInlineModelChain);
     const v5Chain = parseModelChain(
       'deepseek/deepseek-v4.1-flash-1214:redact, z-ai/glm-5.3:free:compact:cache, google/gemini-helium:online:zdr',
     );

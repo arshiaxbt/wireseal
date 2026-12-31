@@ -53,6 +53,9 @@ import {
 } from './commands/log-verify.js';
 import { formatDoctorResult, runDoctor } from './commands/doctor.js';
 import {
+  clientDoctorReport,
+  type DoctorClientTarget,
+  type DoctorConfiguration,
   formatClientDoctorResult,
   isSupportedDoctorClient,
   runClientDoctor,
@@ -77,6 +80,7 @@ export const CLI_VERSION = '4.7.0';
 
 export interface CliIo {
   readonly stdout: (text: string) => void;
+  readonly doctorConfiguration?: (client: DoctorClientTarget, apiBaseUrl: string) => Promise<DoctorConfiguration | null>;
   readonly writeRaw?: (text: string) => void;
   readonly stderr: (text: string) => void;
   readonly stdin?: Readable;
@@ -102,7 +106,7 @@ Usage:
   wireseal combos [--api URL] [--api-key KEY] [--json]
   wireseal cooldowns clear [--provider <p>] [--key-label LABEL] [--api URL] [--api-key KEY] [--json]
   wireseal doctor [--api URL] [--api-key KEY] [--json]
-  wireseal doctor [--client <${SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url URL] [--live] [--json]
+  wireseal doctor [--client <${SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url URL] [--live] [--json] [--report]
   wireseal audit --url <base-url> [--model ID] [--api-key KEY] [--timeout-ms N] [--allow-local] [--json]
   wireseal migrate --from <${SUPPORTED_MIGRATE_SOURCES.join('|')}> [--path DIR] [--dry-run] [--apply] [--zdr] [--redact] [--json]
   wireseal mcp [--gateway URL] [--api-key KEY]
@@ -142,6 +146,7 @@ Options:
   --from SOURCE          Migration source for migrate (${SUPPORTED_MIGRATE_SOURCES.join(' | ')})
   --path DIR             Directory to scan for migrate (default: current working directory)
   --url URL              Target OpenAI-compatible base URL for audit/doctor
+  --report               Shareable doctor JSON. Offline unless --live is supplied.
   --live                 Run authorized live probes during doctor (uses your configured API key only)
   --timeout-ms N         Request timeout in milliseconds for audit (default: 10000, range: 100-120000)
   --allow-local          Allow audit to target localhost / private / loopback addresses
@@ -271,6 +276,7 @@ export async function runCli(
   }
 
   const jsonMode = getBooleanFlag(parsed.flags, 'json');
+  const doctorReport = parsed.command === 'doctor' && parsed.flags.report !== undefined;
   const apiBaseUrl =
     getStringFlag(parsed.flags, 'gateway') ??
     getStringFlag(parsed.flags, 'base-url') ??
@@ -703,21 +709,26 @@ export async function runCli(
       }
 
       case 'doctor': {
+        if (parsed.positionals.length) throw new Error('Unexpected doctor argument. Use --live=false to stay offline.');
         const clientRaw = getStringFlag(parsed.flags, 'client');
         const liveFlag = getBooleanFlag(parsed.flags, 'live');
         const doctorUrl = getStringFlag(parsed.flags, 'url');
-        if (clientRaw !== undefined || liveFlag || doctorUrl !== undefined) {
+        if (parsed.flags.url !== undefined && !doctorUrl?.trim()) throw new Error('Missing value for --url.');
+        if (doctorReport && !getBooleanFlag(parsed.flags, 'report')) throw new Error('Invalid --report.');
+        if (doctorReport || clientRaw !== undefined || parsed.flags.live !== undefined || doctorUrl !== undefined) {
           if (clientRaw !== undefined && !isSupportedDoctorClient(clientRaw)) {
+            if (doctorReport) throw new Error('Invalid --client.');
             io.stderr(
               `Error: invalid --client "${clientRaw}". Supported: ${SUPPORTED_DOCTOR_CLIENTS.join(', ')}`,
             );
             return 1;
           }
-          const targetUrl = doctorUrl ?? apiBaseUrl;
+          let targetUrl = doctorUrl ?? apiBaseUrl;
           let doctorKey = explicitKey;
           if (liveFlag && !doctorKey) {
             try {
-              const saved = await resolveSavedApiKey(credentials);
+              const saved = await resolveSavedApiKey({ ...credentials, apiBaseUrl: targetUrl });
+              targetUrl = saved.apiBaseUrl;
               doctorKey = saved.apiKey;
             } catch {
               doctorKey = undefined;
@@ -731,9 +742,12 @@ export async function runCli(
             live: liveFlag,
             fetchFn: io.fetchFn,
           });
-          io.stdout(
-            jsonMode ? JSON.stringify(result, null, 2) : formatClientDoctorResult(result, noColor),
-          );
+          if (doctorReport) {
+            const config = await io.doctorConfiguration?.(result.client, targetUrl ?? DEFAULT_API_BASE_URL);
+            io.stdout(JSON.stringify(clientDoctorReport(result, config ?? null)));
+          } else {
+            io.stdout(jsonMode ? JSON.stringify(result, null, 2) : formatClientDoctorResult(result, noColor));
+          }
           return result.ok ? 0 : 1;
         }
         const result = await runDoctor({
@@ -894,6 +908,10 @@ export async function runCli(
       }
     }
   } catch (err) {
+    if (doctorReport) {
+      io.stdout(JSON.stringify({ schema: 'wireseal.doctor/v1', ok: false, error: 'invalid_arguments' }));
+      return 1;
+    }
     const message = err instanceof Error ? err.message : String(err);
     if (jsonMode) {
       io.stdout(JSON.stringify({ ok: false, error: message }, null, 2));

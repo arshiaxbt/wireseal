@@ -5,7 +5,6 @@ import { createGatewayApp } from '../index.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
 import {
   CATALOG_SYNC_TTL_MS,
-  COARENA_MODELS_API_URL,
   detectExplicitCatalogOutage,
   fetchLiveMultiProviderCatalogSync,
   isExplicitEmptyModelList,
@@ -15,15 +14,18 @@ import {
   isRouteLiveAvailable,
   KV_CATALOG_LIVE_KEY,
   KV_PROVIDER_OUTAGES_KEY,
-  NVIDIA_NIM_MODELS_API_URL,
   OPENROUTER_MODELS_API_URL,
   PROVIDER_OUTAGE_TTL_MS,
   readActiveProviderOutages,
   recordProviderMaintenanceOutage,
   resetCatalogSyncCacheForTests,
-  RUNCRATE_MODELS_API_URL,
   type ConsolidatedCatalogCacheV2,
 } from '../lib/catalog-sync.js';
+import {
+  COARENA_MODELS_API_URL,
+  NVIDIA_NIM_MODELS_API_URL,
+  RUNCRATE_MODELS_API_URL,
+} from './catalog-fixtures.js';
 import {
   resetFallbackQuotaLimiterForTests,
   setProviderCooldown,

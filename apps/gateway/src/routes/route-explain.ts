@@ -180,7 +180,7 @@ export const routeExplainRoute = new Hono<AppEnv>().on(
           killSwitchedProviders: [...killed],
           killSwitchedProviderCount: killed.size,
         },
-        ...(canHedge ? { hedgeDelayMs: hedgeDelayMs(candidates[0]!.estimatedTtftMs) } : {}),
+        ...(canHedge ? { hedgeDelayMs: hedgeDelayMs(candidates[0]!) } : {}),
         eligibleCandidates: candidates.map((candidate, index) => ({
           provider: candidate.route.provider,
           upstreamModel: candidate.route.upstreamModelId,

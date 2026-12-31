@@ -336,13 +336,7 @@ export const DE_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API-Token (oder accountId:apiToken)',
   coarenaPreSelectWarning:
     'Nicht-ZDR: CoArena protokolliert & lizenziert Prompts fürs Training. Keine Geheimnisse · bei :zdr blockiert.',
-  firstRequestConnected: 'Verbunden. ✓',
-  firstRequestReceiptVerified: '✓ Belegsignatur verifiziert',
-  firstRequestConnectApp: 'App verbinden',
-  firstRequestViewProof: 'Nachweis ansehen',
-  firstRequestRunning: 'Schnellprüfung mit deinem Schlüssel läuft...',
   firstRequestHint: 'Sende eine Schnellprüfung mit deinem neuen Schlüssel, um Routing und signierten Beleg zu prüfen.',
-  firstRequestRunBtn: 'Erste Anfrage starten',
   focusedProviderTitle: '{provider} einrichten',
   focusedProviderSignInHint:
     'Melde dich rechts mit 1 Klick (oder über OpenRouter) an, um deinen {provider}-Key im verschlüsselten Vault zu speichern.',
@@ -399,6 +393,10 @@ export const DE_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuth-Token-Austausch fehlgeschlagen. Bitte erneut versuchen.',
     invalid_token: 'Leere Zugangsdaten erhalten. Bitte erneut versuchen.',
     oauth_not_configured: '1-Klick-OAuth nicht konfiguriert — füge unten einen kostenlosen API-Key ein.',
+    cloudflare_multiple_accounts:
+      'Mehrere Cloudflare-Konten erkannt. Wireseal wählt nicht automatisch accounts[0], da kostenpflichtige Konten über 10.000 Neurons/Tag Workers-AI-Gebühren verursachen. Füge unten "<freeAccountId>:<apiToken>" für ein Free-Konto ein oder starte OAuth mit ?account_id=<32-hex>.',
+    invalid_account_id:
+      'Ungültige Cloudflare account_id. Gib eine 32-stellige klein geschriebene Hex-Account-ID eines kostenlosen Cloudflare-Kontos an.',
   },
   complianceByGate: DE_COMPLIANCE_BY_GATE,
 };

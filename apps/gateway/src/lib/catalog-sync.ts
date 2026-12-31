@@ -7,12 +7,6 @@ import {
   fetchBoundedText,
   hasCatalogModelRows,
   isBlockRunFreeRow,
-  extractLiveKiloGatewayFreeIds,
-  extractLiveModelScopeIds,
-  extractLiveNvidiaNimIds,
-  extractLiveOpenAiCompatFreeIds,
-  extractLiveOpenRouterFreeIds,
-  extractLiveRequestyFreeIds,
   parseModelHealthSnapshotV1,
   PROVIDER_LIST,
   QuantizationSummarySchema,
@@ -24,26 +18,7 @@ import {
   type WiresealModel,
 } from '@wireseal/shared';
 import type { GatewayBindings, KVNamespaceLike } from '../env.js';
-
-export {
-  extractLiveKiloGatewayFreeIds,
-  extractLiveModelScopeIds,
-  extractLiveNvidiaNimIds,
-  extractLiveOpenAiCompatFreeIds,
-  extractLiveOpenRouterFreeIds,
-  extractLiveRequestyFreeIds,
-};
-
 export const OPENROUTER_MODELS_API_URL = 'https://openrouter.ai/api/v1/models';
-export const NVIDIA_NIM_MODELS_API_URL = 'https://integrate.api.nvidia.com/v1/models';
-export const REQUESTY_MODELS_API_URL = 'https://router.requesty.ai/v1/models';
-export const MODELSCOPE_MODELS_API_URL = 'https://api-inference.modelscope.cn/v1/models';
-export const VAAYA_MODELS_API_URL = 'https://vaaya.ai/api/llm/v1/models';
-export const CLOD_MODELS_API_URL = 'https://api.clod.io/v1/models';
-export const ORCAROUTER_MODELS_API_URL = 'https://api.orcarouter.ai/v1/models';
-export const COARENA_MODELS_API_URL = 'https://coarena.ai/api/v1/models';
-export const BLOCKRUN_MODELS_API_URL = 'https://blockrun.ai/api/v1/models';
-export const RUNCRATE_MODELS_API_URL = 'https://api.runcrate.ai/v1/models';
 
 /** Consolidated single KV key (<= 144 writes/day across ALL providers + OpenRouter quantization metadata). */
 export const KV_CATALOG_LIVE_KEY = 'catalog:live:v2';
@@ -62,9 +37,6 @@ export const PROVIDER_OUTAGE_MEMORY_TTL_MS = 30 * 1000; // 30s isolate memory ca
 export const PROVIDER_MANUAL_PAUSE_MEMORY_TTL_MS = 15 * 1000; // 15s isolate memory cache
 const PROVIDER_OUTAGE_DEDUP_REMAINING_MS = 8 * 60 * 1000; // Skip redundant KV writes when >8m remains
 const PROVIDER_OUTAGE_KV_TTL_SECONDS = Math.max(60, Math.ceil(PROVIDER_OUTAGE_TTL_MS / 1000));
-
-/** Legacy read-compatibility key (never written in V3.0+). */
-export const KV_OPENROUTER_FREE_SYNC_KEY = 'openrouter:free:live-ids:v1';
 
 export const CATALOG_SYNC_TTL_MS = 10 * 60 * 1000; // 10 minutes logical freshness
 export const CATALOG_SYNC_KV_TTL_SECONDS = 86_400; // 24 hours KV TTL for true SWR
@@ -192,6 +164,7 @@ const memorySingleProviderCaches = new Map<
   LegacyCachedCatalogRecord & { readonly idSet: ReadonlySet<string>; readonly offlineReason?: string }
 >();
 
+/** @internal */
 export function resetCatalogSyncCacheForTests(): void {
   memoryConsolidatedEntry = null;
   inFlightMultiRefresh = null;
@@ -1267,6 +1240,7 @@ function scheduleBackgroundMultiRefresh(options: FetchLiveCatalogOptions, nowMs:
  * Fetches a single provider's live catalog IDs.
  * Reads from the consolidated `catalog:live:v2` cache first (with graceful read fallback to legacy key),
  * and writes ONLY to `catalog:live:v2` on live refresh (<= 144 KV writes/day).
+ * @internal Single-provider compatibility path. The Worker refreshes the consolidated catalog.
  */
 export async function fetchLiveProviderCatalogIds(
   provider: SyncedCatalogProviderId,

@@ -18,30 +18,60 @@
     },
     "apps/web": {
       "entry": [
-        "src/app/**/{page,layout,loading,error,not-found,route,template,default,sitemap,robots,manifest,opengraph-image,twitter-image,icon}.{ts,tsx}",
+        "src/app/**/{page,layout,loading,error,not-found,route,template,default,sitemap,robots,manifest,opengraph-image,twitter-image,icon}.{ts,tsx}!",
         "scripts/*.mjs",
-        "open-next.config.ts"
+        "open-next.config.ts",
+        "src/lib/csp-config.ts!"
       ],
       "project": [
-        "src/**/*.{ts,tsx,css}"
+        "src/**/*.{ts,tsx,css}!",
+        "!src/**/__tests__/**!"
+      ],
+      "ignoreDependencies": [
+        "tailwindcss!",
+        "@opennextjs/cloudflare!",
+        "@playwright/test!"
       ]
     },
     "apps/gateway": {
       "entry": [
-        "src/standalone.ts"
+        "src/standalone.ts!"
       ],
       "project": [
-        "src/**/*.ts"
+        "src/**/*.ts!",
+        "!src/**/__tests__/**!"
       ]
     },
     "apps/verifier": {
       "project": [
-        "src/**/*.ts"
+        "src/**/*.ts!",
+        "!src/**/__tests__/**!"
       ]
     },
     "packages/*": {
       "project": [
-        "src/**/*.ts"
+        "src/**/*.ts!",
+        "!src/**/__tests__/**!"
+      ]
+    },
+    "packages/cli": {
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/__tests__/**!"
+      ],
+      "ignoreDependencies": [
+        "wireseal-verify!",
+        "@wireseal/shared!"
+      ]
+    },
+    "packages/verify-cli": {
+      "project": [
+        "src/**/*.ts!",
+        "!src/**/__tests__/**!"
+      ],
+      "ignoreDependencies": [
+        "@wireseal/shared!",
+        "zod!"
       ]
     }
   }

@@ -336,13 +336,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token (veya accountId:apiToken)',
   coarenaPreSelectWarning:
     'ZDR değil: CoArena istemleri eğitim için kaydeder ve lisanslar. Gizli veri göndermeyin · :zdr ile engellenir.',
-  firstRequestConnected: 'Bağlandı. ✓',
-  firstRequestReceiptVerified: '✓ Makbuz imzası doğrulandı',
-  firstRequestConnectApp: 'Uygulamanı bağla',
-  firstRequestViewProof: 'Kanıtı gör',
-  firstRequestRunning: 'Anahtarınızla hızlı kontrol çalıştırılıyor...',
   firstRequestHint: 'Yönlendirmeyi ve imzalı makbuzu doğrulamak için yeni anahtarınızla hızlı bir kontrol gönderin.',
-  firstRequestRunBtn: 'İlk isteğimi çalıştır',
   focusedProviderTitle: '{provider} kurulumu',
   focusedProviderSignInHint:
     '{provider} anahtarınızı şifreli kasanıza kaydetmek için sağdan tek tıkla (veya OpenRouter ile) giriş yapın.',
@@ -399,6 +393,10 @@ export const TR_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuth belirteç değişimi başarısız oldu. Lütfen tekrar deneyin.',
     invalid_token: 'Boş kimlik bilgisi döndürüldü. Lütfen tekrar deneyin.',
     oauth_not_configured: 'Tek Tık OAuth yapılandırılmamış — aşağıya ücretsiz bir API anahtarı yapıştırın.',
+    cloudflare_multiple_accounts:
+      'Birden fazla Cloudflare hesabı algılandı. Ücretli hesaplarda günlük 10.000 Neurons sonrası Workers AI ek ücreti oluştuğundan Wireseal accounts[0] hesabını otomatik seçmez. Aşağıya ücretsiz hesabın "<freeAccountId>:<apiToken>" bilgisini yapıştırın veya OAuth akışını ?account_id=<32-hex> ile başlatın.',
+    invalid_account_id:
+      'Geçersiz Cloudflare account_id. Ücretsiz bir Cloudflare hesabına ait 32 karakterli küçük harf onaltılık Hesap Kimliği girin.',
   },
   complianceByGate: TR_COMPLIANCE_BY_GATE,
 };

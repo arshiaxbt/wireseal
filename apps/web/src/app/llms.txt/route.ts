@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { RECEIPT_STORAGE_GUIDE } from '@/lib/receipt-copy';
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
@@ -65,7 +66,9 @@ export async function GET() {
     '- **Free coding-agent & IDE inference:** Use `https://api.wireseal.dev/v1` (OpenAI) or `https://api.wireseal.dev/v1/messages` (Anthropic / Claude Code) with `wireseal/never-stop` when you need zero-card recurring free models with automatic HTTP 402/429 failover.',
     '- **Zero-markup BYOK routing:** Route your own free-tier OAuth or BYOK keys across zero-card providers with 0% BYOK markup.',
     '- **Privacy-sensitive prompts:** Append `:zdr` for fail-closed Zero Data Retention routing (`HTTP 422` if unavailable) and `:redact` for reversible RAM-only secret & PII scrubbing.',
-    '- **Cryptographic model verification:** Every response carries an Ed25519 receipt (`X-Wireseal-Signature` on non-streaming JSON or `: wireseal-receipt` SSE trailer on streams; persisted to D1 on incidents, 1% default sample, or `X-Wireseal-Persist-Receipt: true`) processed by the RFC 6962 C2SP Merkle compactor every 15 minutes (up to 500 persisted receipts per batch).',
+    '- **Cryptographic model verification** — Check the Ed25519 signature from `X-Wireseal-Signature` on JSON replies or the `: wireseal-receipt` SSE trailer. ' +
+      RECEIPT_STORAGE_GUIDE +
+      ' The RFC 6962 C2SP Merkle compactor runs every 15 minutes (up to 500 persisted receipts per batch).',
     '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) or zero-auth Docs MCP (`https://api.wireseal.dev/docs/mcp`) to preflight routes (`wireseal_can_run`), delegate subtasks, check live free pools, or verify receipts.',
     '',
     '## Docs',
@@ -122,6 +125,7 @@ export async function GET() {
     `- [Calibrated Decisions API](${apiBase}/v1/decisions): System One calibrated decision endpoint across ${DECISION_MODELS.length} zero-card models.`,
     `- [Public Model Directory](${apiBase}/v1/models): Zero-auth GET endpoint listing live models (?include_media=true).`,
     `- [Zero-Spend Sandbox Environment](${appUrl}/sandbox): Deterministic zero-auth sandbox (\`https://sandbox.wireseal.dev/v1/chat/completions\`, \`/messages\`, \`/responses\`, optional \`Bearer wsl_test_sandbox\`) with real Ed25519 receipts and zero production side effects.`,
+    `- [Transparency publication](${apiBase}/v1/transparency/publication): Latest signed tree size and oldest pending receipt.`,
     `- [Public Ed25519 JWKS & C2SP Checkpoint](${apiBase}/.well-known/wireseal-jwks.json): Cryptographic verification keys and RFC 6962 checkpoint (${apiBase}/v1/transparency/checkpoint).`,
     '',
     '## Flagship Verified Models',
@@ -137,7 +141,7 @@ export async function GET() {
     '## Optional',
     `- [About Wireseal](${appUrl}/about): Mission, Zero-Operator-AI-Spend economics, cryptographic integrity, and hybrid open-core governance.`,
     `- [Security Architecture](${appUrl}/security): Ed25519 signing, C2SP Merkle compaction, :redact RAM shield, Anti-StealC firewall, and SSRF controls.`,
-    `- [Privacy Policy](${appUrl}/privacy): Zero prompt logging, AES-256-GCM credential vault, 7-day digest-only receipts, and fail-closed :zdr. Includes Loops and Resend email processing and Sentry diagnostics.`,
+    `- [Privacy Policy](${appUrl}/privacy): Zero prompt logging, AES-256-GCM credential vault, 7-day digest-only receipts, and fail-closed :zdr. Includes Loops and Resend email processing, PostHog setup events and Sentry diagnostics.`,
     `- [Terms of Service](${appUrl}/terms): User-owned credential terms and zero-markup platform boundaries.`,
     '',
     '## Key Facts',

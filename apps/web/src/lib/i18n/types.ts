@@ -663,6 +663,43 @@ export interface Messages {
 }
 
 export interface MessagesExtras {
+  readonly publication: {
+    readonly checkpoint: string;
+    readonly stored: string;
+    readonly oldest: string;
+    readonly status: string;
+    readonly current: string;
+    readonly pending: string;
+    readonly overdue: string;
+    readonly stale: string;
+    readonly unknown: string;
+    readonly none: string;
+  };
+  readonly recovery: {
+    readonly proofCheck: string;
+    readonly unknownModel: string;
+    readonly swap: string;
+    readonly zdr: string;
+    readonly credential: string;
+    readonly delay: string;
+    readonly limited: string;
+    readonly quota: string;
+    readonly tools: string;
+  };
+  readonly activation: {
+    readonly waiting: string;
+    readonly received: string;
+    readonly route: string;
+    readonly pending: string;
+    readonly unavailable: string;
+    readonly logPending: string;
+    readonly included: string;
+    readonly unverified: string;
+    readonly connect: string;
+    readonly inspect: string;
+    readonly signature: string;
+    readonly run: string;
+  };
   readonly commandPalette: {
     readonly title: string;
     readonly groupNavigate: string;
@@ -706,6 +743,13 @@ export interface MessagesExtras {
     readonly getApiKey: string;
   };
   readonly verify: {
+    readonly receiptGuide: string;
+    readonly catalogAvailability: string;
+    readonly catalogDescription: string;
+    readonly signedResponse: string;
+    readonly signedDescription: string;
+    readonly savedReceipt: string;
+    readonly savedDescription: string;
     readonly optInChallenge: string;
     readonly sampleNotice: string;
     readonly pendingSync: string;
@@ -946,8 +990,6 @@ export interface MessagesExtras {
     readonly lastCheckedPrefix: string;
     readonly retryFeedBtn: string;
     readonly catalogScopeTemplate: string;
-    readonly matchingCountSingleTemplate: string;
-    readonly matchingCountPluralTemplate: string;
   };
   readonly misc: {
     readonly cacheHit: string;

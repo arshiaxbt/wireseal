@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ActivationEvidence, ActivationWait } from '@/components/activation-evidence';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt } from '@wireseal/shared/crypto/receipt';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
@@ -12,6 +14,7 @@ import { componentProbe } from './component-probe';
 const state = vi.hoisted(() => ({
   params: new URLSearchParams(),
   owner: 'a' as string | null,
+  sessionPending: false,
   context: {
     directory: {
       models: [] as { model: WiresealModel; offlineRouteKeys: string[] }[],
@@ -20,12 +23,12 @@ const state = vi.hoisted(() => ({
       jwks: { keys: [] },
     },
     apiBaseUrl: 'https://gateway.test', modelCount: 0, lastMintedKey: null as string | null,
-    zdrOnly: false, setZdrOnly: vi.fn(),
+    zdrOnly: false, setZdrOnly: vi.fn(), openKeyModal: vi.fn(),
   },
 }));
 vi.mock('next/navigation', () => ({ useSearchParams: () => state.params }));
 vi.mock('@/lib/auth-client', () => ({
-  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: false }),
+  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: state.sessionPending }),
 }));
 vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
@@ -35,12 +38,14 @@ const gateway = vi.fn<(options: RequestInit) => Promise<Response>>();
 const receipts = vi.fn<(path: string) => Promise<Response>>();
 const keys = vi.fn<() => Promise<Response>>();
 let probe: ReturnType<typeof componentProbe>;
-const verified = () => Boolean(probe.find('verifiedPulse', true));
+const evidence = () => renderToStaticMarkup(probe.all().find(el => el.type === ActivationEvidence) ?? null);
+const verified = () => evidence().includes('Receipt signature verified');
 const successful = () => probe.all().some(({ props }) =>
   props.children === 'HTTP 200' && String(props.className).includes('text-verified'));
 
 beforeEach(async () => {
   state.owner = 'a';
+  state.sessionPending = false;
   resetClientJwksCacheForTests();
   state.context.lastMintedKey = crypto.randomUUID();
   state.params = new URLSearchParams('model=wireseal%2Fauto-code');
@@ -97,7 +102,18 @@ it('offers only live setup providers and ZDR-capable alternatives after a route 
   expect(probe.button('Standard alternative')).toBeUndefined();
 });
 
-it('retains the chat reply but explicitly reports an unavailable receipt', async () => {
+it('carries the editor when using a direct provider login', async () => {
+  const model = ALL_MODELS.find(m => m.accessMode === 'openrouter-free' && m.routes.some(r => r.provider === 'openrouter'))!;
+  state.context.directory.models = [{ model, offlineRouteKeys: [] }];
+  state.params = new URLSearchParams({ client: 'cursor', model: model.id + ':redact' });
+  await probe.render();
+  const link = probe.all().find(el => String(el.props.href).startsWith('/api/oauth/openrouter/start'))!;
+  const params = new URL(String(link.props.href), 'https://wireseal.test').searchParams;
+  expect(params.get('model')).toBe(model.id + ':redact');
+  expect(params.get('client')).toBe('cursor');
+});
+
+it('keeps the reply and a separate proof lookup when receipt storage is still pending', async () => {
   const receiptId = generateReceiptId();
   gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId } }));
   receipts.mockImplementation(async () => new Response(null, { status: 404 }));
@@ -106,8 +122,80 @@ it('retains the chat reply but explicitly reports an unavailable receipt', async
     `https://gateway.test/v1/receipts/${receiptId}`, `/api/receipts/${receiptId}`,
   ]);
   expect(probe.find('children', 'hello back')).toBeDefined();
-  expect(probe.find('children', getDefaultMessages().workspace.lookupError)).toBeDefined();
+  expect(evidence()).toContain('Receipt pending');
+  const inspect = probe.find('children', 'Inspect proof');
+  expect(inspect?.props.href).toBe(`/verify?receipt=${receiptId}`);
+  expect(inspect?.props.target).toBe('_blank');
   expect(verified()).toBe(false);
+});
+
+it.each(['failed', 'skipped'])('does not request a %s receipt or claim that it is pending', async persistence => {
+  gateway.mockResolvedValue(new Response(completion, { headers: {
+    [WIRESEAL_HEADERS.RECEIPT_ID]: generateReceiptId(),
+    [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: persistence,
+  } }));
+  await submit();
+  expect(receipts).not.toHaveBeenCalled();
+  expect(successful()).toBe(true);
+  expect(evidence()).toContain('Receipt unavailable');
+  expect(probe.find('children', 'Inspect proof')).toBeUndefined();
+});
+
+it('distinguishes a failed receipt lookup from a pending write', async () => {
+  gateway.mockResolvedValue(new Response(completion, { headers: {
+    [WIRESEAL_HEADERS.RECEIPT_ID]: generateReceiptId(),
+    [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: 'confirmed',
+  } }));
+  receipts.mockImplementation(async () => new Response(null, { status: 503 }));
+  await submit();
+  expect(successful()).toBe(true);
+  expect(evidence()).toContain('Receipt unavailable');
+  expect(probe.find('children', 'Inspect proof')).toBeDefined();
+});
+
+it('shows a real response immediately while receipt storage is still pending', async () => {
+  const pending = Promise.withResolvers<Response>();
+  const id = generateReceiptId();
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.RECEIPT_ID]: id } }));
+  receipts.mockImplementation(() => pending.promise);
+  let task: unknown;
+  await act(async () => { task = probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  try {
+    expect(probe.find('children', 'hello back')).toBeDefined();
+    expect(probe.all().find(el => el.type === ActivationWait)).toBeUndefined();
+    expect(verified()).toBe(false);
+  } finally {
+    await act(async () => { pending.resolve(new Response(null, { status: 404 })); await task; });
+  }
+});
+
+it('cancels a slow call, keeps the model and draft and discards late results after a retry', async () => {
+  const pending = Promise.withResolvers<Response>();
+  gateway.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(new Response(completion));
+  await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: 'draft' } }); });
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  const wait = probe.all().find(el => el.type === ActivationWait);
+  expect(wait).toBeDefined();
+  await act(async () => { (wait!.props.onCancel as () => void)(); });
+  expect(gateway.mock.calls[0]![0].signal!.aborted).toBe(true);
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('value', 'draft')).toBeDefined();
+  await submit();
+  await act(async () => pending.resolve(Response.json({ error: { message: 'obsolete' } }, { status: 500 })));
+  expect(successful()).toBe(true);
+  expect(gateway.mock.calls[1]![0].body === gateway.mock.calls[0]![0].body).toBe(true);
+  expect(probe.find('children', 'obsolete')).toBeUndefined();
+});
+
+it('frees a stalled body at the deadline even if transport ignores the abort signal', async () => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  gateway.mockResolvedValue(new Response(new ReadableStream({ cancel })));
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(55_000); });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
 });
 
 it('bounds a stalled browser call and makes the form usable again', async () => {
@@ -146,7 +234,13 @@ it('keeps recognized provider keys out of the Wireseal authorization field', asy
 it('translates setup failures and the media test explanation across the supported locales', async () => {
   const english = getDefaultMessages().extras.connect;
   for (const locale of SUPPORTED_LOCALES) {
-    const copy = (await loadLocaleMessages(locale)).extras.connect;
+    const { connect: copy, recovery } = (await loadLocaleMessages(locale)).extras;
+    for (const [key, value] of Object.entries(getDefaultMessages().extras.recovery)) {
+      const localized = recovery[key as keyof typeof recovery];
+      expect(localized.trim().length).toBeGreaterThan(0);
+      if (locale !== 'en') expect(localized).not.toBe(value);
+      expect(localized.includes('{seconds}')).toBe(value.includes('{seconds}'));
+    }
     for (const name of ['testTimeout', 'unusableReply', 'missingZdr', 'receiptMismatch', 'mediaTest'] as const) {
       expect(copy[name]?.trim().length).toBeGreaterThan(0);
       if (locale !== 'en') expect(copy[name]).not.toBe(english[name]);
@@ -169,6 +263,102 @@ it.each(['{}', 'null', 'malformed', '{"error":{"message":"Unavailable"}}',
   expect(receipts).not.toHaveBeenCalled();
 });
 
+it.each([
+  [422, 'zdr_route_unavailable', 'zdr'],
+  [400, 'user_credential_required', 'credential'],
+  [403, 'missing_provider_credential', 'credential'],
+  [429, 'user_rpm_exceeded', 'limited'],
+  [503, 'quota_coordinator_unavailable', 'quota'],
+  [502, 'upstream_forged_tool_call_blocked', 'tools'],
+] as const)('guides recovery in place for %s %s without replacing the draft', async (status, code, name) => {
+  const prompt = probe.find('type', 'text')!;
+  await act(async () => { prompt.props.onChange!({ target: { value: 'draft' } }); });
+  gateway.mockResolvedValue(Response.json({ error: { code, message: 'raw provider detail' } }, { status }));
+  await submit();
+  expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
+  const setup = probe.find('children', getDefaultMessages().status.connectInKeys);
+  if (name === 'zdr' || name === 'credential') {
+    const url = new URL(String(setup?.props.href), 'https://wireseal.test');
+    expect(url.searchParams.get('tab')).toBe('sources');
+    expect(url.searchParams.get('model')).toBe('wireseal/auto-code');
+    expect(setup?.props.target).toBe('_blank');
+  } else {
+    expect(setup).toBeUndefined();
+  }
+  expect(probe.find('children', 'raw provider detail')).toBeUndefined();
+  expect(probe.find('value', 'draft')).toBeDefined();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
+it('shows a localized timeout when the direct gateway deadline expires', async () => {
+  gateway.mockResolvedValue(Response.json({ error: { message: 'raw provider detail' } }, { status: 504 }));
+  await submit();
+  expect(probe.find('children', getDefaultMessages().extras.connect.testTimeout)).toBeDefined();
+  expect(probe.find('children', 'raw provider detail')).toBeUndefined();
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
+it('respects a date-based Retry-After over the body and never silently replays', async () => {
+  vi.useFakeTimers({ now: Date.UTC(2025, 0, 1) });
+  gateway.mockResolvedValue(Response.json({ error: { retry_after: 2 } }, {
+    status: 429, headers: { 'Retry-After': new Date(Date.now() + 17_000).toUTCString() },
+  }));
+  await submit();
+  expect(probe.find('children', 'Rate limit reached. Retry in 17 s.')).toBeDefined();
+  expect(gateway).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [WIRESEAL_HEADERS.TOOL_SAFETY, 'malformed-json', 'tools'],
+  [WIRESEAL_HEADERS.SILENT_SWAP, 'true', 'swap'],
+] as const)('rejects a text test with %s=%s', async (header, value, name) => {
+  gateway.mockResolvedValue(new Response(completion, { headers: { [header]: value } }));
+  await submit();
+  expect(successful()).toBe(false);
+  expect(probe.find('children', getDefaultMessages().extras.recovery[name])).toBeDefined();
+});
+
+it.each(['retired/example', 'wireseal/auto-code,retired/example'])(
+  'waits for a selection instead of testing a different route for %s', async model => {
+    const draft = crypto.randomUUID();
+    await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: draft } }); });
+    state.params.set('model', model + ':redact:zdr');
+    await probe.render();
+    gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true' } }));
+    await submit();
+    expect(gateway.mock.calls.length).toBe(0);
+    expect(probe.find('type', 'submit')?.props.disabled).toBe(true);
+    expect(probe.find('title', getDefaultMessages().home.getApiKey)?.props.disabled).toBe(true);
+    expect(probe.find('children', 'Model not found. Choose another model to continue.')).toBeDefined();
+    state.params.set('model', 'wireseal/auto-code:redact:zdr');
+    await probe.render();
+    expect(probe.find('type', 'text')?.props.value === draft).toBe(true);
+    await submit();
+    expect(JSON.parse(String(gateway.mock.calls[0]![0].body)).model).toBe('wireseal/auto-code:zdr:redact');
+  },
+);
+
+it('discloses a chat-only media test and carries the selected privacy flags into it', async () => {
+  state.params.set('model', 'wireseal/image:redact:zdr');
+  await probe.render();
+  const note = probe.find('data-connect-nonchat-smoke-note', 'true')!;
+  expect(renderToStaticMarkup(note)).toContain('wireseal/never-stop:zdr:redact');
+  gateway.mockResolvedValue(new Response(completion, { headers: { [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true' } }));
+  await submit();
+  expect(JSON.parse(String(gateway.mock.calls[0]![0].body)).model).toBe('wireseal/never-stop:zdr:redact');
+});
+
+it('hands the complete requested route to the key dialog even for a virtual router', async () => {
+  state.params.set('model', 'wireseal/auto-code:redact:ZDR:fast');
+  state.params.set('client', 'cursor');
+  await probe.render();
+  await act(async () => { probe.find('title', getDefaultMessages().home.getApiKey)!.props.onClick!(); });
+  expect(state.context.openKeyModal.mock.calls[0]?.[1]).toEqual({
+    requireZdr: true, requestedModelId: 'wireseal/auto-code:zdr:fast:redact', client: 'cursor',
+  });
+});
+
 it('requires a ZDR acknowledgement for a strict browser request', async () => {
   state.params.set('model', 'wireseal/auto-code:ZDR:fast');
   await probe.render();
@@ -180,7 +370,7 @@ it('requires a ZDR acknowledgement for a strict browser request', async () => {
   expect(successful()).toBe(false);
 });
 
-it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
+it.each(['none', 'id', 'signature', 'request', 'response', 'privacy', 'model', 'requested header', 'served', 'provider'])(
   'checks a signed receipt against this call, including exact JSON bytes (mismatch %s)',
   async (mismatch) => {
     const pair = await generateEd25519KeyPair();
@@ -192,7 +382,8 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
       const receiptId = generateReceiptId();
       const receipt = await signReceipt({
         version: '1', receiptId: mismatch === 'id' ? generateReceiptId() : receiptId,
-        issuedAt: new Date().toISOString(), keyId: 'fixture', modelRequested: 'wireseal/auto-code:zdr',
+        issuedAt: new Date().toISOString(), keyId: 'fixture',
+        modelRequested: mismatch === 'model' ? 'wireseal/auto:zdr' : 'wireseal/auto-code:zdr',
         modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq', upstreamRequestId: null,
         proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
         requestSha256: await sha256Hex(mismatch === 'request' ? 'other' : String(body)),
@@ -204,6 +395,9 @@ it.each(['none', 'id', 'signature', 'request', 'response', 'privacy'])(
       return new Response(completion, { headers: {
         [WIRESEAL_HEADERS.RECEIPT_ID]: receiptId,
         [WIRESEAL_HEADERS.SIGNATURE]: mismatch === 'signature' ? 'mismatch' : receipt.signature,
+        [WIRESEAL_HEADERS.MODEL_REQUESTED]: mismatch === 'requested header' ? 'other' : receipt.modelRequested,
+        [WIRESEAL_HEADERS.MODEL_SERVED]: mismatch === 'served' ? 'other' : receipt.modelServed,
+        [WIRESEAL_HEADERS.UPSTREAM_PROVIDER]: mismatch === 'provider' ? 'other' : receipt.upstreamProvider,
         [WIRESEAL_HEADERS.ZDR_ENFORCED]: 'true',
       } });
     });
@@ -245,6 +439,41 @@ it.each(['b', null])('clears direct tester fields and cancels in-flight calls on
   expect(aborted).toBe(true);
   expect(fields().some(el => Boolean(el.props.value))).toBe(false);
   expect(probe.find('value', draft)).toBeUndefined();
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+});
+
+it('releases the test button when resolving the initial session aborts a pending call', async () => {
+  await probe.unmount();
+  state.sessionPending = true;
+  probe = componentProbe(ConnectGuide);
+  await probe.render();
+  await act(async () => { probe.find('aria-controls', 'connect-tester')!.props.onClick!(); });
+  const reply = Promise.withResolvers<Response>();
+  gateway.mockReturnValueOnce(reply.promise);
+  await act(async () => { probe.find('type', 'text')!.props.onChange!({ target: { value: 'draft' } }); });
+  await act(async () => { probe.all().find(el => el.type === 'form')!.props.onSubmit!({ preventDefault() {} }); });
+  state.sessionPending = false;
+  await probe.render();
+  await act(async () => { reply.resolve(new Response(completion)); });
+  expect(gateway.mock.calls[0]![0].signal!.aborted).toBe(true);
+  expect(probe.find('value', 'draft')).toBeDefined();
+  expect(probe.find('children', 'hello back')).toBeUndefined();
+  expect(probe.find('type', 'submit')!.props.disabled).toBe(false);
+});
+
+it('clears evidence when batched field edits move a delimiter between inputs', async () => {
+  const update = (provider: string, prompt: string) => act(async () => {
+    const optional = probe.all().find(el => el.props.type === 'password' && !el.props.required);
+    optional!.props.onChange!({ target: { value: provider } });
+    probe.find('type', 'text')!.props.onChange!({ target: { value: prompt } });
+  });
+  const source = crypto.randomUUID();
+  await update(source, 'one|two');
+  gateway.mockResolvedValue(new Response(completion));
+  await submit();
+  expect(successful()).toBe(true);
+  await update(source + '|one', 'two');
+  expect(successful()).toBe(false);
   expect(probe.find('children', 'hello back')).toBeUndefined();
 });
 

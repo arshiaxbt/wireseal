@@ -209,8 +209,11 @@ it('keeps a strict selection when the user requests a key from chat', async () =
   chat.params.set('model', 'wireseal/auto-code:ZDR:fast');
   chat.initial = '';
   await probe.render();
+  await act(async () => composer().onToggleModifier('redact'));
   await act(async () => { probe.button(en.chat.getFreeKey)!.props.onClick!(); });
-  expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({ requireZdr: true });
+  expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({
+    requireZdr: true, requestedModelId: 'wireseal/auto-code:ZDR:fast:redact',
+  });
 });
 
 it('does not silently restore a key the user erased from the input', async () => {
@@ -234,6 +237,25 @@ it('waits for the session before using an automatically supplied RAM key', async
   await probe.render();
   await send();
   expect(chat.stream.mock.calls[0]?.[0].apiKey === chat.initial).toBe(true);
+});
+
+it('holds starters and Send until the tab key is restored, without losing the draft', async () => {
+  chat.initial = '';
+  chat.pending = true;
+  storage.getItem.mockReturnValue(crypto.randomUUID());
+  await probe.render();
+  await setInput('draft');
+  expect(probe.button(en.chat.starterCode)!.props.disabled).toBe(true);
+  expect(composer().disabled).toBe(true);
+
+  chat.pending = false;
+  await probe.render();
+  expect(composer().value).toBe('draft');
+  expect(composer().disabled).toBe(false);
+  const starter = probe.button(en.chat.starterCode)!;
+  expect(starter.props.disabled).toBe(false);
+  await act(async () => starter.props.onClick!());
+  expect(chat.stream).toHaveBeenCalledTimes(1);
 });
 
 it('waits for the initial session before clearing a remembered tab key', async () => {

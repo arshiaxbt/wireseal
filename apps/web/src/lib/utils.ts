@@ -261,6 +261,7 @@ export interface PrivacyPolicyBadgeInfo {
   readonly tone: 'verified' | 'neutral' | 'warning';
 }
 
+/** @internal Reference labels for provider policy tests. */
 export function formatPrivacyPolicyBadge(policy: PrivacyPolicy): PrivacyPolicyBadgeInfo {
   switch (policy) {
     case 'zdr':

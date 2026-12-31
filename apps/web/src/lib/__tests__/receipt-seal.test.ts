@@ -128,6 +128,7 @@ describe('The Seal Closes Twice', () => {
     expect(sealState(proof)).toEqual({ left: true, right: true, closed: true });
     const markup = render(proof);
     expect(markup).toContain('data-seal-closed="true"');
+    expect(markup.match(/data-joined="true"/g)).toHaveLength(2);
     expect(markup).toContain('fill="var(--status-verified)"');
     expect(markup).toContain('Copy Leaf SHA-256');
     expect(markup).toContain('Copy Level 0 · L sibling');
@@ -204,7 +205,10 @@ describe('The Seal Closes Twice', () => {
       );
       expect(proof.merkle.status).toBe(status);
       expect(sealState(proof)).toEqual({ left: true, right: false, closed: false });
-      expect(render(proof)).toContain(text);
+      const markup = render(proof);
+      expect(markup).toContain(text);
+      expect(markup).toContain('data-joined="true"');
+      expect(markup).toContain('data-joined="false"');
       expect(render(proof)).not.toContain('Merkle inclusion path');
     }
   });

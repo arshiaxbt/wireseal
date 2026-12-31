@@ -38,10 +38,10 @@ function healthy(input: Parameters<FetchLike>[0]) {
   throw new Error('Unexpected request');
 }
 
-function setup(fetch: FetchLike = async (input) => healthy(input)) {
+function setup(fetch: FetchLike = async (input) => healthy(input), project = 'project') {
   const homeDir = mkdtempSync(join(tmpdir(), 'wireseal-doctor-'));
   onTestFinished(() => rmSync(homeDir, { recursive: true, force: true }));
-  const cwd = join(homeDir, 'project');
+  const cwd = join(homeDir, project);
   mkdirSync(cwd);
   const env: Record<string, string> = { NO_COLOR: '1' };
   const fetchFn = vi.fn<FetchLike>(fetch);
@@ -66,6 +66,70 @@ function write(path: string, text: string) {
 }
 
 describe('wireseal doctor', () => {
+  it('keeps --report offline and counts configuration without emitting hostnames, file paths or values', async () => {
+    const { invoke, fetchFn, cwd } = setup();
+    const hidden = crypto.randomUUID();
+    write(join(cwd, 'opencode.json'), JSON.stringify({ provider: { wireseal: { options: {
+      baseURL: 'https://private.test/v1', apiKey: hidden,
+    } } } }));
+    const first = await invoke('doctor', '--report', '--api', 'https://private.test/v1');
+    const second = await invoke('doctor', '--report', '--api', 'https://private.test/v1', '--json', '--client', 'opencode');
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(first.code).toBe(0);
+    expect(first.stdout === second.stdout).toBe(true);
+    expect([hidden, cwd, 'opencode.json', 'private.test', 'https:'].some(text => first.stdout.includes(text))).toBe(false);
+    expect(JSON.parse(first.stdout)).toMatchObject({
+      schema: 'wireseal.doctor/v1', client: 'opencode', mode: 'offline',
+      local: { fixtures: 'pass', protocols: ['chat'], configuration: { matched: 1, warnings: 0 } },
+      verification: { receipt: 'not_run', checkpoint: 'not_run' },
+    });
+  });
+
+  it.each(['opencode', 'cline'])('does not claim a match for %s without an explicit endpoint', async client => {
+    const { invoke, fetchFn, cwd, homeDir } = setup();
+    write(join(cwd, 'opencode.json'), JSON.stringify({ provider: { wireseal: {} } }));
+    write(join(homeDir, '.cline/settings.json'), JSON.stringify({
+      mcpServers: { wireseal: { command: 'wireseal' } },
+    }));
+    const result = await invoke('doctor', '--report', '--client', client, '--url', 'https://gateway.test/project');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 0, warnings: 1 });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('counts an OpenCode configuration once when running from its settings directory', async () => {
+    const { invoke, env, cwd, homeDir } = setup(undefined, 'opencode');
+    env.XDG_CONFIG_HOME = homeDir;
+    write(join(cwd, 'opencode.json'), JSON.stringify({
+      provider: { wireseal: { options: { baseURL: 'https://gateway.test/v1' } } },
+    }));
+    const result = await invoke('doctor', '--report', '--url', 'https://gateway.test');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 1, warnings: 0 });
+  });
+
+  it('does not count a rules file as a configured Cline gateway or inspect another profile', async () => {
+    const { invoke, fetchFn, cwd } = setup();
+    write(join(cwd, '.clinerules'), 'local rules');
+    write(join(cwd, 'opencode.json'), '{}');
+    const result = await invoke('doctor', '--report', '--client', 'cline');
+    expect(JSON.parse(result.stdout).local.configuration).toEqual({ matched: 0, warnings: 0 });
+    const unsupported = await invoke('doctor', '--report', '--client', 'cursor');
+    expect(JSON.parse(unsupported.stdout).local.configuration).toBeNull();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each(['--live=false', '--live=0', '--live=invalid', '--client'])(
+    'does not fall back to online diagnostics for %s', async flag => {
+      const { invoke, fetchFn } = setup();
+      const result = await invoke('doctor', '--json', flag);
+      expect(fetchFn.mock.calls.length).toBe(0);
+      if (flag === '--live=false' || flag === '--live=0') {
+        expect(JSON.parse(result.stdout).mode).toBe('offline');
+      } else {
+        expect(result.code).toBe(1);
+      }
+    },
+  );
+
   it('advertises public checks and --key / --api-key options in help without making requests', async () => {
     const { invoke, fetchFn } = setup();
     for (const args of [[], ['--help'], ['doctor', '-h']]) {
@@ -354,6 +418,26 @@ describe('wireseal doctor', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     },
   );
+
+  it('refuses an empty doctor target before any network request', async () => {
+    const { invoke, fetchFn } = setup();
+    const { code } = await invoke('doctor', '--url', '--live', '--json', '--key', crypto.randomUUID());
+    expect(code).toBe(1);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('binds authorized client probes to the saved endpoint (override %s)', async override => {
+    const targets = new Set<string>();
+    const { invoke, homeDir } = setup(async (input, init) => {
+      if (new Headers(init?.headers).has('Authorization')) targets.add(new URL(String(input)).origin);
+      return Response.json({}, { status: 503 });
+    });
+    write(join(homeDir, '.wireseal/config.json'), JSON.stringify({
+      apiKey: crypto.randomUUID(), apiBaseUrl: 'https://saved.test/v1',
+    }));
+    await invoke('doctor', '--client', 'opencode', '--live', '--json', ...(override ? ['--url', 'https://other.test'] : []));
+    expect([...targets]).toEqual(override ? [] : ['https://saved.test']);
+  });
 
   it('supports Idea #5 --client offline checks via @wireseal/cli wrapper with zero secret leakage', async () => {
     const { invoke, fetchFn } = setup();

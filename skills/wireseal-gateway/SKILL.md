@@ -26,6 +26,7 @@ When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProv
 - **Live Provider Observatory:** `GET https://api.wireseal.dev/v1/observatory` · `https://wireseal.dev/observatory`
 - **Live Status & Incidents:** `GET https://api.wireseal.dev/v1/status` · `GET https://api.wireseal.dev/v1/incidents`
 - **Public Ed25519 JWKS:** `GET https://api.wireseal.dev/v1/jwks` · `GET https://api.wireseal.dev/.well-known/wireseal-jwks.json`
+- Read **publication status** with `GET https://api.wireseal.dev/v1/transparency/publication`. Queue and storage times are observations. Verify individual inclusion separately.
 - **RFC 6962 C2SP Merkle Checkpoint:** `GET https://api.wireseal.dev/v1/transparency/checkpoint`
 - **Developer Portal & OpenAPI 3.1:** `https://wireseal.dev/developers` · `https://wireseal.dev/openapi.json`
 - **Pricing & Limits:** `https://wireseal.dev/pricing.md`

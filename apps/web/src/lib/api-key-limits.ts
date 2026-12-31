@@ -261,6 +261,7 @@ function getDemoMintHistoryMap(): Map<string, number[]> {
   return globalThis.__wiresealDemoKeyMintHistory;
 }
 
+/** @internal */
 export function resetDemoKeyMintHistoryForTests(): void {
   getDemoMintHistoryMap().clear();
 }

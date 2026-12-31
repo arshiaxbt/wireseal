@@ -144,6 +144,31 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(observe(iso(5), Number.MAX_VALUE)).toEqual([]);
   });
 
+  it.each([-86_400_000, 3_600_000])('ignores out-of-window passive pool failures (offset %i) before the next probe', offset => {
+    const { model, routeKey } = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;
+    const start = Date.UTC(2026, 0, 1);
+    const iso = (ms: number) => new Date(start + ms).toISOString();
+    const options = { models: [model], offlineProviders: new Set<never>() };
+    const first = reconcileModelHealthSnapshot({
+      ...options, previous: null, probeOutcomes: [], probesExecuted: 0, nowIso: iso(0),
+      passiveObservations: parsePassiveTelemetryObservations(JSON.stringify({
+        modelProviders: { [model.id + '::kilo-gateway']: {
+          lastObservedAt: iso(offset), calls24h: 4, consecutiveFailures: 4, lastErrorCode: 'upstream_5xx',
+          quotaSource: 'zero-signup-cloud',
+        } },
+      })),
+    });
+    const checkedAt = iso(900_000);
+    const second = reconcileModelHealthSnapshot({
+      ...options, previous: first.snapshot, nowIso: checkedAt, probesExecuted: 1, passiveObservations: [],
+      probeOutcomes: [{ modelId: model.id, routeKey, checkedAt, passed: true, checkSource: 'synthetic-zero-signup' }],
+    });
+    expect(second.snapshot.models[model.id]?.routes[routeKey]).toMatchObject({
+      lastCheckedAt: checkedAt, state: 'healthy', consecutivePasses: 1,
+    });
+    expect(first.newlyPrunedRoutes).toBe(0);
+  });
+
   it('ignores a personal quota cooldown on a provider that also supports keyless traffic', async () => {
     const kv = createInstrumentedKV();
     const target = buildZeroSignupProbeTargets().find(t => t.route.provider === 'kilo-gateway')!;

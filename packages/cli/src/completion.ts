@@ -37,7 +37,7 @@ const flags: Record<string, string[]> = {
   run: [...authenticated, '--model', '--never-stop', '--no-never-stop', '--zdr', '--no-zdr', '--redact'],
   combos: common,
   cooldowns: [...common, '--provider', '--key-label'],
-  doctor: [...common, '--client', '--url', '--live'],
+  doctor: [...common, '--client', '--url', '--live', '--report'],
   audit: ['--url', '--model', '--api-key', '--key', '--timeout-ms', '--allow-local', '--json'],
   migrate: ['--from', '--path', '--dry-run', '--apply', '--zdr', '--redact', '--json'],
   mcp: authenticated,

@@ -336,13 +336,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Cloudflare API Token（または accountId:apiToken）',
   coarenaPreSelectWarning:
     '非 ZDR: CoArena は学習用にプロンプトを記録・ライセンスします。秘密情報は避け、:zdr では自動ブロックされます。',
-  firstRequestConnected: '接続完了。✓',
-  firstRequestReceiptVerified: '✓ レシート署名を検証済み',
-  firstRequestConnectApp: 'アプリを接続',
-  firstRequestViewProof: '証明を見る',
-  firstRequestRunning: 'キーで高速チェックを実行中...',
   firstRequestHint: '新しいキーで高速チェックを 1 回送信し、ルーティングと署名付きレシートを確認します。',
-  firstRequestRunBtn: '初回リクエストを実行',
   focusedProviderTitle: '{provider} をセットアップ中',
   focusedProviderSignInHint:
     '右側からワンクリック（またはOpenRouter）でサインインすると、{provider} キーを暗号化Vaultに保存できます。',
@@ -399,6 +393,10 @@ export const JA_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'OAuthトークン交換に失敗しました。もう一度お試しください。',
     invalid_token: '空の認証情報が返されました。もう一度お試しください。',
     oauth_not_configured: 'ワンクリックOAuthが未設定です。下の欄に無料APIキーを直接貼り付けてください。',
+    cloudflare_multiple_accounts:
+      '複数のCloudflareアカウントが検出されました。有料アカウントでは1日10,000 Neuronsを超えるとWorkers AIの超過課金が発生するため、Wiresealはaccounts[0]を自動選択しません。下に無料アカウントの "<freeAccountId>:<apiToken>" を貼り付けるか、?account_id=<32-hex> 付きでOAuthを開始してください。',
+    invalid_account_id:
+      'Cloudflareのaccount_idが無効です。無料Cloudflareアカウントの32文字の小文字16進数アカウントIDを指定してください。',
   },
   complianceByGate: JA_COMPLIANCE_BY_GATE,
 };

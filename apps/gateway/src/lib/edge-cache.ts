@@ -93,6 +93,7 @@ function removeMemoryEntry(url: string): void {
 // Only retain generations while puts are outstanding. Equal timestamps are common.
 const pendingEdgeWrites = new Map<string, symbol>();
 
+/** @internal */
 export function resetEdgeResponseCacheForTests(): void {
   memoryFallbackCache.clear();
   memoryBodyChars = 0;
@@ -308,6 +309,7 @@ export async function computeEdgeCacheUrl(options: {
 /**
  * Replays a cached `OpenAiChatCompletion` JSON object (with zero tool calls) as an instant
  * synthetic OpenAI SSE stream (`data: {...}\n\n` + `data: [DONE]\n\n`) ready for `createReceiptHashingStream`.
+ * @internal Replay fixture only. Streaming requests bypass the response cache.
  */
 export function buildSyntheticOpenAiSseFromCachedCompletion(
   completion: OpenAiChatCompletion,
@@ -371,6 +373,7 @@ export function buildSyntheticOpenAiSseFromCachedCompletion(
  * - Immediately disables caching if accumulated UTF-8 bytes exceed `maxBytes` (256 KiB), or if any
  *   `tool_calls`, `function_call`, `error`, or `content_filter` frame appears.
  * - Produces a canonical `OpenAiChatCompletion` ONLY when `[DONE]` was observed cleanly.
+ * @internal Compatibility fixture only. Streaming requests bypass the response cache.
  */
 export function createStreamingCompletionCacheAccumulator(options: {
   readonly source: ReadableStream<Uint8Array>;

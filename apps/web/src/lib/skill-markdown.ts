@@ -51,6 +51,7 @@ ${EXHAUSTION_HELP} Respect \`Retry-After\` and per-provider cooldowns. On \`503 
 - **Live Provider Observatory:** \`GET https://api.wireseal.dev/v1/observatory\` · \`https://wireseal.dev/observatory\`
 - **Live Status & Incidents:** \`GET https://api.wireseal.dev/v1/status\` · \`GET https://api.wireseal.dev/v1/incidents\`
 - **Public Ed25519 JWKS:** \`GET https://api.wireseal.dev/v1/jwks\` · \`GET https://api.wireseal.dev/.well-known/wireseal-jwks.json\`
+- Read **publication status** with \`GET https://api.wireseal.dev/v1/transparency/publication\`. Queue and storage times are observations. Verify individual inclusion separately.
 - **RFC 6962 C2SP Merkle Checkpoint:** \`GET https://api.wireseal.dev/v1/transparency/checkpoint\`
 - **Developer Portal & OpenAPI 3.1:** \`https://wireseal.dev/developers\` · \`https://wireseal.dev/openapi.json\`
 - **Pricing & Limits:** \`https://wireseal.dev/pricing.md\`
@@ -172,6 +173,7 @@ Use this skill when auditing AI inference authenticity, verifying Ed25519 receip
 
 ## Public Verification Endpoints (Zero-Auth)
 - **Public Ed25519 JWKS:** \`GET https://api.wireseal.dev/.well-known/wireseal-jwks.json\`
+- Read **publication status** with \`GET https://api.wireseal.dev/v1/transparency/publication\`. Queue and storage times are observations. Verify individual inclusion separately.
 - **C2SP Merkle Checkpoint:** \`GET https://api.wireseal.dev/v1/transparency/checkpoint\`
 - **Signed Receipt Lookup:** \`GET https://api.wireseal.dev/v1/receipts/<receipt_id>\`
 - **Browser Offline Verifier:** \`https://wireseal.dev/verify\`

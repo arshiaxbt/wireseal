@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { WIRESEAL_HEADERS } from '@wireseal/shared';
+import { extractLiveRequestyFreeIds, WIRESEAL_HEADERS } from '@wireseal/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createGatewayApp } from '../index.js';
 import { resetAuthCachesForTests } from '../lib/auth.js';
 import {
-  extractLiveRequestyFreeIds,
   fetchLiveMultiProviderCatalogSync,
   OPENROUTER_MODELS_API_URL,
   resetCatalogSyncCacheForTests,

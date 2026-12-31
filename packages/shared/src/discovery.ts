@@ -89,6 +89,26 @@ export const AUTHENTICATED_MCP_TOOLS = [
   'wireseal_web_search',
 ] as const;
 
+export const PUBLICATION_RESPONSE_SCHEMA = {
+  type: 'object',
+  description: 'Public log observation. Discard after two minutes. A checkpoint or pending receipt aged 30 minutes is stale or overdue, respectively.',
+  required: ['observedAt', 'checkpoint', 'pendingKnown', 'oldestPendingAt', 'status'],
+  properties: {
+    observedAt: { type: 'string', format: 'date-time' },
+    checkpoint: {
+      type: ['object', 'null'],
+      required: ['treeSize', 'storedAt'],
+      properties: {
+        treeSize: { type: 'integer', minimum: 0, description: 'Leaf count verified against the signed checkpoint.' },
+        storedAt: { type: 'string', format: 'date-time', description: 'Unsigned storage timestamp.' },
+      },
+    },
+    pendingKnown: { type: 'boolean', description: 'False when the oldest pending receipt cannot be determined.' },
+    oldestPendingAt: { type: ['string', 'null'], format: 'date-time', description: 'Null means empty only when pendingKnown is true.' },
+    status: { type: 'string', enum: ['current', 'pending', 'overdue', 'stale', 'unknown'] },
+  },
+} as const;
+
 export const MODEL_ROUTE_SCHEMA = {
   type: 'object',
   description: 'One configured upstream route. A live route can still require credentials.',

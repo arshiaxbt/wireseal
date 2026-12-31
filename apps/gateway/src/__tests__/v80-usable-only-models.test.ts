@@ -19,13 +19,12 @@ import {
   resetAuthCachesForTests,
 } from '../lib/auth.js';
 import {
-  COARENA_MODELS_API_URL,
   KV_MODELS_HEALTH_KEY,
   OPENROUTER_MODELS_API_URL,
   recordProviderMaintenanceOutage,
   resetCatalogSyncCacheForTests,
-  VAAYA_MODELS_API_URL,
 } from '../lib/catalog-sync.js';
+import { COARENA_MODELS_API_URL, VAAYA_MODELS_API_URL } from './catalog-fixtures.js';
 import { resetFallbackQuotaLimiterForTests } from '../lib/quota-do.js';
 import { resetModelStatusCacheForTests } from '../lib/router.js';
 import { resetSigningKeyCacheForTests } from '../lib/signing.js';

@@ -10,7 +10,7 @@ import {
 import { MEDIA_MODELS, MEDIA_SEMANTIC_ALIASES, type MediaModality } from '@wireseal/shared/media-models';
 import {
   ACCOUNT_HELP, CATALOG, CATALOG_SUMMARY, EXHAUSTION_HELP, GATEWAY_VERSION,
-  KEY_LIMITS, MCP_PROTOCOL, MODEL_ROUTE_SCHEMA, ROUTING_HELP,
+  KEY_LIMITS, MCP_PROTOCOL, MODEL_ROUTE_SCHEMA, PUBLICATION_RESPONSE_SCHEMA, ROUTING_HELP,
 } from '@wireseal/shared/discovery';
 import { EXHAUSTED_PROVIDER_KINDS, WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
 import { mcpAuthorizationCode, resolvePublicPortalUrls } from '@/lib/ard-catalog';
@@ -302,7 +302,7 @@ export async function GET() {
           in: 'header',
           required: false,
           description:
-            'Opt in (`true` or `1`) to persist the digest-only Ed25519 receipt in D1 for 7-day lookup via `GET /v1/receipts/{id}` and 15-minute RFC 6962 C2SP Merkle compaction (default sampling is 1% plus 100% of incidents).',
+            'Request receipt storage with `true` or `1` for lookup via `GET /v1/receipts/{id}`. Ordinary requests are sampled at 1% by default. Live proofs and qualifying incidents request storage independently. Check the write status and log inclusion separately.',
           schema: { type: 'string', enum: ['true', '1'] },
         },
         ZdrHeader: {
@@ -549,13 +549,13 @@ export async function GET() {
         },
         [WIRESEAL_HEADERS.RECEIPT_PERSISTED]: {
           description:
-            'Indicates whether this signed Ed25519 receipt was persisted to D1 for lookup via GET /v1/receipts/{id} (`true` on incidents, 1% default sampling, or when X-Wireseal-Persist-Receipt: true is sent).',
+            '`true` only for confirmed storage. A `false` value can mean a pending write. Check X-Wireseal-Receipt-Persistence or the final SSE receipt trailer.',
           schema: { type: 'string', enum: ['true', 'false'] },
         },
         [WIRESEAL_HEADERS.RECEIPT_PERSISTENCE]: {
           description:
-            'Reason or disposition for receipt persistence (`incident`, `opt-in`, `sampled`, `skipped`, or `deferred`).',
-          schema: { type: 'string' },
+            'Storage status at response time. Only `confirmed` indicates a successful write. Log inclusion requires a separate Merkle proof.',
+          schema: { type: 'string', enum: ['skipped', 'pending', 'confirmed', 'failed'] },
         },
         'X-Wireseal-Sandbox': {
           description: 'Always `true` on deterministic zero-spend Wireseal Sandbox responses.',
@@ -725,7 +725,7 @@ export async function GET() {
             service: { type: 'string', description: 'Service identifier (`wireseal-gateway`).' },
             version: { type: 'string', description: 'Deployed gateway build version.' },
             environment: { type: 'string', description: 'Deployment environment name (e.g. prod, dev).' },
-            receiptStoreDriver: { type: 'string', description: 'Active receipt persistence backend (`d1` or `memory`).' },
+            receiptStoreDriver: { type: 'string', description: 'Active receipt storage backend (`d1`, `r2` or `memory`).' },
             timestamp: { type: 'string', format: 'date-time', description: 'Current UTC ISO-8601 server timestamp.' },
           },
         },
@@ -2364,16 +2364,17 @@ export async function GET() {
             b64_video: { type: 'string', description: 'Base64-encoded video payload when returned inline.' },
           },
         },
+        TransparencyPublicationResponse: PUBLICATION_RESPONSE_SCHEMA,
         TransparencyCheckpointResponse: {
           type: 'object',
           description: 'Latest C2SP tlog-checkpoint signed Merkle transparency log tree head.',
-          required: ['origin', 'treeSize', 'rootHash', 'note'],
+          required: ['origin', 'treeSize', 'rootHashBase64', 'note', 'updatedAt'],
           properties: {
             origin: { type: 'string', description: 'C2SP transparency log origin string.' },
             treeSize: { type: 'integer', minimum: 0, description: 'Number of sealed receipt leaves in the Merkle tree.' },
-            rootHash: { type: 'string', description: 'Base64-encoded RFC 6962 SHA-256 Merkle root hash.' },
+            rootHashBase64: { type: 'string', description: 'Base64-encoded RFC 6962 SHA-256 Merkle root hash.' },
             note: { type: 'string', description: 'Full C2SP signed-note checkpoint text.' },
-            publishedAt: { type: 'string', format: 'date-time', description: 'UTC timestamp when published.' },
+            updatedAt: { type: 'string', format: 'date-time', description: 'Unsigned checkpoint storage timestamp.' },
           },
         },
         OAuthCimdResponse: {
@@ -3678,6 +3679,24 @@ export async function GET() {
           },
         },
       },
+      '/v1/transparency/publication': {
+        get: {
+          tags: ['Authenticity & Transparency'],
+          summary: 'Check transparency log publication and pending receipts',
+          description: 'The gateway verifies the signed tree size. Storage times and queue observations do not prove individual inclusion.',
+          security: [],
+          responses: {
+            '200': {
+              description: 'Public observation, possibly unknown when metadata is incomplete.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/TransparencyPublicationResponse' } } },
+            },
+            '503': {
+              description: 'The store is unavailable or checkpoint verification failed. Status is unknown.',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/TransparencyPublicationResponse' } } },
+            },
+          },
+        },
+      },
       '/v1/transparency/checkpoint': {
         get: {
           tags: ['Authenticity & Transparency'],
@@ -4238,6 +4257,7 @@ export async function GET() {
     'post /v1/ocr': 'extractDocumentOcr',
     'post /v1/3d/generations': 'create3dGeneration',
     'post /v1/videos/generations': 'createVideoGeneration',
+    'get /v1/transparency/publication': 'getTransparencyPublication',
     'get /v1/transparency/checkpoint': 'getTransparencyCheckpoint',
     'get /v1/transparency/{tilePath}': 'getTransparencyTile',
     'get /v1/account/telemetry': 'getGatewayAccountTelemetry',

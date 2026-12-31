@@ -18,6 +18,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useSession } from '@/lib/auth-client';
+import { useKeyPing } from '@/hooks/use-key-ping';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { formatMessage } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
@@ -33,6 +35,7 @@ import { EASE_OUT, fadeMotion } from '@/lib/motion';
 import { formatContextLength } from '@/lib/utils';
 import { formatModelUnlockHint, formatProviderShort } from '@/lib/catalog-utils';
 import {
+  parseModelSlugModifiers,
   ZERO_SIGNUP_CLOUD_PROVIDER_IDS,
   ZERO_SIGNUP_CLOUD_PROVIDER_SET,
   type UpstreamProviderId,
@@ -59,7 +62,7 @@ export function GetKeyModal({ onPresenceChange }: OverlayProps = {}) {
     <OverlayPresence onPresenceChange={onPresenceChange}>
       {keyModalModel && (
         <GetKeyModalDialog
-          key={keyModalModel.model.id}
+          key={keyModalModel.requestedModelId ?? keyModalModel.model.id}
           entry={keyModalModel}
           onClose={closeKeyModal}
           reduceMotion={reduceMotion}
@@ -178,8 +181,11 @@ function GetKeyModalDialog({
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);
   const unlockHint = formatModelUnlockHint(model);
-  const zdrQuerySuffix = zdrOnly ? '&zdr=1' : '';
-  const keysHref = localizePath(zdrOnly ? '/keys?zdr=1' : '/keys', locale);
+  const requestedModelId = entry.requestedModelId || model.id;
+  const effectiveModelId = zdrOnly && !requestedModelId.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr)
+    ? requestedModelId + ':zdr' : requestedModelId;
+  const setupSuffix = `${zdrOnly ? '&zdr=1' : ''}${entry.client ? `&client=${entry.client}` : ''}`;
+  const keysHref = localizePath(`/keys?model=${encodeURIComponent(requestedModelId)}${setupSuffix}`, locale);
 
   const offlineProviderSet = React.useMemo(
     () => toOfflineProviderSet(directory.offlineProviders),
@@ -203,20 +209,20 @@ function GetKeyModalDialog({
   );
   const primaryProviderName = formatProviderShort(effectivePrimaryProvider);
   const providerSetupHref = localizePath(
-    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    `/keys?provider=${encodeURIComponent(effectivePrimaryProvider)}&model=${encodeURIComponent(requestedModelId)}${setupSuffix}`,
     locale,
   );
   const hasLiveZdrRoute = liveZdrRoutes.length > 0;
   const zdrBlockedOnModel = zdrOnly && !hasLiveZdrRoute;
-  const effectiveModelId = zdrOnly
-    ? model.id.endsWith(':zdr')
-      ? model.id
-      : `${model.id}:zdr`
-    : model.id;
   const connectHref = localizePath(
-    `/connect?model=${encodeURIComponent(model.id)}${zdrQuerySuffix}`,
+    `/connect?model=${encodeURIComponent(requestedModelId)}${setupSuffix}`,
     locale,
   );
+  const { pingState, pinging, runPing, resetPing, mediaNote } = useKeyPing({
+    currentKey: mintedKey, owner, strictTest: zdrOnly, firstModel: effectiveModelId,
+    jwks: directory.jwks, apiBaseUrl, errPingFailed: t.proofDrawer.liveFailed,
+    errPingNetwork: t.extras.connect.networkError,
+  });
 
   const [mountNowMs] = React.useState<number>(() => Date.now());
   const activeVaultProviders = React.useMemo(() => {
@@ -247,8 +253,7 @@ function GetKeyModalDialog({
   // Direct OAuth options strictly filtered through LIVE routes so offline OAuth providers are never offered
   const servingOAuthProviders = React.useMemo(() => {
     const seen = new Set<string>();
-    const zdrSuffix = zdrOnly ? '&zdr=1' : '';
-    const encoded = encodeURIComponent(model.id);
+    const encoded = encodeURIComponent(requestedModelId);
     const list: Array<{
       readonly provider: 'openrouter' | 'kilo-gateway' | 'bazaarlink' | 'orcarouter';
       readonly shortName: string;
@@ -277,12 +282,12 @@ function GetKeyModalDialog({
           provider: key,
           shortName: meta.shortName,
           label: formatMessage(copy.continueOAuthCta, { provider: meta.shortName }),
-          startPath: `${meta.pathPrefix}?model=${encoded}${zdrSuffix}`,
+          startPath: `${meta.pathPrefix}?model=${encoded}${setupSuffix}`,
         });
       }
     }
     return list;
-  }, [copy, liveRoutes, model.id, zdrOnly]);
+  }, [copy, liveRoutes, requestedModelId, setupSuffix, zdrOnly]);
 
   const unlinkedServingOAuth = React.useMemo(
     () => servingOAuthProviders.filter((opt) => !activeVaultProviders.has(opt.provider)),
@@ -583,15 +588,53 @@ function GetKeyModalDialog({
                       </div>
                       <p className="text-[11px] text-muted-foreground">
                         {copy.shownOnceBeforeLink}{' '}
-                        <Link
-                          href={connectHref}
-                          onClick={onClose}
-                          className="text-foreground underline underline-offset-4"
-                        >
-                          <span dir="ltr">/connect</span>
-                        </Link>
+                        <span dir="ltr">/connect</span>
                         {copy.shownOnceAfterLink}
                       </p>
+                      <div className="space-y-2 border-t border-border pt-2" data-first-verified-request="true">
+                        {mediaNote && <p className="text-xs text-muted-foreground">{mediaNote}</p>}
+                        {pingState.connected ? (
+                          <ActivationEvidence
+                            latencyMs={pingState.latencyMs}
+                            receiptId={pingState.receiptId}
+                            proof={pingState.proof}
+                            jwks={directory.jwks}
+                            apiBaseUrl={apiBaseUrl}
+                          />
+                        ) : pinging ? (
+                          <ActivationWait onCancel={resetPing} />
+                        ) : pingState.error ? (
+                          <p role="alert" className="text-xs text-failed">
+                            <span>{pingState.error}</span>
+                            {pingState.needsProvider && (
+                              <Link href={`${keysHref}&tab=sources`} target="_blank" rel="noopener noreferrer"
+                                prefetch={false} className="ms-2 font-medium text-foreground underline underline-offset-4">
+                                {t.status.connectInKeys}
+                              </Link>
+                            )}
+                          </p>
+                        ) : null}
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          {!pingState.connected ? (
+                            <button
+                              type="button"
+                              disabled={pinging || creating || sessionPending || zdrBlockedOnModel}
+                              onClick={() => runPing(true)}
+                              className="instrument-press inline-flex min-h-8 items-center gap-1.5 rounded-full bg-primary px-3 font-medium text-primary-foreground disabled:opacity-50"
+                            >
+                              {pinging ? t.connect.callingGateway : t.extras.activation.run}
+                            </button>
+                          ) : pingState.receiptId ? (
+                            <Link prefetch={false} onClick={onClose} className="font-medium text-foreground hover:underline"
+                              href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}>
+                              {t.extras.activation.inspect}
+                            </Link>
+                          ) : null}
+                          <Link href={connectHref} onClick={onClose} prefetch={false} className="font-medium hover:underline">
+                            {t.extras.activation.connect}
+                          </Link>
+                        </div>
+                      </div>
                     </div>
                   ) : (
                     <div className="min-w-0 font-mono text-xs text-secondary-foreground">
@@ -814,13 +857,13 @@ function GetKeyModalDialog({
                 <Download className="size-3" aria-hidden="true" />
                 <span dir="ltr">.env</span>
               </button>
-              <Link
+              {!mintedKey && <Link
                 href={connectHref}
                 onClick={onClose}
                 className="whitespace-nowrap font-medium text-foreground hover:underline underline-offset-4"
               >
                 {copy.openConnectLink}
-              </Link>
+              </Link>}
             </div>
           </div>
         </div>

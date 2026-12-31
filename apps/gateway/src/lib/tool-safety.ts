@@ -9,7 +9,7 @@ import {
   type WiresealErrorContext,
 } from '@wireseal/shared';
 import { normalizeToolArguments } from './json-compat.js';
-import { openAiEvents, validChoiceMetadata, validStreamChoices } from './openai-sse.js';
+import { cancelSseReader, openAiEvents, validChoiceMetadata, validStreamChoices } from './openai-sse.js';
 import { IncrementalSseFrameSplitter, MAX_UPSTREAM_SSE_FRAME_CHARS, SseFrameLimitError } from './sse-frame-splitter.js';
 import { validateAgainstJsonSchema } from './structured-output.js';
 import { normalizeOpenAiUsage, type NormalizedChatRequest, type OpenAiChatCompletion } from './upstreams/types.js';
@@ -879,8 +879,8 @@ export function createSafeEgressOpenAiSseStream(options: {
     flushOutput(controller);
     // Do not wait on cancellation or another pull to resolve signing metadata.
     finalizeReport();
-    if (!eof) void reader.cancel().catch(() => {});
-    reader.releaseLock();
+    if (eof) reader.releaseLock();
+    else cancelSseReader(reader);
     controller.close();
   }
 
@@ -941,8 +941,7 @@ export function createSafeEgressOpenAiSseStream(options: {
           close(controller);
         } else {
           finalizeReport();
-          void reader.cancel(err).catch(() => {});
-          reader.releaseLock();
+          cancelSseReader(reader, err);
           controller.error(err);
         }
       }
@@ -950,8 +949,7 @@ export function createSafeEgressOpenAiSseStream(options: {
     cancel(reason) {
       cancelled = true;
       finalizeReport();
-      void reader.cancel(reason).catch(() => {});
-      reader.releaseLock();
+      cancelSseReader(reader, reason);
     },
   });
   return { readable, reportPromise, get totalTokens() { return totalTokens; } };

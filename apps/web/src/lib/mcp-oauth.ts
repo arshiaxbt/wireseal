@@ -203,6 +203,7 @@ function getConsumedCodesMap(): Map<string, number> {
   return globalThis.__wiresealMcpOAuthConsumedCodes;
 }
 
+/** @internal */
 export function resetMcpOAuthMemoryStoresForTests(): void {
   globalThis.__wiresealMcpOAuthClients?.clear();
   globalThis.__wiresealMcpOAuthCodes?.clear();

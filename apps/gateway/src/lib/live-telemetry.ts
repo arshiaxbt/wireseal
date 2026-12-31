@@ -70,8 +70,6 @@ export interface LiveProviderSpeedScore {
   readonly p50TtftMs: number | null;
   readonly p95TtftMs: number | null;
   readonly p50TokPerSec: number | null;
-  /** Lower is faster/more reliable for sorting. */
-  readonly compositeRankMs: number;
 }
 
 export interface ObservatoryProviderRow {
@@ -152,6 +150,8 @@ function inWindow(start: number, nowMs: number): boolean {
   return Number.isFinite(start) && start <= nowMs && nowMs - start < WINDOW_MS;
 }
 
+export { inWindow as inTelemetryWindow };
+
 function latestPersisted(
   raw: LiveTelemetryStorePayload | null,
   nowMs: number,
@@ -175,6 +175,13 @@ function expireWindow(nowMs: number): void {
   }
 }
 
+// An older request may resume after a newer window has already been populated.
+function canReadWindow(nowMs: number): boolean {
+  expireWindow(nowMs);
+  return !cachedSnapshot || cachedSnapshot.payload.windowStartMs <= nowMs;
+}
+
+/** @internal */
 export function resetLiveTelemetryForTests(): void {
   pending = { providers: {}, modelProviders: {} };
   inFlight = null;
@@ -184,6 +191,7 @@ export function resetLiveTelemetryForTests(): void {
   cachedSpeedMap = null;
 }
 
+/** @internal */
 export function getLiveTelemetrySnapshotForTests(): LiveTelemetryStorePayload | null {
   return cachedSnapshot?.payload ?? null;
 }
@@ -300,29 +308,18 @@ function computeProviderSpeedScore(
   const provider = provKey as UpstreamProviderId;
   const successRate = bucket.calls24h > 0 ? bucket.successes24h / bucket.calls24h : 0;
   const rateLimit429Rate = bucket.calls24h > 0 ? bucket.rateLimit429Count24h / bucket.calls24h : 0;
-  const sortedTtft = bucket.ttftSamplesMs
-    .filter((n) => Number.isFinite(n) && n >= 0)
-    .sort((a, b) => a - b);
-  const p50TtftMs = computePercentileSorted(sortedTtft, 50);
-  const p95TtftMs = computePercentileSorted(sortedTtft, 95);
-  const p50TokPerSec = computePercentile(bucket.tokPerSecSamples, 50);
-
-  // Lower compositeRankMs = better route for :fast and latency sort.
-  // Penalizes 429s and failures heavily so flaky-fast providers don't outrank reliable ones.
-  const baseMs = p50TtftMs ?? (bucket.calls24h > 0 ? bucket.totalLatencyMs / bucket.calls24h : 2500);
-  const throughputBonusMs = p50TokPerSec ? Math.min(350, p50TokPerSec * 2) : 0;
-  const reliabilityPenaltyMs = (1 - successRate) * 4000 + rateLimit429Rate * 3000;
-  const compositeRankMs = Math.max(10, Math.round(baseMs - throughputBonusMs + reliabilityPenaltyMs));
-
+  // Three calls are not necessarily three measurements. A stream may have no useful delta.
+  const positive = (n: number) => Number.isFinite(n) && n > 0;
+  const ttft = bucket.ttftSamplesMs.filter(positive).sort((a, b) => a - b);
+  const throughput = bucket.tokPerSecSamples.filter(positive).sort((a, b) => a - b);
   return {
     provider,
     observedCalls: bucket.calls24h,
     successRate,
     rateLimit429Rate,
-    p50TtftMs,
-    p95TtftMs,
-    p50TokPerSec,
-    compositeRankMs,
+    p50TtftMs: ttft.length >= 3 ? computePercentileSorted(ttft, 50) : null,
+    p95TtftMs: ttft.length >= 3 ? computePercentileSorted(ttft, 95) : null,
+    p50TokPerSec: throughput.length >= 3 ? computePercentileSorted(throughput, 50) : null,
   };
 }
 
@@ -366,19 +363,24 @@ function cloneRollingBucket(src: ProviderRollingTelemetry): ProviderRollingTelem
   };
 }
 
-function cloneRollingPayload(src: LiveTelemetryStorePayload, updatedAt: string): LiveTelemetryStorePayload {
+function cloneRollingPayload(
+  src: LiveTelemetryStorePayload | null,
+  updatedAt: string,
+  startedAtMs: number,
+): LiveTelemetryStorePayload {
   const providers: Record<string, ProviderRollingTelemetry> = {};
-  for (const [k, v] of Object.entries(src.providers ?? {})) {
+  for (const [k, v] of Object.entries(src?.providers ?? {})) {
     providers[k] = cloneRollingBucket(v);
   }
   const modelProviders: Record<string, ProviderRollingTelemetry> = {};
-  for (const [k, v] of Object.entries(src.modelProviders ?? {})) {
+  for (const [k, v] of Object.entries(src?.modelProviders ?? {})) {
     modelProviders[k] = cloneRollingBucket(v);
   }
   return {
     version: 1,
     updatedAt,
-    windowStartMs: src.windowStartMs,
+    // A KV refresh or delayed flush must not give buffered observations a new 24 hours.
+    windowStartMs: Math.min(src?.windowStartMs ?? startedAtMs, startedAtMs),
     providers,
     modelProviders,
   };
@@ -427,7 +429,7 @@ async function loadRollingPayloadFromKv(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<LiveTelemetryStorePayload | null> {
-  expireWindow(nowMs);
+  if (!canReadWindow(nowMs)) return null;
   if (cachedSnapshot && nowMs - cachedSnapshot.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSnapshot.payload;
   }
@@ -436,24 +438,21 @@ async function loadRollingPayloadFromKv(
   try {
     const stored = await env.GATEWAY_KV.get<LiveTelemetryStorePayload>(KV_OBSERVATORY_TELEMETRY_KEY, 'json');
     // An intervening flush or read has already replaced this request's snapshot.
-    if (cachedSnapshot && cachedSnapshot !== previous) return cachedSnapshot.payload;
+    if (cachedSnapshot && cachedSnapshot !== previous) {
+      return inWindow(cachedSnapshot.payload.windowStartMs, nowMs) ? cachedSnapshot.payload : null;
+    }
     const raw = latestPersisted(stored, nowMs);
     if (raw && raw.version === 1 && raw.providers && typeof raw.providers === 'object') {
-      const base: LiveTelemetryStorePayload =
-        !inWindow(raw.windowStartMs, nowMs)
-          ? {
-              version: 1,
-              updatedAt: new Date(nowMs).toISOString(),
-              windowStartMs: nowMs,
-              providers: {},
-              modelProviders: {},
-            }
-          : cloneRollingPayload(raw, raw.updatedAt ?? new Date(nowMs).toISOString());
-
-      // Re-apply any un-flushed isolate observations so KV refresh never clobbers recent traffic
-      if (inFlight && inFlight.startedAtMs !== undefined && inWindow(inFlight.startedAtMs, nowMs)) {
-        appendBatch(base, inFlight);
-      }
+      const fresh = inWindow(raw.windowStartMs, nowMs);
+      const writing = inFlight?.startedAtMs !== undefined && inWindow(inFlight.startedAtMs, nowMs)
+        ? inFlight : null;
+      const base = cloneRollingPayload(
+        fresh ? raw : null,
+        fresh && raw.updatedAt ? raw.updatedAt : new Date(nowMs).toISOString(),
+        Math.min(writing?.startedAtMs ?? nowMs, pending.startedAtMs ?? nowMs),
+      );
+      // Re-apply isolate observations in order so the refresh preserves recent traffic.
+      if (writing) appendBatch(base, writing);
       appendBatch(base, pending);
 
       cachedSnapshot = { payload: base, loadedAtMs: nowMs };
@@ -463,7 +462,9 @@ async function loadRollingPayloadFromKv(
   } catch {
     // Non-fatal
   }
-  return cachedSnapshot?.payload ?? null;
+  // An empty or unavailable replica must not turn every request into a KV read.
+  if (previous && cachedSnapshot === previous) cachedSnapshot = { payload: previous.payload, loadedAtMs: nowMs };
+  return cachedSnapshot && inWindow(cachedSnapshot.payload.windowStartMs, nowMs) ? cachedSnapshot.payload : null;
 }
 
 /**
@@ -474,8 +475,10 @@ export async function getLiveProviderSpeedMap(
   env: GatewayBindings,
   nowMs: number,
 ): Promise<ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null> {
-  expireWindow(nowMs);
-  if (cachedSpeedMap && nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
+  if (!canReadWindow(nowMs)) return null;
+  // Local updates keep the synchronous map warm but do not refresh cross-isolate evidence.
+  const loadedAtMs = env.GATEWAY_KV ? cachedSnapshot?.loadedAtMs : cachedSpeedMap?.loadedAtMs;
+  if (cachedSpeedMap && loadedAtMs !== undefined && nowMs - loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS) {
     return cachedSpeedMap.map.size > 0 ? cachedSpeedMap.map : null;
   }
   const payload = await loadRollingPayloadFromKv(env, nowMs);
@@ -494,7 +497,7 @@ export async function getLiveProviderSpeedMap(
 export function getWarmLiveProviderSpeedMapSync(
   nowMs: number,
 ): ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null {
-  expireWindow(nowMs);
+  if (!canReadWindow(nowMs)) return null;
   if (
     cachedSpeedMap &&
     nowMs - cachedSpeedMap.loadedAtMs < OBSERVATORY_READ_ISOLATE_TTL_MS * 4 &&
@@ -618,16 +621,8 @@ export function recordLiveProviderObservation(
         inWindow(existing.windowStartMs, nowMs);
       const lastGlobalWriteMs =
         isFresh && typeof existing.updatedAt === 'string' ? Date.parse(existing.updatedAt) : NaN;
-      const merged: LiveTelemetryStorePayload = isFresh
-        ? cloneRollingPayload(existing, new Date(nowMs).toISOString())
-        : {
-            version: 1,
-            updatedAt: new Date(nowMs).toISOString(),
-            windowStartMs: nowMs,
-            providers: {},
-            modelProviders: {},
-          };
-
+      const merged = cloneRollingPayload(isFresh ? existing : null,
+        new Date(nowMs).toISOString(), batch.startedAtMs ?? nowMs);
       appendBatch(merged, batch);
 
       // Best-effort cross-isolate debounce. Concurrent KV readers can observe the same old value.
@@ -640,7 +635,7 @@ export function recordLiveProviderObservation(
         await env.GATEWAY_KV!.put(KV_OBSERVATORY_TELEMETRY_KEY, JSON.stringify(merged), {
           expirationTtl: OBSERVATORY_KV_TTL_SECONDS,
         });
-        confirmed = cloneRollingPayload(merged, merged.updatedAt);
+        confirmed = cloneRollingPayload(merged, merged.updatedAt, merged.windowStartMs);
         inFlight = null;
       } else {
         lastFlushMs = lastGlobalWriteMs;

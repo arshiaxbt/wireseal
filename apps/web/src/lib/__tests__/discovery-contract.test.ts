@@ -17,6 +17,7 @@ import { GET as auth } from '@/app/auth.md/route';
 import { GET as pricing } from '@/app/pricing.md/route';
 import { GET as skill } from '@/app/SKILL.md/route';
 import { GET as concise } from '@/app/llms.txt/route';
+import { GET as developerIndex } from '@/app/developers/llms.txt/route';
 import { GET as full } from '@/app/llms-full.txt/route';
 import { GET as openapi } from '@/app/openapi.json/route';
 import { MCP_OAUTH_SCOPES } from '@/lib/mcp-oauth';
@@ -61,6 +62,27 @@ describe('Public discovery contracts', () => {
       expect(markdown).toContain(`${MAX_ACTIVE_KEYS_PER_USER} active keys`);
       expect(markdown).toContain(`${MAX_KEYS_MINTED_PER_HOUR} new keys per hour`);
       expect(markdown).toContain('X OAuth');
+    }
+  });
+
+  it('distinguishes the publication observation from the signed checkpoint on public surfaces', async () => {
+    const path = '/v1/transparency/publication';
+    const spec = await (await openapi()).json();
+    expect(spec.paths[path]?.get.security).toEqual([]);
+    for (const code of [200, 503]) {
+      expect(spec.paths[path].get.responses[code].content['application/json'].schema.$ref)
+        .toBe('#/components/schemas/TransparencyPublicationResponse');
+    }
+    const schemas = spec.components.schemas;
+    expect(schemas.TransparencyPublicationResponse.properties.status.enum)
+      .toEqual(['current', 'pending', 'overdue', 'stale', 'unknown']);
+    expect(schemas.TransparencyCheckpointResponse.required)
+      .toEqual(['origin', 'treeSize', 'rootHashBase64', 'note', 'updatedAt']);
+    for (const [label, get] of Object.entries({ ard, aiCatalog, auth, skill, concise, full, developerIndex })) {
+      expect((await (await get()).text()).includes(path), label).toBe(true);
+    }
+    for (const route of ['/verify', '/status', '/observatory']) {
+      expect(renderRouteMarkdown(route).markdown).toContain(path);
     }
   });
 

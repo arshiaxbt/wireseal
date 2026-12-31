@@ -61,15 +61,19 @@ import {
   type LiveModelAvailability,
 } from '@/lib/live-availability';
 import { WIRESEAL_HEADERS } from '@wireseal/shared/header-constants';
-import type { WiresealReceipt } from '@wireseal/shared/headers';
+import { inspectActivation, type ActivationProof } from '@/lib/activation-proof';
+import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
+import { mediaActivationTest } from '@/lib/activation-media';
+import { activationRecovery } from '@/lib/activation-recovery';
 import { parseGatewayTestReply } from '@/lib/gateway-test';
+import { resolveConnectTarget, type ConnectTarget } from '@/lib/connect-target';
 import { useWireseal } from './app-providers';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { useI18n } from '@/lib/i18n/context';
 import { formatMessage } from '@/lib/i18n';
 import { CopyButton } from './copy-button';
 import { HighlightedCode } from './code-highlight';
-import { WiresealLogo } from './wireseal-logo';
+import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { buildOpenCodeConfig } from '@/lib/opencode-config';
 import { localizePath } from '@/lib/i18n/routing';
 import { WorkspaceHeaderStrip, StripActionLabel } from './workspace-header-strip';
@@ -88,43 +92,6 @@ import {
   formatProviderShort,
   getModelDirectOAuthStart,
 } from '@/lib/catalog-utils';
-
-type ConnectTarget =
-  | 'ts-sdk'
-  | 'ai-sdk'
-  | 'py-sdk'
-  | 'python'
-  | 'javascript'
-  | 'curl'
-  | 'cli'
-  | 'cursor'
-  | 'claude'
-  | 'codex'
-  | 'opencode'
-  | 'windsurf'
-  | 'zed'
-  | 'continue'
-  | 'aider'
-  | 'goose'
-  | 'crush'
-  | 'cherrystudio'
-  | 'cline'
-  | 'roocode'
-  | 'kilo'
-  | 'openwebui'
-  | 'n8n'
-  | 'pi'
-  | 'openclaw'
-  | 'qwencode'
-  | 'nanobot'
-  | 'factorydroid'
-  | 'raycast'
-  | 'lobechat'
-  | 'sillytavern'
-  | 'anythingllm'
-  | 'mastra'
-  | 'openai-agents'
-  | 'claude-agent';
 
 type SdkShowcaseTab = 'ts-sdk' | 'ai-sdk' | 'py-sdk';
 
@@ -290,28 +257,6 @@ const STUDIO_SDKS = appsFor(SDK_IDS);
 const MORE_TARGETS = ALL_TARGETS.filter(
   (app) => !APP_IDS.includes(app.id) && !SDK_IDS.includes(app.id),
 );
-const TARGET_ALIASES = new Map<string, ConnectTarget>([
-  ['claude-code', 'claude'],
-  ['claudecode', 'claude'],
-  ['codex-cli', 'codex'],
-  ['roo-code', 'roocode'],
-  ['roo', 'roocode'],
-  ['open-code', 'opencode'],
-  ['typescript', 'ts-sdk'],
-  ['vercel-ai', 'ai-sdk'],
-  ['python-sdk', 'py-sdk'],
-]);
-
-function resolveConnectTarget(params: URLSearchParams): ConnectTarget | null {
-  for (const key of ['client', 'target']) {
-    const raw = params.get(key)?.trim().toLowerCase();
-    if (!raw) continue;
-    const target = TARGET_ALIASES.get(raw) ?? ALL_TARGETS.find((app) => app.id === raw)?.id;
-    if (target) return target;
-  }
-  return null;
-}
-
 function updateStudioUrl(edit: (params: URLSearchParams) => void, push = false) {
   const url = new URL(window.location.href);
   edit(url.searchParams);
@@ -1796,7 +1741,9 @@ interface DirectTestResult {
   readonly httpStatus: number;
   readonly durationMs: number;
   readonly replyText?: string;
+  readonly lookupId?: string | null;
   readonly errorText?: string;
+  readonly needsProvider?: boolean;
   readonly headers: {
     readonly receiptId: string | null;
     readonly signature: string | null;
@@ -1816,33 +1763,7 @@ interface DirectTestResult {
     readonly webSearch: string | null;
     readonly structuredOutput: string | null;
   };
-  readonly verifiedReceipt?: {
-    readonly receipt: WiresealReceipt;
-    readonly webCryptoMs: number;
-  };
-}
-
-async function readTestReceipt(apiBase: string, id: string, signal: AbortSignal) {
-  const encoded = encodeURIComponent(id);
-  for (const url of [`${apiBase}/v1/receipts/${encoded}`, `/api/receipts/${encoded}`]) {
-    signal.throwIfAborted();
-    const timer = new AbortController();
-    const stop = () => timer.abort();
-    const timeout = setTimeout(stop, 3_000);
-    signal.addEventListener('abort', stop, { once: true });
-    try {
-      const res = await fetch(url, { redirect: 'manual', signal: timer.signal });
-      if (!res.ok) continue;
-      const receipt = (await res.json()) as WiresealReceipt;
-      if (receipt) return receipt;
-    } catch {
-      // Persistence can lag. Try the portal lookup before leaving the reply unverified.
-    } finally {
-      clearTimeout(timeout);
-      signal.removeEventListener('abort', stop);
-    }
-  }
-  return null;
+  readonly proof?: ActivationProof;
 }
 
 // The outer provider can restore a local preference while this Suspense boundary is hydrating.
@@ -1951,6 +1872,8 @@ export function ConnectGuide() {
           }
         }
       }
+      // A stale deep link must not opt the user into a different route.
+      return '';
     }
     const neverStopAlias = directory.aliases.find((a) => a.id === 'wireseal/never-stop');
     return neverStopAlias?.id ?? directory.models[0]?.model.id ?? 'google/gemini-helium';
@@ -1998,7 +1921,7 @@ export function ConnectGuide() {
     const suffixes = modifiers.filter((mod) =>
       !(mod === ':online' && strict) && !(mod === ':never-stop' && model === 'wireseal/never-stop'),
     );
-    params.set('model', model + suffixes.join(''));
+    params.set('model', (model || initialModelParam) + suffixes.join(''));
     if (strict) params.set('zdr', '1');
     else params.delete('zdr');
   }
@@ -2110,6 +2033,7 @@ export function ConnectGuide() {
   const [testPrompt, setTestPrompt] = React.useState(DEFAULT_TEST_PROMPT);
   const [testingCall, setTestingCall] = React.useState(false);
   const [testResult, setTestResult] = React.useState<DirectTestResult | null>(null);
+  const checkedReceipt = testResult?.proof?.state === 'verified' ? testResult.proof.receipt : null;
   const testController = React.useRef<AbortController | null>(null);
   const [viewOwner, setViewOwner] = React.useState(sessionPending ? undefined : signedInUserId);
   if (!sessionPending && viewOwner !== signedInUserId) {
@@ -2120,8 +2044,6 @@ export function ConnectGuide() {
       setStatelessProviderKey('');
       setTestPrompt(DEFAULT_TEST_PROMPT);
       setHeadersOpen(false);
-      setTestResult(null);
-      setTestingCall(false);
     }
   }
 
@@ -2342,7 +2264,8 @@ export function ConnectGuide() {
   const primaryProviderId = directOAuth?.provider ?? eligibleRoutes[0]?.provider ?? null;
 
   const effectiveModifiers = zdrEnforcedInSnippet ? [':zdr' as const, ...activeModifiers] : activeModifiers;
-  const effectiveModelId = `${selectedModelId}${effectiveModifiers.join('')}`;
+  const effectiveModelId = selectedModelId && `${selectedModelId}${effectiveModifiers.join('')}`;
+  const mediaTest = selectedMediaModel && mediaActivationTest(effectiveModelId, zdrEnforcedInSnippet, t.extras.connect.mediaTest);
   const snippetOptions = {
     modelId: effectiveModelId,
     baseModelId: selectedModelId,
@@ -2353,7 +2276,7 @@ export function ConnectGuide() {
     modifiers: effectiveModifiers,
     apiKey: snippetApiKey,
   };
-  const snippet = target ? buildCodeSnippet({ ...snippetOptions, target }) : '';
+  const snippet = target && selectedModelId ? buildCodeSnippet({ ...snippetOptions, target }) : '';
   const isSdkTarget = target === 'ts-sdk' || target === 'ai-sdk' || target === 'py-sdk';
   const usesCoreSdkFallback = target === 'ai-sdk' && snippet.includes('from "@wireseal/sdk"');
   const effectiveInstallCmd = usesCoreSdkFallback
@@ -2366,37 +2289,49 @@ export function ConnectGuide() {
         ? '@wireseal/sdk'
         : (activeTargetDef?.hint ?? '');
 
-  const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}`;
+  const modelQuery = `model=${encodeURIComponent(effectiveModelId)}${zdrEnforcedInSnippet ? '&zdr=1' : ''}${target ? `&client=${target}` : ''}`;
   const keysHandoffHref = `/keys?${primaryProviderId ? `provider=${encodeURIComponent(primaryProviderId)}&` : ''}${modelQuery}`;
 
   function openSelectedKeyModal() {
+    if (!selectedModelId) {
+      setPickerOpen(true);
+      return;
+    }
     openKeyModal(selectedEntry?.model.id ?? selectedMediaModel?.id ?? selectedAlias?.targetModelId, {
       requireZdr: zdrEnforcedInSnippet,
+      requestedModelId: effectiveModelId,
+      ...(target ? { client: target } : {}),
     });
   }
 
-  const testKey = `${apiBase}|${effectiveModelId}|${panel ?? ''}|${statelessProviderKey}|${testPrompt}|${userApiKey}`;
-  const [prevTestKey, setPrevTestKey] = React.useState(testKey);
-  if (prevTestKey !== testKey) {
-    setPrevTestKey(testKey);
+  const testContext = React.useMemo(
+    () => ({ apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner }),
+    [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner],
+  );
+  const [previousTest, setPreviousTest] = React.useState(testContext);
+  if (previousTest !== testContext) {
+    setPreviousTest(testContext);
     setTestResult(null);
     setTestingCall(false);
   }
-  React.useLayoutEffect(() => {
-    return () => {
-      testController.current?.abort();
-      testController.current = null;
-    };
-  }, [apiBase, effectiveModelId, panel, statelessProviderKey, testPrompt, userApiKey, viewOwner]);
+  React.useLayoutEffect(() => () => {
+    testController.current?.abort();
+    testController.current = null;
+  }, [testContext]);
+
+  function cancelDirectTest() {
+    testController.current?.abort();
+    testController.current = null;
+    setTestingCall(false);
+  }
 
   async function handleRunDirectGatewayTest(event: React.FormEvent) {
     event.preventDefault();
     const trimmedKey = userApiKey.trim();
-    if (!trimmedKey || providerKeyMistake || testController.current) return;
+    if (!selectedModelId || !trimmedKey || providerKeyMistake || testController.current) return;
 
     const controller = new AbortController();
     testController.current = controller;
-    const deadline = setTimeout(() => controller.abort(), 55_000);
     setTestingCall(true);
     setTestResult(null);
     const started = performance.now();
@@ -2414,27 +2349,18 @@ export function ConnectGuide() {
         reqHeaders[WIRESEAL_HEADERS.PROVIDER_KEY] = statelessProviderKey.trim();
       }
 
-      const smokeModelId = selectedMediaModel
-        ? zdrEnforcedInSnippet
-          ? 'wireseal/never-stop:zdr'
-          : 'wireseal/never-stop'
-        : effectiveModelId;
-
+      const smokeModelId = mediaTest?.testModel ?? effectiveModelId;
       const requestBody = JSON.stringify({
         model: smokeModelId,
         messages: [{ role: 'user', content: testPrompt.trim() || 'Hello' }],
         max_tokens: 256,
         stream: false,
       });
-      const res = await fetch(`${apiBase}/v1/chat/completions`, {
-        method: 'POST',
-        headers: reqHeaders,
-        body: requestBody,
-        redirect: 'manual',
-        signal: controller.signal,
-      });
-
-      const responseBody = await res.text();
+      const { response: res, rawResponseBody: responseBody } = await fetchBoundedText(
+        fetch, `${apiBase}/v1/chat/completions`,
+        { method: 'POST', headers: reqHeaders, body: requestBody, signal: controller.signal },
+        { timeoutMs: 55_000, maxBytes: 512 * 1024, readErrorBody: true },
+      );
       if (testController.current !== controller) return;
       controller.signal.throwIfAborted();
       const durationMs = Math.round(performance.now() - started);
@@ -2464,66 +2390,47 @@ export function ConnectGuide() {
       } catch {
         parsed = null;
       }
-      const reply = parseGatewayTestReply(parsed);
+      const reply = parseGatewayTestReply(parsed, res.headers);
       const missingZdr = zdrEnforcedInSnippet && wireHeaders.zdrEnforced !== 'true';
       if (!res.ok || !reply.content || missingZdr) {
-        const errorText = reply.error?.message ?? (!res.ok
-          ? formatMessage(t.proofDrawer.liveFailed, { status: res.status })
-          : missingZdr ? t.extras.connect.missingZdr : t.extras.connect.unusableReply);
-        setTestResult({ ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders });
+        const recovery = activationRecovery(t.extras, res, reply.error?.code, reply.error?.retryAfter);
+        const errorText = recovery?.message
+          ?? (res.ok && missingZdr ? t.extras.connect.missingZdr : undefined)
+          ?? reply.error?.message
+          ?? (res.ok ? t.extras.connect.unusableReply : formatMessage(t.proofDrawer.liveFailed, { status: res.status }));
+        setTestResult({
+          ok: false, httpStatus: res.status, durationMs, errorText, headers: wireHeaders,
+          needsProvider: recovery?.needsProvider,
+        });
         return;
       }
 
-      let verifiedReceipt: DirectTestResult['verifiedReceipt'];
-      let errorText: string | undefined;
-      if (wireHeaders.receiptId) {
-        const receipt = await readTestReceipt(apiBase, wireHeaders.receiptId, controller.signal);
-        if (receipt) {
-          const { verifyGatewayExchangeInBrowser } = await import('@/lib/verify-client');
-          const check = await verifyGatewayExchangeInBrowser(receipt, directory.jwks, {
-            receiptId: wireHeaders.receiptId,
-            signature: wireHeaders.signature,
-            requestBody,
-            responseBody,
-            requireZdr: zdrEnforcedInSnippet,
-          });
-          if (check.ok) {
-            verifiedReceipt = { receipt, webCryptoMs: check.durationMs };
-          } else {
-            switch (check.code) {
-              case 'missingZdr':
-                errorText = t.extras.connect.missingZdr;
-                break;
-              case 'invalidReceipt':
-              case 'invalidSignature':
-              case 'missingJwk':
-                errorText = t.proofDrawer[check.code];
-                break;
-              default:
-                errorText = t.extras.connect.receiptMismatch;
-            }
-          }
-        }
-      }
-
-      if (testController.current !== controller) return;
-      controller.signal.throwIfAborted();
-      setTestResult({
-        ok: !errorText,
-        httpStatus: res.status,
-        durationMs,
-        replyText: reply.content,
-        errorText,
-        headers: wireHeaders,
-        verifiedReceipt,
-      });
-    } catch {
+      const received = {
+        ok: true, httpStatus: res.status, durationMs, replyText: reply.content, headers: wireHeaders,
+        lookupId: reply.lookupId,
+      };
+      setTestResult(received);
+      if (!reply.lookupId) return;
+      const proof = await inspectActivation({
+        receiptId: reply.lookupId,
+        signature: wireHeaders.signature,
+        modelRequested: smokeModelId,
+        modelRequestedHeader: wireHeaders.modelRequested,
+        modelServed: wireHeaders.modelServed,
+        upstreamProvider: wireHeaders.upstreamProvider,
+        requestBody,
+        responseBody,
+        requireZdr: zdrEnforcedInSnippet || wireHeaders.zdrEnforced === 'true',
+      }, directory.jwks, apiBase, controller.signal);
+      if (testController.current !== controller || controller.signal.aborted) return;
+      setTestResult({ ...received, ok: proof.state !== 'failed', proof });
+    } catch (error) {
       if (testController.current !== controller) return;
       setTestResult({
         ok: false,
         httpStatus: 0,
         durationMs: Math.round(performance.now() - started),
-        errorText: controller.signal.aborted ? t.extras.connect.testTimeout : copy.networkError,
+        errorText: error instanceof Error && error.name === 'TimeoutError' ? t.extras.connect.testTimeout : copy.networkError,
         headers: {
           receiptId: null,
           signature: null,
@@ -2545,7 +2452,6 @@ export function ConnectGuide() {
         },
       });
     } finally {
-      clearTimeout(deadline);
       if (testController.current === controller) {
         testController.current = null;
         setTestingCall(false);
@@ -2584,6 +2490,9 @@ export function ConnectGuide() {
     </motion.button>
   );
 
+  const missingModel = !selectedModelId && (
+    <p role="alert" className="text-xs text-degraded">{t.extras.recovery.unknownModel}</p>
+  );
   const pickerButton = (
     <button
       type="button"
@@ -2594,7 +2503,7 @@ export function ConnectGuide() {
     >
       <span className="shrink-0 text-muted-foreground">{copy.modelLabel}</span>
       <bdi dir="ltr" className="truncate font-mono">
-        {effectiveModelId}
+        {effectiveModelId || rawModelParam}
       </bdi>
       <ChevronDown
         className={cn(
@@ -3047,7 +2956,7 @@ export function ConnectGuide() {
   const codeProps = { secret: lastMintedKey, zdrOnly: zdrEnforcedInSnippet };
   const editorFields = target === 'cursor' || target === 'cline' || target === 'roocode';
   const glide = target !== null && flight === target && !reduceMotion;
-  const setup = target && activeTargetDef && (
+  const setup = target && activeTargetDef && selectedModelId && (
     <>
       {picker}
       {modelState}
@@ -3220,7 +3129,8 @@ export function ConnectGuide() {
             type="button"
             onClick={openSelectedKeyModal}
             title={t.home.getApiKey}
-            className={workspaceAction}
+            disabled={!selectedModelId}
+            className={cn(workspaceAction, 'disabled:cursor-not-allowed disabled:opacity-45')}
           >
             <KeyRound className="hidden size-3.5 shrink-0 sm:block" />
             <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
@@ -3230,6 +3140,7 @@ export function ConnectGuide() {
           <BaseUrlPill label={copy.baseUrlLabel} value={`${apiBase}/v1`} />
           <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
         </div>
+        {!target && missingModel}
 
         <div className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground focus-within:border-border-strong">
           <Search className="size-4 shrink-0" />
@@ -3314,7 +3225,7 @@ export function ConnectGuide() {
               {moreOpen ? (
                 <div className="grid grid-cols-2 gap-3">{MORE_TARGETS.map(tile)}</div>
               ) : (
-                setup
+                setup || <>{picker}{missingModel}</>
               )}
             </SetupSheet>
           )}
@@ -3365,7 +3276,7 @@ export function ConnectGuide() {
                           {modelState}
                           {routing}
                           <form onSubmit={handleRunDirectGatewayTest} className="space-y-4 pt-5">
-                            {selectedMediaModel && (
+                            {mediaTest && (
                               <div
                                 data-connect-nonchat-smoke-note="true"
                                 className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-secondary-foreground"
@@ -3373,11 +3284,7 @@ export function ConnectGuide() {
                                 <strong className="font-semibold text-foreground">
                                   {t.extras.connect.smokeTestLabel}
                                 </strong>{' '}
-                                {formatMessage(t.extras.connect.mediaTest, {
-                                  model: `\u2066${selectedMediaModel.id}\u2069`,
-                                  endpoint: `\u2066POST ${selectedMediaModel.endpoint}\u2069`,
-                                  testModel: zdrEnforcedInSnippet ? 'wireseal/never-stop:zdr' : 'wireseal/never-stop',
-                                })}
+                                {mediaTest.note}
                               </div>
                             )}
                             <div className="grid gap-5 sm:grid-cols-2">
@@ -3426,86 +3333,63 @@ export function ConnectGuide() {
                               />
                               <button
                                 type="submit"
-                                disabled={testingCall || providerKeyMistake || !userApiKey.trim()}
+                                disabled={!selectedModelId || testingCall || providerKeyMistake || !userApiKey.trim()}
                                 className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-45 instrument-press"
                               >
-                                {testingCall ? (
-                                  <Loader2 className="size-3.5 animate-spin" />
+                                {testingCall && !testResult ? (
+                                  <Loader2 className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
                                 ) : (
                                   <Play className="size-3.5" />
                                 )}
-                                {testingCall ? t.connect.callingGateway : t.connect.runDirectCall}
+                                {testingCall && !testResult ? t.connect.callingGateway : t.connect.runDirectCall}
                               </button>
+                              {testingCall && !testResult && <ActivationWait onCancel={cancelDirectTest} />}
                             </div>
 
-                            <AnimatePresence initial={false}>
                               {testResult && (
-                                <motion.div
-                                  key="connect-test-result"
-                                  initial={
-                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                  }
-                                  animate={
-                                    reduceMotion
-                                      ? { opacity: 1, transition: { duration: 0.1 } }
-                                      : {
-                                          height: 'auto',
-                                          opacity: 1,
-                                          transition: { duration: 0.22, ease: EASE_OUT },
-                                        }
-                                  }
-                                  exit={
-                                    reduceMotion
-                                      ? { opacity: 0, transition: { duration: 0.08 } }
-                                      : {
-                                          height: 0,
-                                          opacity: 0,
-                                          transition: { duration: 0.16, ease: EASE_OUT },
-                                        }
-                                  }
-                                  className="overflow-hidden"
-                                >
+                                <div className="panel-enter min-w-0">
                                   <div className="space-y-3 border-t border-dashed border-border pt-4 text-xs">
-                                    <div role="status" className="flex flex-wrap items-center justify-between gap-2">
-                                      <div className="flex items-center gap-2.5">
-                                        <span
-                                          dir="ltr"
-                                          className={cn(
-                                            'font-mono font-semibold',
-                                            testResult.ok ? 'text-verified' : 'text-failed',
-                                          )}
-                                        >
-                                          {testResult.httpStatus
-                                            ? `HTTP ${testResult.httpStatus}`
-                                            : copy.networkError}
-                                        </span>
-                                        <span
-                                          dir="ltr"
-                                          className="font-mono text-[11px] text-muted-foreground tabular-nums"
-                                        >
-                                          {testResult.durationMs}ms
-                                        </span>
-                                      </div>
-
-                                      {testResult.verifiedReceipt ? (
-                                        <span dir="ltr" className="inline-flex items-center gap-1 font-mono text-[11px] text-verified">
-                                          <WiresealLogo size={24} verifiedPulse />
-                                          {copy.verifiedLabel} ({testResult.verifiedReceipt.webCryptoMs}ms)
-                                        </span>
-                                      ) : testResult.ok && testResult.headers.receiptId ? (
-                                        <span className="text-degraded">{t.workspace.lookupError}</span>
-                                      ) : null}
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                      {testResult.replyText && (
+                                        <ActivationEvidence
+                                          latencyMs={testResult.durationMs}
+                                          receiptId={testResult.lookupId}
+                                          proof={testResult.proof}
+                                          jwks={directory.jwks}
+                                          apiBaseUrl={apiBase}
+                                        />
+                                      )}
+                                      <span
+                                        dir="ltr"
+                                        className={cn(
+                                          'font-mono text-[11px] tabular-nums',
+                                          testResult.ok ? 'text-verified' : 'text-failed',
+                                        )}
+                                      >
+                                        {testResult.httpStatus ? `HTTP ${testResult.httpStatus}` : copy.networkError}
+                                      </span>
                                     </div>
 
                                     {testResult.replyText && (
-                                      <div className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground">
+                                      <div data-clarity-mask="true" className="rounded-lg border border-border bg-inset p-3.5 font-mono text-xs text-foreground [overflow-wrap:anywhere]">
                                         {testResult.replyText}
                                       </div>
                                     )}
 
                                     {testResult.errorText && (
                                       <div role="alert" className="border-s-2 border-failed ps-3 text-xs text-failed">
-                                        {testResult.errorText}
+                                        <span>{testResult.errorText}</span>
+                                        {testResult.needsProvider && (
+                                          <Link
+                                            href={localizePath(`${keysHandoffHref}&tab=sources`, locale)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            prefetch={false}
+                                            className="ms-2 font-medium text-foreground underline underline-offset-4"
+                                          >
+                                            {t.status.connectInKeys}
+                                          </Link>
+                                        )}
                                       </div>
                                     )}
 
@@ -3650,25 +3534,35 @@ export function ConnectGuide() {
                                       </AnimatePresence>
                                     </div>
 
-                                    {testResult.verifiedReceipt?.receipt && (
+                                    {checkedReceipt ? (
                                       <button
                                         type="button"
                                         onClick={() =>
                                           openProofForModel(
-                                            testResult.verifiedReceipt!.receipt.modelServed,
-                                            testResult.verifiedReceipt!.receipt,
+                                            checkedReceipt.modelServed,
+                                            checkedReceipt,
+                                            checkedReceipt.receiptId,
                                           )
                                         }
                                         className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-verified hover:underline underline-offset-4 instrument-press"
                                       >
                                         <ShieldCheck className="size-3.5" />
-                                        {t.connect.inspectReceiptDrawer}
+                                        {t.extras.activation.inspect}
                                       </button>
-                                    )}
+                                    ) : testResult.ok && testResult.proof && testResult.lookupId ? (
+                                      <Link
+                                        href={localizePath(`/verify?receipt=${encodeURIComponent(testResult.lookupId)}`, locale)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        prefetch={false}
+                                        className="text-xs font-medium text-foreground hover:underline underline-offset-4"
+                                      >
+                                        {t.extras.activation.inspect}
+                                      </Link>
+                                    ) : null}
                                   </div>
-                                </motion.div>
+                                </div>
                               )}
-                            </AnimatePresence>
                           </form>
                         </div>
                       )}

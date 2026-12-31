@@ -22,7 +22,7 @@ import {
   type GenAiOperationName,
   type ObservabilityEventType,
 } from './observability-broadcast.js';
-import { hasUsefulOpenAiDelta, sseFields } from './openai-sse.js';
+import { cancelSseReader, hasUsefulOpenAiDelta, sseFields } from './openai-sse.js';
 import type { AuthenticatedPrincipal } from './auth.js';
 import { releaseQuotaLease, type QuotaRateLimitInfo, type ReleaseQuotaInput } from './quota-do.js';
 import type { RoutedExecutionResult } from './router.js';
@@ -198,6 +198,7 @@ export interface StreamTrailerReceiptContext {
 /**
  * Strips the Wireseal SSE receipt comment trailer line (`: wireseal-receipt {...}\n\n`)
  * so verifiers can reproduce the exact SHA-256 response digest over emitted SSE bytes.
+ * @internal Receipt replay helper for stream fixtures.
  */
 export function stripWiresealReceiptTrailer(sseText: string): string {
   return sseText.replace(/: wireseal-receipt \{[^\n]*\}\r?\n\r?\n/g, '');
@@ -435,17 +436,18 @@ export function createReceiptHashingStream(options: {
     onAbort = undefined;
   }
 
+  function cancelReader(reason?: unknown): void {
+    const active = reader;
+    reader = null;
+    if (active) cancelSseReader(active, reason);
+  }
+
   function cancelSource(reason?: unknown): void {
     if (settled) return;
     cancelled = true;
     finished = true;
     settleTelemetry(true);
-    const active = reader;
-    reader = null;
-    if (active) {
-      void active.cancel(reason).catch(() => {});
-      active.releaseLock();
-    }
+    cancelReader(reason);
   }
 
   function hashBytes(text: string): Uint8Array {
@@ -541,9 +543,7 @@ export function createReceiptHashingStream(options: {
             if (cancelled) return;
             if (finished) {
               settleTelemetry();
-              void reader.cancel().catch(() => {});
-              reader.releaseLock();
-              reader = null;
+              cancelReader();
               controller.close();
             }
             return;
@@ -551,14 +551,7 @@ export function createReceiptHashingStream(options: {
         }
       } catch (err) {
         finished = true;
-        const activeReader = reader;
-        reader = null;
-        try {
-          void activeReader?.cancel(err).catch(() => {});
-          activeReader?.releaseLock();
-        } catch {
-          // ignore
-        }
+        cancelReader(err);
         if (cancelled) {
           settleTelemetry(true);
         } else {

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ALL_MODELS } from '@wireseal/shared/models';
+import {
+  exportPublicJwk, generateEd25519KeyPair, generateReceiptId, sha256Hex, signReceipt,
+} from '@wireseal/shared/crypto/receipt';
+import { ALL_MODELS, PROVIDER_METADATA } from '@wireseal/shared/models';
 import { expect, test, type Page } from '@playwright/test';
 
 test('the first fold keeps the scroll cue between the hero actions and chapter two', async ({
@@ -81,7 +84,7 @@ for (const path of ['/models', '/fa/models']) {
   });
 }
 
-async function openKeyConsole(page: Page) {
+async function mockKeyAccount(page: Page) {
   await page.route('**/api/auth/get-session*', (r) =>
     r.fulfill({
       json: {
@@ -104,6 +107,96 @@ async function openKeyConsole(page: Page) {
     }),
   );
   await page.route('**/api/credentials', (r) => r.fulfill({ json: { credentials: [] } }));
+}
+
+async function mockActivationReceipt(page: Page) {
+  const model = 'wireseal/auto-code:zdr:redact';
+  const pair = await generateEd25519KeyPair();
+  const jwk = await exportPublicJwk(pair.publicKey, 'preview');
+  const receipt = await signReceipt({
+    version: '1', receiptId: generateReceiptId(), issuedAt: new Date().toISOString(), keyId: jwk.kid,
+    modelRequested: model, modelServed: 'qwen/qwen3.8-27b', upstreamProvider: 'groq',
+    upstreamRequestId: null, proofTier: 'T3-Attested', quotaSource: 'byok', stream: false,
+    requestSha256: await sha256Hex('request'), responseSha256: await sha256Hex('response'),
+    promptTokens: 1, completionTokens: 2, latencyMs: 125, ttftMs: 40, zdrEnforced: true, privacyPolicy: 'zdr',
+  }, pair.privateKey);
+  await page.route('**/api/jwks', r => r.fulfill({ json: { keys: [jwk] } }));
+  return { receipt, model };
+}
+
+test('inspect proof reserves the receipt space without moving the model filters', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 900 });
+  const { receipt } = await mockActivationReceipt(page);
+  const loaded = Promise.withResolvers<void>();
+  await page.route('**/api/receipts/' + receipt.receiptId, async route => {
+    await loaded.promise;
+    await route.fulfill({ json: receipt });
+  });
+  const filter = page.getByRole('button', { name: /^OpenRouter \(/ });
+  const offset = () => filter.evaluate(el => el.getBoundingClientRect().top + scrollY);
+  await page.goto('/verify?receipt=' + receipt.receiptId, { waitUntil: 'domcontentloaded' });
+  let before: number;
+  try {
+    await expect(page.locator('[role=status][aria-busy=true]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    before = await offset();
+  } finally {
+    loaded.resolve();
+  }
+  await expect(page.locator('[data-seal-closed=false] path[data-joined=true]')).toHaveCount(1);
+  expect(Math.abs((await offset()) - before)).toBeLessThan(20);
+});
+
+test('a slow first call keeps Cancel in place and returns to the chosen editor after a verified retry', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockKeyAccount(page);
+  const { receipt, model } = await mockActivationReceipt(page);
+  const slow = Promise.withResolvers<void>();
+  const calls: unknown[] = [];
+  await page.route('**/api/keys', async r => {
+    if (r.request().method() === 'GET') return r.fulfill({ json: { mode: 'neon', keys: [] } });
+    const { action, model, zdrOnly } = r.request().postDataJSON() as Record<string, unknown>;
+    if (action === 'auto_mint_first') return r.fulfill({ json: {
+      keys: [{ id: 'preview', name: 'Local', start: 'preview', requestCount: 0, createdAt: new Date().toISOString(), zdrOnly }],
+      autoMintedPlaintextKey: 'preview-' + crypto.randomUUID(),
+    } });
+    calls.push({ action, model, zdrOnly });
+    if (calls.length === 1) {
+      await slow.promise;
+      return r.fulfill({ status: 503, json: {} });
+    }
+    return r.fulfill({ json: { connected: true, ...receipt, receipt } });
+  });
+
+  await page.goto('/connect?client=cursor&model=' + encodeURIComponent(model));
+  await page.locator('dialog[open] a[href^="/keys?"]').first().click();
+  const run = page.getByRole('button', { name: 'Run my first request', exact: true });
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  const position = () => cancel.evaluate(el => {
+    const { x, y } = el.getBoundingClientRect();
+    return [Math.round(x + scrollX), Math.round(y + scrollY)];
+  });
+  await run.click();
+  try {
+    await expect(cancel).toBeVisible();
+    const before = await position();
+    await expect(page.locator('text=Waiting for a response')).toBeVisible();
+    expect(await position()).toEqual(before);
+    await cancel.click();
+  } finally {
+    slow.resolve();
+  }
+  await run.click();
+  await expect(page.locator('text=Receipt signature verified')).toBeVisible();
+  await expect(page.locator('text=Transparency pending')).toBeVisible();
+  expect(calls).toEqual(Array(2).fill({ action: 'ping', model, zdrOnly: true }));
+  await page.getByRole('link', { name: 'Open Connect' }).first().click();
+  await expect(page.locator('dialog[open]').getByRole('heading', { name: 'Cursor' })).toBeVisible();
+});
+
+async function openKeyConsole(page: Page) {
+  await mockKeyAccount(page);
   let reads = 0;
   await page.route('**/api/keys', (r) => {
     if (r.request().method() === 'PATCH')
@@ -206,10 +299,62 @@ test('Verify waits for the incident feed, handles failure and recovers on refres
   await expect(health.getByText(/0 swaps/)).toHaveCount(0);
   release();
   await expect(health).toHaveAttribute('data-incident-state', 'error');
+  const unknown = page.getByRole('img', { name: 'Unknown', exact: true });
+  await expect(unknown).toHaveCount(ALL_MODELS.length);
   await expect(health.getByText(/0 swaps/)).toHaveCount(0);
   await health.getByRole('button').click();
   await expect(health).toHaveAttribute('data-incident-state', 'ready');
   await expect(health.getByText(/0 swaps/)).toBeVisible();
+  await expect(unknown).toHaveCount(ALL_MODELS.length);
+});
+
+test('Verify labels availability only after loading a live directory', async ({ page }) => {
+  await page.route('**/api/models?**', route => route.fulfill({ json: liveDirectory() }));
+  await page.goto('/verify');
+  await expect(page.getByRole('img', { name: 'Online', exact: true })).toHaveCount(ALL_MODELS.length);
+});
+
+function liveDirectory() {
+  return {
+    source: 'gateway-live', generatedAt: new Date().toISOString(), offlineProviders: [],
+    models: ALL_MODELS.map(({ id }) => ({
+      id, liveAvailable: true, verificationState: 'catalog-live',
+    })),
+    incidents: [], incidentsLoaded: true,
+  };
+}
+
+test('Status finds providers by their free limits and separates observed from estimated speed', async ({ page }) => {
+  const snapshot = liveDirectory();
+  const provider = PROVIDER_METADATA.openrouter;
+  const matches = ALL_MODELS.filter(m => m.routes[0]?.provider === provider.id);
+  const models = snapshot.models.map(row => row.id === matches[0]?.id
+    ? { ...row, passive: { p50TtftMs: 125, p50TokPerSec: 17 } } : row);
+  await page.route('**/api/models?**', route => route.fulfill({ json: { ...snapshot, models } }));
+  await page.goto('/status');
+  const table = page.locator('tbody');
+  await expect(table.getByText('17 t/s', { exact: true })).toHaveCount(1);
+  await page.getByRole('textbox', { name: /Search models/ }).fill(provider.freeLimits);
+  await expect(page.locator('tbody tr')).toHaveCount(matches.length);
+  await expect(table.getByText('17 t/s', { exact: true })).toHaveCount(1);
+  await expect(table.getByText(/^≈\d+ t\/s$/)).toHaveCount(matches.length - 1);
+});
+
+test('Status shows unknown availability until a failed directory feed recovers', async ({ page }) => {
+  let restored = false;
+  await page.route('**/api/models?**', route => route.fulfill(restored
+    ? { json: liveDirectory() }
+    : { status: 503, json: {} }));
+  await page.goto('/status');
+  const retry = page.getByRole('button', { name: /^Live status unavailable.*Retry live availability check/ });
+  await expect(retry).toBeVisible();
+  const online = page.locator('tbody').getByText('Online', { exact: true });
+  await expect(online).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Online', exact: true })).toHaveAttribute('disabled', '');
+  restored = true;
+  await retry.click();
+  await expect(online).toHaveCount(ALL_MODELS.length);
+  await expect(retry).toHaveCount(0);
 });
 
 test('workspace hydration keeps the main content and footer stable', async ({ page }) => {
@@ -231,13 +376,7 @@ test('workspace hydration keeps the main content and footer stable', async ({ pa
     );
   await page.route('**/api/models?**', (route) =>
     route.fulfill({
-      json: {
-        source: 'gateway-live', generatedAt: new Date().toISOString(), offlineProviders: [],
-        models: ALL_MODELS.map(({ id }) => ({
-          id, liveAvailable: true, verificationState: 'catalog-live',
-        })),
-        incidents: [], incidentsLoaded: true,
-      },
+      json: liveDirectory(),
     }),
   );
   // A retry row must occupy the same space as the loading state.
@@ -327,6 +466,25 @@ test('cooldown controls escape the clipped HUD and stay on screen after resizing
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test('a stale model link keeps the editor and policies while the user picks a replacement', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/connect?client=cursor&model=retired%2Fexample%3Aredact%3Azdr');
+  const dialog = page.locator('dialog[open]');
+  const picker = page.locator('dialog[open] button[aria-haspopup="listbox"]');
+  const links = page.locator('dialog[open] a[href^="/keys?"]');
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  expect(await picker.textContent()).toContain('retired/example');
+  await expect(links).toHaveCount(0);
+  await picker.click();
+  await dialog.getByRole('option', { name: /wireseal\/auto-code\b/ }).first().click();
+  await expect(links.first()).toBeVisible();
+  expect(await picker.textContent()).toContain('wireseal/auto-code:zdr:redact');
+  const setup = new URL(await links.first().getAttribute('href') ?? '', 'https://wireseal.test').searchParams;
+  expect(setup.get('client')).toBe('cursor');
+  expect(setup.get('model')).toBe('wireseal/auto-code:zdr:redact');
+  expect(setup.get('zdr')).toBe('1');
 });
 
 test('More apps opens setup in the same sheet and returns to the gallery', async ({ page }) => {

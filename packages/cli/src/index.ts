@@ -33,7 +33,6 @@ import {
   runModels as _runModels,
   runClientDoctor as _runClientDoctor,
   formatClientDoctorResult as _formatClientDoctorResult,
-  isSupportedDoctorClient as _isSupportedDoctorClient,
   SUPPORTED_DOCTOR_CLIENTS as _SUPPORTED_DOCTOR_CLIENTS,
   runProbe as _runProbe,
   runReceiptVerification as _runReceiptVerification,
@@ -42,7 +41,7 @@ import {
   streamChatTurn as _streamChatTurn,
 } from 'wireseal-verify';
 import { completionUsage, generateCompletion } from './completion.js';
-import { formatDoctorResult, runDoctor } from './doctor.js';
+import { doctorConfiguration, formatDoctorResult, runDoctor } from './doctor.js';
 import type {
   AuditCommandOptions,
   AuditResult,
@@ -170,7 +169,7 @@ export const HEADER_WIRESEAL_WEB_CITATIONS: string = _HEADER_WIRESEAL_WEB_CITATI
 export { runDoctor };
 
 const doctorUsage = 'wireseal doctor [--api <url>] [--api-key <key> | --key <key>] [--json]';
-const doctorClientUsage = `wireseal doctor [--client <${_SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url <baseUrl>] [--live] [--json]`;
+const doctorClientUsage = `wireseal doctor [--client <${_SUPPORTED_DOCTOR_CLIENTS.join('|')}>] [--url <baseUrl>] [--live] [--json] [--report]`;
 
 export async function runCli(argv: readonly string[], io?: CliIo): Promise<number> {
   const { command, flags, positionals } = parseArgs(argv);
@@ -182,17 +181,13 @@ export async function runCli(argv: readonly string[], io?: CliIo): Promise<numbe
       stdout(`Usage:\n  ${doctorUsage}\n  ${doctorClientUsage}`);
       return 0;
     }
-    const clientRaw = getStringFlag(flags, 'client');
-    const liveFlag = getBooleanFlag(flags, 'live');
-    const urlFlag = getStringFlag(flags, 'url');
-    if (clientRaw !== undefined || liveFlag || urlFlag !== undefined) {
-      if (clientRaw !== undefined && !_isSupportedDoctorClient(clientRaw)) {
-        const stderr = io?.stderr ?? console.error;
-        stderr(
-          `Error: invalid --client "${clientRaw}". Supported: ${_SUPPORTED_DOCTOR_CLIENTS.join(', ')}`,
-        );
-        return 1;
-      }
+    if (flags.report !== undefined) {
+      return _runCli(argv, {
+        ...io, stdout, stderr: io?.stderr ?? console.error,
+        doctorConfiguration: (client, target) => doctorConfiguration(client, target, io),
+      });
+    }
+    if (flags.client !== undefined || flags.live !== undefined || flags.url !== undefined || positionals.length) {
       return _runCli(argv, io);
     }
     const api = flags.gateway ?? flags['base-url'] ?? flags['api-base'] ?? flags.api;

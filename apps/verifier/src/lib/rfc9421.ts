@@ -249,6 +249,7 @@ export async function signRfc9421Request(
 
 /**
  * Verifies RFC 9421 + Web Bot Auth Ed25519 HTTP Message Signature headers against a public key.
+ * @internal Verifier for request-signing interoperability fixtures.
  */
 export async function verifyRfc9421RequestSignature(
   options: VerifyRfc9421RequestOptions,

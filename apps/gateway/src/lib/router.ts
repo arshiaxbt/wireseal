@@ -74,6 +74,7 @@ import { hedgeDelayMs, raceFirstByte, type HedgeOutcome, type HopResponse } from
 import {
   getLiveProviderSpeedMap,
   getWarmLiveProviderSpeedMapSync,
+  inTelemetryWindow,
   recordLiveTelemetryFailure,
   type LiveProviderSpeedScore,
 } from './live-telemetry.js';
@@ -413,6 +414,8 @@ export interface RouteCandidate {
   readonly isFallbackModel: boolean;
   readonly healthState?: ModelHealthEntry['state'];
   readonly estimatedTtftMs?: number;
+  /** A synthetic check times the whole response, never a streamed first token. */
+  readonly probeLatencyMs?: number;
   /** Initial cooldown for a key admitted conditionally on a micro-queue wait. */
   readonly queuedCooldown?: CooldownRecord;
 }
@@ -444,6 +447,7 @@ export interface NormalizedModelStatusEntry {
   readonly isQuarantined: boolean;
   readonly quarantinedProviders: readonly string[];
   readonly liveAvailable: boolean | null;
+  readonly timingAtMs: number | null;
   readonly v3Record?: ModelStatusRecord;
   readonly legacySnapshot?: ModelStatusSnapshot;
 }
@@ -474,10 +478,12 @@ interface SessionAffinityEntry {
 
 const sessionAffinityMap = new Map<string, SessionAffinityEntry>();
 
+/** @internal */
 export function resetSessionAffinityCacheForTests(): void {
   sessionAffinityMap.clear();
 }
 
+/** @internal */
 export function resetModelStatusCacheForTests(): void {
   modelStatusIsolateCache.clear();
   sessionAffinityMap.clear();
@@ -764,6 +770,7 @@ export async function loadUnifiedModelStatusSnapshot(
     if (ms !== null && (newestEntryTimestampMs === null || ms > newestEntryTimestampMs)) {
       newestEntryTimestampMs = ms;
     }
+    return ms;
   };
 
   for (const item of extractKvStatusItems(raw)) {
@@ -772,7 +779,7 @@ export async function loadUnifiedModelStatusSnapshot(
     const v3 = ModelStatusRecordSchema.safeParse(item);
     if (v3.success) {
       considerTimestamp(v3.data.latestReceiptAt);
-      considerTimestamp(v3.data.passive.lastObservedAt);
+      const timingAtMs = considerTimestamp(v3.data.passive.lastObservedAt);
       considerTimestamp(v3.data.quantization?.updatedAt);
       result.set(v3.data.modelId, {
         modelId: v3.data.modelId,
@@ -780,6 +787,7 @@ export async function loadUnifiedModelStatusSnapshot(
         isQuarantined: v3.data.trustScore?.status === 'quarantined',
         quarantinedProviders: [],
         liveAvailable: v3.data.liveAvailable && v3.data.verificationState !== 'offline',
+        timingAtMs,
         v3Record: v3.data,
       });
       continue;
@@ -787,13 +795,14 @@ export async function loadUnifiedModelStatusSnapshot(
 
     const legacy = ModelStatusSnapshotSchema.safeParse(item);
     if (legacy.success) {
-      considerTimestamp(legacy.data.lastProbedAt);
+      const timingAtMs = considerTimestamp(legacy.data.lastProbedAt);
       result.set(legacy.data.modelId, {
         modelId: legacy.data.modelId,
         proofTier: legacy.data.proofTier,
         isQuarantined: legacy.data.status === 'quarantined',
         quarantinedProviders: legacy.data.quarantinedProviders,
         liveAvailable: null,
+        timingAtMs,
         legacySnapshot: legacy.data,
       });
     }
@@ -1103,18 +1112,18 @@ export function getEffectiveProviderSpeedScore(
     // never outrank verified high-throughput providers.
     return 1000 + staticRank * 20;
   }
-  if (live && live.observedCalls >= 3) {
-    return live.compositeRankMs;
-  }
-  // Unsampled latency fallback: top static fast providers (Groq/Cloudflare/Google) start around
-  // 480..720ms so a sluggish >1000ms sampled provider cannot permanently starve them.
-  return 400 + staticRank * 80;
+  // Never substitute total duration for an unobserved first token. Keep the
+  // reliability penalty even when all observations were failures.
+  const fallbackMs = 400 + staticRank * 80;
+  if (!live || live.observedCalls < 3) return fallbackMs;
+  const throughputBonus = live.p50TtftMs === null ? 0 : Math.min(350, (live.p50TokPerSec ?? 0) * 2);
+  const penalty = (1 - live.successRate) * 4000 + live.rateLimit429Rate * 3000;
+  return Math.max(10, Math.round((live.p50TtftMs ?? fallbackMs) - throughputBonus + penalty));
 }
 
 function sortProviderRoutesByFastest(
   candidates: readonly RouteCandidate[],
-  nowMs: number,
-  liveSpeedMapOverride?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
+  liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null,
   options?: {
     readonly preferredProvider?: UpstreamProviderId;
     readonly stickyProvider?: UpstreamProviderId;
@@ -1122,7 +1131,6 @@ function sortProviderRoutesByFastest(
   },
 ): RouteCandidate[] {
   if (candidates.length <= 1) return [...candidates];
-  const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
   const preferred = options?.preferredProvider;
   const sticky = options?.stickyProvider;
   const offloadOrder = options?.offloadModelOrder;
@@ -1131,6 +1139,8 @@ function sortProviderRoutesByFastest(
       if (a.route.provider === preferred && b.route.provider !== preferred) return -1;
       if (b.route.provider === preferred && a.route.provider !== preferred) return 1;
     }
+    const degraded = Number(a.healthState === 'degraded') - Number(b.healthState === 'degraded');
+    if (degraded) return degraded;
     if (sticky) {
       if (a.route.provider === sticky && b.route.provider !== sticky) return -1;
       if (b.route.provider === sticky && a.route.provider !== sticky) return 1;
@@ -1149,12 +1159,25 @@ function sortProviderRoutesByFastest(
   });
 }
 
+// The status envelope and its receipt timestamp can both outlive the passive samples.
+// Check the observation at dispatch time, even on an isolate cache hit.
+function currentTiming(entry: NormalizedModelStatusEntry | undefined, nowMs: number) {
+  if (entry?.timingAtMs == null || !inTelemetryWindow(entry.timingAtMs, nowMs)) return;
+  if (entry.v3Record && entry.v3Record.passive.observedCalls24h < 3) return;
+  return entry;
+}
+
+export function resolveLiveTtftMs(entry: NormalizedModelStatusEntry | undefined, nowMs: number) {
+  const current = currentTiming(entry, nowMs);
+  return current?.v3Record?.passive.p50TtftMs || current?.legacySnapshot?.medianTtftMs || null;
+}
+
 function computeLiveLatencyBonus(
   aliasId: string,
   status: NormalizedModelStatusEntry | undefined,
 ): number {
   const passive = status?.v3Record?.passive;
-  if (!passive || passive.observedCalls24h < 3) {
+  if (!passive) {
     return 0;
   }
   if (
@@ -1173,7 +1196,7 @@ function computeLiveLatencyBonus(
     passive.modelMatchPct !== null ? Math.min(1, Math.max(0, passive.modelMatchPct / 100)) : 1;
 
   if (aliasId === 'wireseal/fast') {
-    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+    if (passive.p50TtftMs) {
       if (passive.p50TtftMs <= 300) delta += 18;
       else if (passive.p50TtftMs <= 600) delta += 12;
       else if (passive.p50TtftMs <= 1200) delta += 5;
@@ -1190,7 +1213,7 @@ function computeLiveLatencyBonus(
       delta -= (1 - modelMatchRate) * 30;
     }
   } else {
-    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+    if (passive.p50TtftMs) {
       if (passive.p50TtftMs <= 400) delta += 6;
       else if (passive.p50TtftMs <= 800) delta += 3;
       else if (passive.p50TtftMs >= 3500) delta -= 8;
@@ -1393,7 +1416,7 @@ function expandCandidatesForModel(options: {
   readonly isFallbackModel: boolean;
   readonly retryAtMs?: number;
   readonly nowMs?: number;
-  readonly liveSpeedMap?: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
+  readonly liveSpeedMap: ReadonlyMap<UpstreamProviderId, LiveProviderSpeedScore> | null;
 }): {
   readonly candidates: RouteCandidate[];
   readonly skippedQuarantined: boolean;
@@ -1429,7 +1452,7 @@ function expandCandidatesForModel(options: {
     isFallbackModel,
     retryAtMs,
     nowMs = Date.now(),
-    liveSpeedMap: liveSpeedMapOverride,
+    liveSpeedMap,
   } = options;
 
   const candidates: RouteCandidate[] = [];
@@ -1505,6 +1528,7 @@ function expandCandidatesForModel(options: {
     return map;
   })();
 
+  const modelTtftMs = resolveLiveTtftMs(status, nowMs);
   const sortedRoutes = [...baseRoutes].sort((a, b) => {
     if (orderIndexMap.size > 0) {
       const aOrd = orderIndexMap.get(a.provider);
@@ -1529,7 +1553,6 @@ function expandCandidatesForModel(options: {
       const bZdr = b.privacyPolicy === 'zdr' ? 0 : 1;
       if (aZdr !== bZdr) return aZdr - bZdr;
     } else if (providerPrefs?.sort === 'latency' || providerPrefs?.sort === 'throughput') {
-      const liveSpeedMap = liveSpeedMapOverride ?? getWarmLiveProviderSpeedMapSync(nowMs);
       const aSpeed = getEffectiveProviderSpeedScore(a.provider, providerPrefs.sort, liveSpeedMap);
       const bSpeed = getEffectiveProviderSpeedScore(b.provider, providerPrefs.sort, liveSpeedMap);
       if (aSpeed !== bSpeed) return aSpeed - bSpeed;
@@ -1632,9 +1655,11 @@ function expandCandidatesForModel(options: {
       continue;
     }
 
-    const estimatedTtftMs = liveSpeedMapOverride?.get(route.provider)?.p95TtftMs
-      ?? routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
-      ?? status?.legacySnapshot?.medianTtftMs;
+    const synthetic = routeHealth?.checkSource === 'synthetic-zero-signup';
+    const latency = routeHealth?.lastLatencyMs && inTelemetryWindow(Date.parse(routeHealth.lastCheckedAt), nowMs)
+      ? routeHealth.lastLatencyMs : undefined;
+    const estimatedTtftMs = liveSpeedMap?.get(route.provider)?.p95TtftMs
+      ?? (synthetic ? undefined : latency ?? modelTtftMs);
     const candidatesBeforeRoute = candidates.length;
     let credentialSkipReason: RouteSkipReason | undefined;
     for (const cred of creds) {
@@ -1690,6 +1715,7 @@ function expandCandidatesForModel(options: {
         isFallbackModel,
         healthState: routeHealth?.state ?? healthEntry?.state,
         estimatedTtftMs: estimatedTtftMs ?? undefined,
+        ...(synthetic ? { probeLatencyMs: latency } : {}),
         ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
     }
@@ -2070,8 +2096,10 @@ export async function planRouteExecution(options: {
     providerOutages,
     userCreds,
     cooldownMap,
-    preferredProvider: options.principal.preferredProvider,
-    providerPrefs,
+    // :fast supersedes a soft header hint, never a pinned provider or an
+    // explicit order. Sort once so expansion retains health priority.
+    preferredProvider: preferFast ? undefined : options.principal.preferredProvider,
+    providerPrefs: preferFast ? { ...providerPrefs, sort: 'latency' as const } : providerPrefs,
     precomputedOnlySet: onlyProviders,
     precomputedIgnoreSet: ignoredProviders,
     precomputedOrderIndexMap: orderIndexMap,
@@ -2168,10 +2196,7 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : res.candidates;
-        list.push(...stepCandidates);
+        list.push(...res.candidates);
       }
       return list;
     };
@@ -2333,7 +2358,7 @@ export async function planRouteExecution(options: {
           model: stepModel,
           status: statusMap.get(stepModel.id),
           healthEntry: healthSnapshot?.models[stepModel.id],
-          preferredProvider: step.provider ?? options.principal.preferredProvider,
+          preferredProvider: step.provider ?? expansion.preferredProvider,
           restrictProvider: step.provider,
           zdrOnly: comboZdrOnly,
           isFallbackModel: false,
@@ -2360,11 +2385,7 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each combo step when :fast is active, strictly preserving Step 1 -> Step 2 -> Step 3 priority
-        const stepCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : res.candidates;
-        list.push(...stepCandidates);
+        list.push(...res.candidates);
       }
       return list;
     };
@@ -2493,7 +2514,8 @@ export async function planRouteExecution(options: {
 
     const aliasScores = new Map<string, number>();
     for (const model of scopeFilteredModels) {
-      aliasScores.set(model.id, scoreModelForSemanticAlias(model, alias, statusMap.get(model.id), complexity));
+      const timing = currentTiming(statusMap.get(model.id), nowMs);
+      aliasScores.set(model.id, scoreModelForSemanticAlias(model, alias, timing, complexity));
     }
     const eligibleModels = scopeFilteredModels.sort((a, b) => {
       const scoreDiff = (aliasScores.get(b.id) ?? 0) - (aliasScores.get(a.id) ?? 0);
@@ -2562,16 +2584,12 @@ export async function planRouteExecution(options: {
             }
           }
         }
-        // Sort provider routes within each model when :fast or live-speed wireseal/never-stop is active,
-        // preserving complexity tiering, semantic alias ranking, preferredProvider, and stickyProvider.
-        const modelCandidates = preferFast
-          ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap)
-          : sortNeverStopByLiveSpeed
-            ? sortProviderRoutesByFastest(res.candidates, nowMs, liveSpeedMap, {
-                preferredProvider: options.principal.preferredProvider,
-                stickyProvider,
-              })
-            : res.candidates;
+        const modelCandidates = sortNeverStopByLiveSpeed && !preferFast
+          ? sortProviderRoutesByFastest(res.candidates, liveSpeedMap, {
+              preferredProvider: options.principal.preferredProvider,
+              stickyProvider,
+            })
+          : res.candidates;
         list.push(...modelCandidates);
       }
 
@@ -2599,7 +2617,6 @@ export async function planRouteExecution(options: {
         if (sortNeverStopByLiveSpeed && prioritizedOffload.length > 1) {
           prioritizedOffload = sortProviderRoutesByFastest(
             prioritizedOffload,
-            nowMs,
             liveSpeedMap,
             {
               preferredProvider: options.principal.preferredProvider,
@@ -2745,11 +2762,6 @@ export async function planRouteExecution(options: {
   });
 
   const primary = expandPrimary();
-  let primaryCandidates = [...primary.candidates];
-  if (preferFast && primaryCandidates.length > 1) {
-    primaryCandidates = sortProviderRoutesByFastest(primaryCandidates, nowMs, liveSpeedMap);
-  }
-
   let fallbackModelIds: string[] = [];
   let anyFallbackSkippedCooldown = false;
   let connectedZdr = primary.connectedZdr;
@@ -2799,9 +2811,7 @@ export async function planRouteExecution(options: {
               : Math.min(fallbackMinCooldownSeconds, fb.minCooldownSeconds);
         }
       }
-      let stepCandidates = preferFast
-        ? sortProviderRoutesByFastest(fb.candidates, nowMs, liveSpeedMap)
-        : fb.candidates;
+      let stepCandidates = fb.candidates;
       if (effectiveNeverStop) {
         // Prioritize routes on distinct upstream providers ahead of targetModel's primary pool so 402/429 hops providers immediately!
         stepCandidates = deprioritizeProviders(stepCandidates, targetProviderSet);
@@ -2854,7 +2864,7 @@ export async function planRouteExecution(options: {
     fallbackCandidates = expandFallbackCandidates();
   }
 
-  let allCandidates: RouteCandidate[] = [...primaryCandidates, ...fallbackCandidates];
+  let allCandidates: RouteCandidate[] = [...primary.candidates, ...fallbackCandidates];
   let preQueueWaitMs: number | undefined;
 
   const anyEffectiveCooldown =
@@ -2882,11 +2892,8 @@ export async function planRouteExecution(options: {
     preQueueWaitMs = computeMicroQueueWaitMs(combinedMinCooldownSeconds);
     const retryAtMs = nowMs + preQueueWaitMs;
     const retryPrimary = expandPrimary(retryAtMs).candidates;
-    const sortedPrimary = preferFast
-      ? sortProviderRoutesByFastest(retryPrimary, nowMs, liveSpeedMap)
-      : retryPrimary;
     const retryFallbacks = allowModelFailover ? expandFallbackCandidates(retryAtMs) : [];
-    allCandidates = [...sortedPrimary, ...retryFallbacks];
+    allCandidates = [...retryPrimary, ...retryFallbacks];
   }
 
   allCandidates = applyFallbackPreference(allCandidates);
@@ -3289,7 +3296,7 @@ export async function executeRoutedInference(options: {
     try {
       let response: HopResponse;
       if (shouldHedge && upstreamAttempts === 0) {
-        const delay = hedgeDelayMs(candidate.estimatedTtftMs);
+        const delay = hedgeDelayMs(candidate);
         const { first, hedged, pending } = await raceFirstByte(dispatch, delay, signal);
         if (hedged) triggeredDelayMs = delay;
         pendingHedge = pending;

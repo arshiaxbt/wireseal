@@ -336,13 +336,7 @@ export const FR_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'Jeton API Cloudflare (ou accountId:apiToken)',
   coarenaPreSelectWarning:
     'Hors ZDR : CoArena journalise et licencie les prompts pour l’entraînement. Sans secrets · bloqué sur :zdr.',
-  firstRequestConnected: 'Connecté. ✓',
-  firstRequestReceiptVerified: '✓ Signature du reçu vérifiée',
-  firstRequestConnectApp: 'Connecter votre app',
-  firstRequestViewProof: 'Voir la preuve',
-  firstRequestRunning: 'Vérification rapide avec votre clé...',
   firstRequestHint: 'Envoyez une vérification rapide avec votre nouvelle clé pour valider le routage et le reçu signé.',
-  firstRequestRunBtn: 'Lancer ma première requête',
   focusedProviderTitle: 'Configuration de {provider}',
   focusedProviderSignInHint:
     'Connectez-vous en 1 clic à droite (ou via OpenRouter) pour enregistrer votre clé {provider} dans votre coffre chiffré.',
@@ -399,6 +393,10 @@ export const FR_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'Échec de l’échange de jeton OAuth. Veuillez réessayer.',
     invalid_token: 'Identifiant vide renvoyé. Veuillez réessayer.',
     oauth_not_configured: 'OAuth 1 clic non configuré — collez une clé API gratuite ci-dessous.',
+    cloudflare_multiple_accounts:
+      'Plusieurs comptes Cloudflare détectés. Wireseal refuse de sélectionner accounts[0] automatiquement car les comptes payants facturent les dépassements Workers AI au-delà de 10 000 Neurons/jour. Collez "<freeAccountId>:<apiToken>" pour un compte gratuit ci-dessous ou lancez OAuth avec ?account_id=<32-hex>.',
+    invalid_account_id:
+      'Identifiant account_id Cloudflare invalide. Fournissez un identifiant hexadécimal minuscule de 32 caractères issu d’un compte Cloudflare gratuit.',
   },
   complianceByGate: FR_COMPLIANCE_BY_GATE,
 };

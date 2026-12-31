@@ -1019,7 +1019,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://malibu.tech',
     keyPrefixHint: 'malibu-api-key',
     freeLimits:
-      'Daily FREE rotating -free routes (DeepSeek V4.1 Flash 1214, GPT-6 Luna) + 1M TPD community pool; resets 00:00 UTC (GitHub/Google key, zero card)',
+      'Daily FREE rotating -free route (GPT-6 Luna) + 1M TPD community pool; resets 00:00 UTC (GitHub/Google key, zero card)',
     resetSchedule: '00:00 UTC',
     estimatedDailyRequests: 250,
     estimatedDailyTokens: 1_000_000,
@@ -1550,7 +1550,7 @@ export function parseModelSlugModifiers(rawId: string): ParsedModelSlug {
 }
 
 /** Alias of `parseModelSlugModifiers` for consumers importing `parseRoutingModifiers`. */
-export const parseRoutingModifiers = parseModelSlugModifiers;
+export { parseModelSlugModifiers as parseRoutingModifiers };
 
 export function extractComboSlug(id: string): string | null {
   return parseModelSlugModifiers(id).comboSlug;
@@ -1677,7 +1677,7 @@ export function parseInlineModelChain(rawId: string): ParsedInlineModelChain | n
 }
 
 /** Alias of `parseInlineModelChain` for consumers importing `parseModelChain`. */
-export const parseModelChain = parseInlineModelChain;
+export { parseInlineModelChain as parseModelChain };
 
 /**
  * Tier 1 — OpenRouter Free PKCE (`:free`, zero card, zero KYC) models.
@@ -2934,17 +2934,6 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'upstream-trains',
           complianceGate: 'modelscope-cn-kyc',
           priority: 8,
-        },
-        {
-          provider: 'malibu',
-          upstreamModelId: 'deepseek-v4.1-flash-1214-free',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-logs-no-train',
-          complianceGate: 'decentralized-miner-non-zdr',
-          priority: 9,
         },
       ],
     },
@@ -4886,7 +4875,7 @@ export const ALL_MODELS: readonly WiresealModel[] = [
 ].sort((a, b) => a.popularityRank - b.popularityRank);
 
 /** Semantic alias of ALL_MODELS for V2/V2.5 consumers. */
-export const CURATED_MODELS: readonly CuratedModel[] = ALL_MODELS;
+export { ALL_MODELS as CURATED_MODELS };
 
 /** Featured models in catalog order. */
 export const FEATURED_TOP_MODELS: readonly WiresealModel[] = ALL_MODELS.filter(

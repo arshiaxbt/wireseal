@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { RECEIPT_STORAGE_GUIDE } from '@/lib/receipt-copy';
 import { MCP_APPS_MARKDOWN } from '@/lib/mcp-server-card';
 import { ACCOUNT_HELP, EXHAUSTION_HELP, GATEWAY_VERSION, ROUTING_HELP } from '@wireseal/shared/discovery';
 import {
@@ -67,7 +68,7 @@ export async function GET() {
     '',
     '## Core Portal & Documentation',
     `- [Agent authentication](${appUrl}/auth.md) — Portal sign-in, API keys and OAuth for MCP hosts.`,
-    `- [Privacy Policy](${appUrl}/privacy) covers prompt handling, receipt retention, Loops and Resend email processing and Sentry diagnostics.`,
+    `- [Privacy Policy](${appUrl}/privacy) covers prompt handling, receipt retention, Loops and Resend email processing, PostHog setup events and Sentry diagnostics.`,
     `- [Agentic Resource Discovery](${appUrl}/.well-known/ard.json), [API catalog](${appUrl}/.well-known/api-catalog) and [MCP card](${appUrl}/.well-known/mcp/server-card.json).`,
     `- [Wireseal Home](${appUrl}/): Public overview of the Wireseal Free AI Gateway, Never-Stop cross-provider failover, and 100% truly $0.00 recurring zero-card free AI routing.`,
     `- [Wireseal API & Developer Portal](${appUrl}/developers): Canonical API reference hub covering base URLs, Scoped Virtual Keys, rate-limit headers, RFC 8594 deprecation policy, and machine-readable specs.`,
@@ -121,6 +122,7 @@ export async function GET() {
     `- Public Observatory Snapshot: GET ${apiBase}/v1/observatory`,
     `- Signed Receipt Lookup: GET ${apiBase}/v1/receipts/{receipt_id}`,
     `- Public Ed25519 JWKS: GET ${apiBase}/.well-known/wireseal-jwks.json`,
+    `- Transparency publication: GET ${apiBase}/v1/transparency/publication reports signed tree size, storage time and oldest pending receipt. Discard observations after two minutes.`,
     `- C2SP Merkle Transparency Checkpoint: GET ${apiBase}/v1/transparency/checkpoint`,
     `- Scoped Virtual Keys API (Portal): GET / POST / PATCH / DELETE ${appUrl}/api/keys`,
     `- Multi-Day Usage Analytics Proxy (Portal): GET ${appUrl}/api/keys/telemetry?days=7|30 (clamped 1..30)`,
@@ -140,7 +142,9 @@ export async function GET() {
     '- Multi-Day (7d / 30d) Usage Analytics Dashboard (`/keys` Usage tab & `/api/keys/telemetry?days=7|30`): Durable Object SQLite multi-day rollups (35-day retention) providing daily time series, per-API-key usage, per-model latency & cache breakdown, window totals, and last 50 zero-PII request logs with 1-click receipt verification links.',
     '- Never-Stop Mode (`wireseal/never-stop`, `:never-stop`, `X-Wireseal-Never-Stop`), Inline Chains & Saved Combos: Drop-in cross-provider flagship cascade or peer chain on HTTP 402/429, inline comma-separated chains, and up to ' +
       `${MAX_USER_ROUTING_PRESETS} saved \`wireseal/combo/<slug>\` presets (${MAX_COMBO_STEPS} steps each), while bare pinned models enforce strict Zero-Silent-Fallback.`,
-    '- Per-Response Ed25519 Receipts, C2SP Merkle Log & Anti-StealC Firewall: Canonical Ed25519 signature on every response (`X-Wireseal-Signature` on non-streaming JSON or `: wireseal-receipt` SSE trailer on streams; `X-Wireseal-Receipt-Persisted` and `X-Wireseal-Receipt-Persistence` report D1 persistence: 1% default sample, 100% of incidents, or `X-Wireseal-Persist-Receipt: true`), RFC 6962 `tlog-tiles` Merkle compactor running every 15 minutes (up to 500 persisted receipts per batch), Anti-StealC tool-call schema validation, SSRF egress blocking, and fail-closed `:zdr`.',
+    '- For Ed25519 receipt verification, read `X-Wireseal-Signature` on JSON replies or the `: wireseal-receipt` SSE trailer. ' +
+      RECEIPT_STORAGE_GUIDE +
+      ' Read `X-Wireseal-Receipt-Persisted` as a boolean hint. The RFC 6962 C2SP `tlog-tiles` Merkle compactor runs every 15 minutes (up to 500 persisted receipts per batch). The gateway validates tool calls with the Anti-StealC firewall, blocks unsafe egress and fails closed on `:zdr`.',
     '',
     '## Official Zero-Dependency SDKs (Apache-2.0)',
     '- TypeScript / JavaScript SDK (`@wireseal/sdk` v2): `npm install @wireseal/sdk` — zero runtime dependencies (Node >= 20, Cloudflare Workers, Vercel Edge, Deno, Bun, browsers). Exports `createWiresealClient`, `Wireseal`, `buildWiresealModelId`, `parseWiresealHeaders`, and typed methods across the gateway endpoints (`chat.completions`, `responses`, `messages`, `decisions`, `embeddings`, `images.generate`, `audio.speech`, `audio.transcriptions`, `rerank`, `ocr`, `threeD.generate`, `videos.generate`, `models.list`, `receipts.get`, `receipts.verify`, `status`, `observatory`, `incidents`, `account`).',

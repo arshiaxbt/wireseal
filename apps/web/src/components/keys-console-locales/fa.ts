@@ -336,13 +336,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   cfTokenPlaceholder: 'توکن API کلودفلر (یا accountId:apiToken)',
   coarenaPreSelectWarning:
     'غیر-ZDR: CoArena پرامپت‌ها را برای آموزش ثبت و واگذار می‌کند. راز ارسال نکنید · در :zdr مسدود است.',
-  firstRequestConnected: 'متصل شد. ✓',
-  firstRequestReceiptVerified: '✓ امضای رسید تأیید شد',
-  firstRequestConnectApp: 'اتصال برنامه',
-  firstRequestViewProof: 'مشاهدهٔ اثبات',
-  firstRequestRunning: 'در حال اجرای بررسی سریع با کلید شما...',
   firstRequestHint: 'یک بررسی سریع با کلید جدید بفرستید تا مسیریابی و رسید امضاشده تأیید شود.',
-  firstRequestRunBtn: 'اجرای اولین درخواست',
   focusedProviderTitle: 'تنظیم {provider}',
   focusedProviderSignInHint:
     'با ۱ کلیک در سمت چپ (یا OpenRouter) وارد شوید تا کلید {provider} را در گاوصندوق رمزنگاری‌شده ذخیره کنید.',
@@ -399,6 +393,10 @@ export const FA_KEYS_UI: KeysUiStrings = {
     exchange_failed: 'تبدیل توکن OAuth ناموفق بود. دوباره تلاش کنید.',
     invalid_token: 'کلید خالی بازگشت داده شد. دوباره تلاش کنید.',
     oauth_not_configured: 'ورود یک‌کلیکی فعال نیست — کلید API رایگان را پایین وارد کنید.',
+    cloudflare_multiple_accounts:
+      'چند حساب Cloudflare شناسایی شد. Wireseal به‌صورت خودکار حساب اول را انتخاب نمی‌کند زیرا حساب‌های پولی پس از ۱۰٬۰۰۰ نرون روزانه هزینه اضافی Workers AI دارند. شناسه و توکن حساب رایگان (<freeAccountId>:<apiToken>) را پایین وارد کنید یا OAuth را با ?account_id=<32-hex> شروع کنید.',
+    invalid_account_id:
+      'شناسه account_id کلودفلر نامعتبر است. یک شناسه ۳۲ کاراکتری هگز با حروف کوچک از یک حساب رایگان Cloudflare وارد کنید.',
   },
   complianceByGate: FA_COMPLIANCE_BY_GATE,
 };

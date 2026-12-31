@@ -1097,11 +1097,11 @@ describe('wireseal-verify diff (blind BYOK differential audit)', () => {
         'plugsky-micro',
       ],
       [
-        'deepseek/deepseek-v4.1-flash-1214',
+        'openai/gpt-6-luna',
         'malibu',
         'malibu-local-key',
         'https://api.malibu.tech/v1/chat/completions',
-        'deepseek-v4.1-flash-1214-free',
+        'gpt-6-luna-free',
       ],
       [
         'qwen3-coder-30b',

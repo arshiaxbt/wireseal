@@ -17,3 +17,4 @@ export * from './crypto/aes-gcm.js';
 export * from './storage/receipt-store.js';
 export * from './telemetry/sentry.js';
 export * from './discovery.js';
+export * from './publication.js';

@@ -6,12 +6,12 @@
     "attributionUrl": "https://arena.ai",
     "license": "CC-BY-4.0",
     "publishedAt": "2026-12-29",
-    "syncedAt": "2026-12-31T01:43:32.981Z",
+    "syncedAt": "2026-12-31T19:24:07.841Z",
     "boardPublishedAt": {
       "text": "2026-12-28",
       "webdev": "2026-12-29",
       "vision": "2026-12-28",
-      "text_to_image": "2026-12-16",
+      "text_to_image": "2026-12-29",
       "text_to_video": "2026-12-22"
     },
     "ceilings": {
@@ -19,7 +19,7 @@
       "codingElo": 1569.7,
       "webdevElo": 1932.9,
       "visionElo": 1377.1,
-      "imageElo": 1428.5,
+      "imageElo": 1429,
       "videoElo": 1611.7
     },
     "olsFits": {
@@ -62,7 +62,7 @@
       "visionElo": null,
       "visionRank": null,
       "imageElo": 1145,
-      "imageRank": 45,
+      "imageRank": 46,
       "videoElo": null,
       "videoRank": null,
       "compositeElo": null,
@@ -81,7 +81,7 @@
       "visionElo": null,
       "visionRank": null,
       "imageElo": 1070,
-      "imageRank": 70,
+      "imageRank": 71,
       "videoElo": null,
       "videoRank": null,
       "compositeElo": null,
@@ -100,7 +100,7 @@
       "visionElo": null,
       "visionRank": null,
       "imageElo": 1030,
-      "imageRank": 78,
+      "imageRank": 79,
       "videoElo": null,
       "videoRank": null,
       "compositeElo": null,

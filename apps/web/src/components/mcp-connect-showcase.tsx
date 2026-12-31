@@ -21,7 +21,7 @@ const MCP_CLIENTS: readonly {
 }[] = [
   { id: 'claude', name: 'Claude', icon: 'claude' },
   { id: 'chatgpt', name: 'ChatGPT', icon: 'chatgpt' },
-  { id: 'cursor', name: 'Cursor', icon: 'cursor' },
+  { id: 'cursor', name: 'Grok Build', icon: 'cursor' },
   { id: 'claudecode', name: 'Claude Code', icon: 'claudecode' },
   { id: 'vscode', name: 'VS Code', icon: 'vscode' },
   { id: 'windsurf', name: 'Windsurf', icon: 'windsurf' },
@@ -102,7 +102,7 @@ export function McpConnectShowcase({
     [handleSelectClient, isRtl],
   );
 
-  // Real Cursor MCP deeplink (Remote HTTP or Local Stdio)
+  // Official Grok Build (formerly Cursor) MCP deeplink (URI scheme stays cursor:// for compatibility)
   const cursorDeeplink = React.useMemo(() => {
     const configObj =
       transport === 'http'
@@ -502,7 +502,7 @@ export function McpConnectShowcase({
                       }
                 }
                 role="tabpanel"
-                aria-label={`${selectedClient} MCP setup`}
+                aria-label={`${MCP_CLIENTS.find((c) => c.id === selectedClient)?.name ?? selectedClient} MCP setup`}
               >
                 {selectedClient === 'cursor' && (
                   <div className="space-y-4">
@@ -538,7 +538,7 @@ export function McpConnectShowcase({
                         dir="ltr"
                         tabIndex={0}
                         role="region"
-                        aria-label="Cursor MCP configuration snippet"
+                        aria-label="Grok Build MCP configuration snippet"
                         className="overflow-x-auto rounded-lg border border-border/80 bg-background/70 p-3.5 font-mono text-xs leading-relaxed text-secondary-foreground"
                       >
                         <bdi dir="ltr">

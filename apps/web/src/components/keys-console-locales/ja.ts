@@ -215,7 +215,7 @@ export const JA_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'キーを作成しました — 一度だけ表示されます',
   dismiss: '閉じる',
   copyKey: 'キーをコピー',
-  keyLabelPlaceholder: 'キー名（例: Cursor, Claude Code）',
+  keyLabelPlaceholder: 'キー名（例: Grok Build, Claude Code）',
   createKeyBtn: 'キーを作成',
   zdrToggleShort: 'ZDR-Only',
   verifiedBadge: '検証済み',

@@ -38,7 +38,7 @@ export const ruPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'Подключение Wireseal: MCP-сервер, SDK и CLI',
       description:
-        'Настройка MCP-сервера Wireseal, TypeScript/Python SDK, CLI, Claude Code, Cursor, Cline и OpenAI/Anthropic для {models} бесплатных моделей.',
+        'Настройка MCP-сервера Wireseal, TypeScript/Python SDK, CLI, Claude Code, Grok Build, Cline и OpenAI/Anthropic для {models} бесплатных моделей.',
       ogAlt: 'Руководство по подключению Wireseal для OpenAI, Anthropic, Claude Code и MCP',
     },
     '/status': {
@@ -200,7 +200,7 @@ export const ruPages: LocalizedPagesCopy = {
     faq3Q: 'Какие бесплатные LLM API поддерживают Zero Data Retention (ZDR)?',
     faq3ATemplate:
       'Среди подходящих провайдеров — {zdrNames}. Добавьте :zdr или включите ZDR-Only для ключа. Если подходящих маршрутов нет, Wireseal вернёт HTTP 422. Суффикс :zdr можно сочетать с :redact.',
-    faq4Q: 'Можно ли использовать бесплатные ИИ API с OpenAI SDK, Anthropic Claude Code, Cursor и MCP?',
+    faq4Q: 'Можно ли использовать бесплатные ИИ API с OpenAI SDK, Anthropic Claude Code, Grok Build и MCP?',
     faq4ATemplate:
       'Да. Wireseal предоставляет OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), нативный Anthropic Messages ({apiUrl}/v1/messages для Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) и мультимодальные эндпоинты за одним ключом wsl_live_ за $0.00 с 0% наценки BYOK и защитой вызовов инструментов Anti-StealC.',
   },

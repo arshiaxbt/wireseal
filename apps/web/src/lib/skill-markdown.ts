@@ -63,7 +63,7 @@ ${EXHAUSTION_HELP} Respect \`Retry-After\` and per-provider cooldowns. On \`503 
 # Authenticate and store key in ~/.wireseal/config.json (0600)
 npx @wireseal/cli login
 
-# Auto-configure Claude Code, Cursor, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
+# Auto-configure Claude Code, Grok Build, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
 npx @wireseal/cli init
 
 # Explore catalog, launch coding agents, run prompts, inspect usage, manage combos & cooldowns
@@ -204,7 +204,7 @@ metadata:
 
 # Wireseal MCP & Sandbox — Agent Host Integration
 
-Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
+Use this skill when connecting Claude Desktop, Claude Code, Grok Build, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
 
 ## MCP Servers (Streamable HTTP, Protocol \`${MCP_PROTOCOL}\`, negotiates up to \`2026-07-28\` + SEP-1865 MCP Apps)
 - **Product Gateway MCP:** \`https://api.wireseal.dev/mcp\` (OAuth 2.1 + S256 PKCE / CIMD / DCR or \`Authorization: Bearer wsl_live_...\`)

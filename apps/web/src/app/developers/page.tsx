@@ -191,7 +191,7 @@ export default function DevelopersPage() {
             SDKs, IDEs &amp; MCP →
           </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Claude Code, Cursor, TS &amp; Python
+            Claude Code, Grok Build, TS &amp; Python
           </p>
         </Link>
         <Link href="/verify" className="group bg-background px-3.5 py-3.5">

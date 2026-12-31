@@ -38,7 +38,7 @@ export const trPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'Wireseal MCP Sunucusu, SDK ve CLI Bağlantı Rehberi',
       description:
-        '{models} doğrulanmış ücretsiz AI modeli için hazır Wireseal MCP sunucusu, TypeScript/Python SDK, CLI, Claude Code, Cursor, Cline ve OpenAI/Anthropic.',
+        '{models} doğrulanmış ücretsiz AI modeli için hazır Wireseal MCP sunucusu, TypeScript/Python SDK, CLI, Claude Code, Grok Build, Cline ve OpenAI/Anthropic.',
       ogAlt: 'OpenAI, Anthropic, Claude Code ve MCP için Wireseal Bağlantı Rehberi',
     },
     '/status': {
@@ -200,7 +200,7 @@ export const trPages: LocalizedPagesCopy = {
     faq3Q: 'Hangi ücretsiz LLM API’leri Sıfır Veri Saklama (ZDR) destekler?',
     faq3ATemplate:
       'Uygun sağlayıcılar arasında {zdrNames} bulunur. :zdr ekleyin veya anahtarınızda ZDR-Only seçeneğini etkinleştirin. Uygun rota yoksa Wireseal HTTP 422 döndürür. :zdr ile :redact birlikte kullanılabilir.',
-    faq4Q: 'Ücretsiz AI API’leri OpenAI SDK, Anthropic Claude Code, Cursor ve MCP ile kullanabilir miyim?',
+    faq4Q: 'Ücretsiz AI API’leri OpenAI SDK, Anthropic Claude Code, Grok Build ve MCP ile kullanabilir miyim?',
     faq4ATemplate:
       'Evet. Wireseal; OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), yerleşik Anthropic Messages (Claude Code için {apiUrl}/v1/messages), Streamable HTTP MCP ({apiUrl}/mcp), Kalibreli Kararlar (/v1/decisions) ve çok modlu uç noktaları tek bir $0.00 wsl_live_ anahtarı, %0 BYOK komisyonu ve Anti-StealC araç çağrısı güvenliğiyle sunar.',
   },

@@ -192,7 +192,7 @@ test('a slow first call keeps Cancel in place and returns to the chosen editor a
   await expect(page.locator('text=Transparency pending')).toBeVisible();
   expect(calls).toEqual(Array(2).fill({ action: 'ping', model, zdrOnly: true }));
   await page.getByRole('link', { name: 'Open Connect' }).first().click();
-  await expect(page.locator('dialog[open]').getByRole('heading', { name: 'Cursor' })).toBeVisible();
+  await expect(page.locator('dialog[open]').getByRole('heading', { name: 'Grok Build' })).toBeVisible();
 });
 
 async function openKeyConsole(page: Page) {

@@ -23,7 +23,7 @@ export const GUIDE_CLI_QUICKSTARTS: Readonly<Record<string, GuideCliQuickstart>>
   },
   'free-cursor-api': {
     command: 'npx @wireseal/cli init --client cursor',
-    note: 'Prints the base URL and model IDs to enter in Cursor. Use your own Wireseal key in the API key field.',
+    note: 'Prints the base URL and model IDs to enter in Grok Build (formerly Cursor). Use your own Wireseal key in the API key field.',
   },
   'free-cline-opencode-api': {
     command: 'npx @wireseal/cli init --client cline',
@@ -1735,7 +1735,7 @@ console.log(res.content);`,
       'free drop-in replacement for OpenAI API',
     ],
     tldr:
-      'OpenAI returns HTTP 429 insufficient_quota whenever an account has $0 prepaid API credit (a ChatGPT Plus subscription does not fund API calls). Swap baseURL to https://api.wireseal.dev/v1 with a $0.00 wsl_live_ key and model wireseal/never-stop to resume OpenAI SDK, LangChain, Cursor, or Aider traffic immediately across recurring zero-card free pools.',
+      'OpenAI returns HTTP 429 insufficient_quota whenever an account has $0 prepaid API credit (a ChatGPT Plus subscription does not fund API calls). Swap baseURL to https://api.wireseal.dev/v1 with a $0.00 wsl_live_ key and model wireseal/never-stop to resume OpenAI SDK, LangChain, Grok Build, or Aider traffic immediately across recurring zero-card free pools.',
     matrixEndpoint: `${SEO_API_URL}/v1`,
     matrixSlug: 'wireseal/never-stop:redact',
     matrixAdvantage: '1-line baseURL swap resolves $0 OpenAI billing wall',
@@ -2085,7 +2085,7 @@ console.log("Served by:", meta.servedProvider, "Failovers:", meta.failoverCount)
         stepNumber: 3,
         title: 'Swap baseURL in your OpenAI or Anthropic client',
         description:
-          'Point existing OpenAI SDK, Cursor, Cline, OpenCode, or Claude Code configs to Wireseal with one key. Append :zdr if you want strict Zero Data Retention failover, or run npx wireseal-verify to audit signed receipts offline.',
+          'Point existing OpenAI SDK, Grok Build, Cline, OpenCode, or Claude Code configs to Wireseal with one key. Append :zdr if you want strict Zero Data Retention failover, or run npx wireseal-verify to audit signed receipts offline.',
         codeTitle: 'Drop-in OpenAI-compatible swap',
         code: `curl ${SEO_API_URL}/v1/chat/completions \\
   -H "Authorization: Bearer $WIRESEAL_API_KEY" \\

@@ -186,7 +186,7 @@ const CODE_CLI_TARGETS: readonly TargetDef[] = [
 ];
 
 const IDE_APP_TARGETS: readonly TargetDef[] = [
-  { id: 'cursor', label: 'Cursor', icon: 'cursor', hint: 'Settings → Models' },
+  { id: 'cursor', label: 'Grok Build', icon: 'cursor', hint: 'Settings → Models' },
   { id: 'claude', label: 'Claude Code', icon: 'claudecode', hint: 'Terminal' },
   { id: 'codex', label: 'Codex CLI', icon: 'chatgpt', hint: '~/.codex/config.toml' },
   { id: 'opencode', label: 'OpenCode', icon: 'opencode', hint: 'opencode.json · v1' },
@@ -1298,7 +1298,7 @@ function buildCodeSnippet(options: {
       }
       if (apiKey !== 'wsl_live_YOUR_API_KEY') flags.push(`--key "${apiKey}"`);
       const flagsSuffix = flags.length > 0 ? ` ${flags.join(' ')}` : '';
-      return `# Auto-detects Cursor, Claude Code, Cline, OpenCode, and .env
+      return `# Auto-detects Grok Build, Claude Code, Cline, OpenCode, and .env
 # /v1/models auto-exposes only models ready on your connected pools
 npx --package=wireseal-verify wireseal init${flagsSuffix}`;
     }

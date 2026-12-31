@@ -2860,7 +2860,7 @@ export async function GET() {
         post: {
           tags: ['MCP'],
           summary:
-            'Streamable HTTP Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for Claude Code, Cursor & agents',
+            'Streamable HTTP Model Context Protocol (MCP) JSON-RPC 2.0 endpoint for Claude Code, Grok Build & agents',
           description:
             'Anonymous catalog discovery and receipt verification, plus authenticated pool health, recent receipts and inference over Streamable HTTP MCP JSON-RPC 2.0.',
           security: [{}, { BearerAuth: [] }, { OAuth2: ['mcp:read'] }, { OAuth2: ['mcp:inference'] }],

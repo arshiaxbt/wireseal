@@ -89,9 +89,9 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
           'Connect Munito, TokenRouter, Vaaya, Kado (1,000 RPD), DL.new (10M tok/wk), and OrcaRouter in /keys, then call deepseek/deepseek-v4.1-flash-1214:never-stop — Wireseal rotates automatically on HTTP 429.',
       },
       {
-        question: 'Does DeepSeek V4.1 Flash work with Claude Code and Cursor?',
+        question: 'Does DeepSeek V4.1 Flash work with Claude Code and Grok Build?',
         answer:
-          'Yes. Wireseal translates DeepSeek tool calls seamlessly across both OpenAI /v1/chat/completions (Cursor, Cline, Aider) and native Anthropic /v1/messages (Claude Code) with Anti-StealC validation.',
+          'Yes. Wireseal translates DeepSeek tool calls seamlessly across both OpenAI /v1/chat/completions (Grok Build, Cline, Aider) and native Anthropic /v1/messages (Claude Code) with Anti-StealC validation.',
       },
     ],
   },
@@ -190,7 +190,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
           'See the GLM-5.3 Flash row for current providers. Use :zdr to restrict the request to eligible routes, or :never-stop to opt into model failover.',
       },
       {
-        question: 'Is GLM-5.3 good for Claude Code, Cursor, and autonomous SWE?',
+        question: 'Is GLM-5.3 good for Claude Code, Grok Build, and autonomous SWE?',
         answer:
           'Yes. GLM-5.3 offers a 1M-token context window, strong tool calling protected by Wireseal’s Anti-StealC firewall, and pairs cleanly with :never-stop:compact:redact.',
       },

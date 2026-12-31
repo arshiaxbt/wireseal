@@ -215,7 +215,7 @@ export const FR_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'Clé créée — à copier maintenant',
   dismiss: 'Fermer',
   copyKey: 'Copier la clé',
-  keyLabelPlaceholder: 'Nom de la clé (ex. Cursor, Claude Code)',
+  keyLabelPlaceholder: 'Nom de la clé (ex. Grok Build, Claude Code)',
   createKeyBtn: 'Créer la clé',
   zdrToggleShort: 'ZDR uniquement',
   verifiedBadge: 'Vérifié',

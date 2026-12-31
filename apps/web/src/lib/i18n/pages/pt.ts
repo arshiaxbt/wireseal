@@ -38,7 +38,7 @@ export const ptPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'Guia Wireseal: Servidor MCP, SDK e CLI',
       description:
-        'Configure o servidor MCP Wireseal, SDK TypeScript/Python, CLI, Claude Code, Cursor, Cline e OpenAI/Anthropic em {models} modelos de IA gratuitos.',
+        'Configure o servidor MCP Wireseal, SDK TypeScript/Python, CLI, Claude Code, Grok Build, Cline e OpenAI/Anthropic em {models} modelos de IA gratuitos.',
       ogAlt: 'Guia de Conexão Wireseal para OpenAI, Anthropic, Claude Code e MCP',
     },
     '/status': {
@@ -200,7 +200,7 @@ export const ptPages: LocalizedPagesCopy = {
     faq3Q: 'Quais APIs gratuitas de LLM oferecem Retenção Zero de Dados (ZDR)?',
     faq3ATemplate:
       'Os provedores compatíveis incluem {zdrNames}. Adicione :zdr ou ative ZDR-Only na sua chave. Se não houver uma rota compatível, o Wireseal retorna HTTP 422. Você pode combinar :zdr com :redact.',
-    faq4Q: 'Posso usar APIs de IA gratuitas com OpenAI SDK, Anthropic Claude Code, Cursor e MCP?',
+    faq4Q: 'Posso usar APIs de IA gratuitas com OpenAI SDK, Anthropic Claude Code, Grok Build e MCP?',
     faq4ATemplate:
       'Sim. O Wireseal expõe OpenAI Chat Completions ({apiUrl}/v1/chat/completions), OpenAI Responses ({apiUrl}/v1/responses), Anthropic Messages nativo ({apiUrl}/v1/messages para Claude Code), Streamable HTTP MCP ({apiUrl}/mcp), Calibrated Decisions (/v1/decisions) e endpoints multimodais atrás de uma única chave wsl_live_ de $0.00 com 0% de taxa BYOK e proteção Anti-StealC contra chamadas indevidas de ferramentas.',
   },

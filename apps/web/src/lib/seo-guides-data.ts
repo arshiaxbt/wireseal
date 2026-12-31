@@ -671,7 +671,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
       'Requesty alternative',
       'free coding AI router',
     ],
-    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Cursor) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
+    verdictSummary: `Requesty is a commercial AI router popular with coding agents (Cline, Roo Code, Grok Build) offering paid-credit billing plus a 200 RPD free tier. Wireseal is a 100% open-source AI gateway (AGPL-3.0 server, Apache-2.0 SDKs/CLI) — $0.00 with 0% BYOK markup (advance notice provided before any fee policy change) — that actually integrates Requesty Free as one of ${LIVE_STATS.providerCount} stacked zero-card providers (${LIVE_STATS.totalModels} verified models), while adding Ed25519 + 15 min RFC 6962 C2SP Merkle receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing. Choose Requesty for managed commercial coding budgets across paid Claude/OpenAI models; choose Wireseal for open-source transparency, 0% markup, and multi-pool $0 failover.`,
     tldrStats: [
       {
         label: 'Open Source & Verifiable',
@@ -726,8 +726,8 @@ console.log(meta.receiptId, meta.servedProvider);`,
       },
       {
         feature: 'Coding IDE & Agent Support',
-        wireseal: 'Anthropic /v1/messages (Claude Code), OpenAI /v1 (Cursor, Cline, Roo Code, Aider, OpenCode), Streamable HTTP MCP',
-        competitor: 'Strong native presets for Cline, Roo Code, Cursor, and OpenAI-compatible coding tools',
+        wireseal: 'Anthropic /v1/messages (Claude Code), OpenAI /v1 (Grok Build, Cline, Roo Code, Aider, OpenCode), Streamable HTTP MCP',
+        competitor: 'Strong native presets for Cline, Roo Code, Grok Build, and OpenAI-compatible coding tools',
       },
       {
         feature: 'Quota-Stretching Edge Features',
@@ -773,7 +773,7 @@ Model:    wireseal/never-stop:compact:redact
           'Yes. Requesty Free (20 RPM / 200 RPD, resetting 00:00 UTC, zero credit card) is supported inside Wireseal. Store your rqsty-... key encrypted with AES-256-GCM in /keys so Wireseal can route through Requesty and fail over cleanly to other zero-card pools.',
       },
       {
-        question: 'How does Wireseal compare to Requesty for Cline, Roo Code, and Cursor?',
+        question: 'How does Wireseal compare to Requesty for Cline, Roo Code, and Grok Build?',
         answer:
           'Both work cleanly via OpenAI-compatible endpoints. Requesty is great for managed paid-credit budgets; Wireseal wins on $0.00 recurring multi-pool stacking, 0% BYOK markup, open-source auditability, :compact prompt compaction, :redact secret scrubbing, and Ed25519 receipts.',
       },
@@ -1035,24 +1035,25 @@ claude --model "wireseal/auto-code:redact:zdr"`,
   },
   {
     slug: 'free-cursor-api',
-    shortTitle: 'Free Cursor IDE API',
+    shortTitle: 'Free Grok Build API',
     categoryBadge: 'IDE Setup',
-    title: 'Free Cursor IDE API — Zero-Card BYOK',
+    title: 'Free Grok Build (Cursor) API: Zero-Card BYOK',
     metaDescription:
-      'Use free AI models in Cursor IDE with Wireseal: OpenAI Base URL, wireseal/never-stop:zdr:redact failover, Scoped Virtual Keys & 0% markup.',
-    headline: 'How to Use Free AI Models in Cursor IDE (Zero-Card BYOK Guide)',
+      'Use free AI models in Grok Build (Cursor) with Wireseal: OpenAI Base URL, wireseal/never-stop:zdr:redact failover, Scoped Virtual Keys & 0% markup.',
+    headline: 'How to Use Free AI Models in Grok Build (formerly Cursor)',
     targetKeywords: [
+      'free API for Grok Build',
       'free API for Cursor IDE',
-      'Cursor BYOK free models',
-      'Cursor OpenAI Base URL free',
-      'wireseal/never-stop:zdr:redact Cursor',
+      'Grok Build BYOK free models',
+      'Grok Build OpenAI Base URL free',
+      'wireseal/never-stop:zdr:redact Grok Build',
     ],
-    tldr: `Point Cursor IDE’s OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:zdr:redact combines independent modifiers: :never-stop enables multi-provider failover on HTTP 429, :redact runs RAM-only secret scrubbing (it does NOT imply Zero Data Retention), and :zdr explicitly enforces fail-closed Zero Data Retention (HTTP 422) for private repos — with Ed25519 receipts and a C2SP Merkle log for stored receipts.`,
+    tldr: `Point Grok Build’s (formerly Cursor) OpenAI Base URL to ${SEO_API_URL}/v1 with a $0.00 Wireseal Scoped Virtual Key to unlock ${LIVE_STATS.totalModels} verified models across ${LIVE_STATS.providerCount} zero-card providers at 0% BYOK markup. Using model slug wireseal/never-stop:zdr:redact combines independent modifiers: :never-stop enables multi-provider failover on HTTP 429, :redact runs RAM-only secret scrubbing (it does NOT imply Zero Data Retention), and :zdr explicitly enforces fail-closed Zero Data Retention (HTTP 422) for private repos, with Ed25519 receipts and a C2SP Merkle log for stored receipts.`,
     quickSpecs: [
       {
         label: 'OpenAI Base URL',
         value: `${SEO_API_URL}/v1`,
-        detail: 'Paste in Cursor → Models → OpenAI',
+        detail: 'Paste in Grok Build → Models → OpenAI',
         mono: true,
       },
       {
@@ -1078,18 +1079,18 @@ claude --model "wireseal/auto-code:redact:zdr"`,
         stepNumber: 1,
         title: 'Connect zero-card providers and mint a Scoped Virtual Key',
         description:
-          'In /keys, connect 1-Click OAuth pools (OpenRouter, Cloudflare Workers AI, Kilo Gateway, Kado) plus any zero-card BYOK keys (Groq, Google AI Studio, NVIDIA NIM, Munito). Then create a dedicated Scoped Virtual Key named "cursor-ide" with a custom RPM limit (e.g., 30 RPM), expiration (e.g., 90 days), and auto-modifiers (:redact, :compact, or :zdr) enabled at the key level.',
+          'In /keys, connect 1-Click OAuth pools (OpenRouter, Cloudflare Workers AI, Kilo Gateway, Kado) plus any zero-card BYOK keys (Groq, Google AI Studio, NVIDIA NIM, Munito). Then create a dedicated Scoped Virtual Key named "grok-build" with a custom RPM limit (e.g., 30 RPM), expiration (e.g., 90 days), and auto-modifiers (:redact, :compact, or :zdr) enabled at the key level.',
       },
       {
         stepNumber: 2,
-        title: 'Override OpenAI Base URL in Cursor Settings',
+        title: 'Override OpenAI Base URL in Grok Build Settings',
         description:
-          'Open Cursor Settings → Models → API Keys → OpenAI API Key. Enable "Override OpenAI Base URL", paste https://api.wireseal.dev/v1, and enter your scoped wsl_live_... key. Click Verify to confirm connectivity.',
-        codeTitle: 'Cursor Settings → Models → OpenAI API Key',
+          'Open Grok Build Settings → Models → API Keys → OpenAI API Key. Enable "Override OpenAI Base URL", paste https://api.wireseal.dev/v1, and enter your scoped wsl_live_... key. Click Verify to confirm connectivity.',
+        codeTitle: 'Grok Build Settings → Models → OpenAI API Key',
         code: `Override OpenAI Base URL:  https://api.wireseal.dev/v1
 OpenAI API Key:            wsl_live_YOUR_SCOPED_KEY
 
-# Add any of these custom model slugs in Cursor → Models → + Add model:
+# Add any of these custom model slugs in Grok Build → Models → + Add model:
 # Modifiers are independent: :redact scrubs secrets, :zdr enforces retention, :never-stop fails over.
 wireseal/never-stop:zdr:redact
 deepseek/deepseek-v4.1-flash-1214:never-stop:redact
@@ -1097,9 +1098,9 @@ qwen/qwen3.8-27b:zdr:redact`,
       },
       {
         stepNumber: 3,
-        title: 'Optional: Add Wireseal Streamable HTTP MCP to Cursor',
+        title: 'Optional: Add Wireseal Streamable HTTP MCP to Grok Build',
         description:
-          'Connect Wireseal’s native Streamable HTTP MCP server so Cursor agents can query live model health, check quota reset clocks, and verify Ed25519 receipts directly inside chat.',
+          'Connect Wireseal’s native Streamable HTTP MCP server so Grok Build agents can query live model health, check quota reset clocks, and verify Ed25519 receipts directly inside chat.',
         codeTitle: '.cursor/mcp.json',
         code: `{
   "mcpServers": {
@@ -1116,7 +1117,7 @@ qwen/qwen3.8-27b:zdr:redact`,
         stepNumber: 4,
         title: 'Monitor usage and tune session-sticky cache hits',
         description:
-          'Track per-key request volume, upstream failover hops, and prompt-cache savings in the 7d/30d Usage Analytics tab inside /keys. Because your Cursor key is scoped, you can rotate or revoke it in one click without touching your stored provider vault.',
+          'Track per-key request volume, upstream failover hops, and prompt-cache savings in the 7d/30d Usage Analytics tab inside /keys. Because your Grok Build key is scoped, you can rotate or revoke it in one click without touching your stored provider vault.',
       },
     ],
     recommendedModelIds: [
@@ -1131,40 +1132,40 @@ qwen/qwen3.8-27b:zdr:redact`,
         modifier: ':redact',
         title: 'Mask secrets in open editor buffers automatically',
         detail:
-          'Cursor attaches surrounding file context automatically. Enabling :redact (in the model slug or on your Scoped Virtual Key) replaces leaked tokens, AWS/Stripe keys, and DB connection strings in RAM before upstream inference.',
+          'Grok Build attaches surrounding file context automatically. Enabling :redact (in the model slug or on your Scoped Virtual Key) replaces leaked tokens, AWS/Stripe keys, and DB connection strings in RAM before upstream inference.',
       },
       {
         modifier: ':never-stop',
-        title: 'Zero interrupted Composer runs on 429s',
+        title: 'Zero interrupted agent runs on 429s',
         detail:
-          'Single free providers throttle fast during multi-file edits. wireseal/never-stop:redact automatically rotates across your connected pools without forcing you to switch models in Cursor settings.',
+          'Single free providers throttle fast during multi-file edits. wireseal/never-stop:redact automatically rotates across your connected pools without forcing you to switch models in Grok Build settings.',
       },
       {
         modifier: ':zdr',
         title: 'Lock company repos to ZDR-only providers',
         detail:
-          'Because Cursor does not expose custom per-request headers easily, toggle ZDR-Only directly on your Cursor Scoped Virtual Key in /keys — Wireseal enforces fail-closed HTTP 422 on non-ZDR routes automatically.',
+          'Because Grok Build does not expose custom per-request headers easily, toggle ZDR-Only directly on your Grok Build Scoped Virtual Key in /keys so Wireseal enforces fail-closed HTTP 422 on non-ZDR routes automatically.',
       },
       {
         modifier: ':compact',
         title: 'Stretch free token-per-minute ceilings on big files',
         detail:
-          'Appending :compact trims redundant terminal logs and repeated stack traces sent by Cursor Agent without altering source code formatting.',
+          'Appending :compact trims redundant terminal logs and repeated stack traces sent by Grok Build Agent without altering source code formatting.',
       },
     ],
     faqs: [
       {
-        question: 'Why should I use a Scoped Virtual Key for Cursor instead of my master key?',
+        question: 'Why should I use a Scoped Virtual Key for Grok Build instead of my master key?',
         answer:
-          'A Scoped Virtual Key lets you enforce per-key RPM caps (1..120), expiration dates, model allowlists, and automatic modifiers (:zdr, :redact, :compact) server-side — critical in Cursor where setting custom HTTP headers is limited.',
+          'A Scoped Virtual Key lets you enforce per-key RPM caps (1..120), expiration dates, model allowlists, and automatic modifiers (:zdr, :redact, :compact) server-side in Grok Build where setting custom HTTP headers is limited.',
       },
       {
-        question: 'Does Cursor BYOK work with Wireseal on a $0.00 account?',
+        question: 'Does Grok Build (Cursor) BYOK work with Wireseal on a $0.00 account?',
         answer:
-          'Yes. Wireseal is $0.00 with 0% BYOK markup across zero-card free providers (advance notice provided before any fee policy change). Note that Cursor’s own client app determines which features (such as Composer/Tab) allow custom OpenAI Base URL models under your Cursor plan.',
+          'Yes. Wireseal is $0.00 with 0% BYOK markup across zero-card free providers (advance notice provided before any fee policy change). Note that Grok Build’s own client app determines which features allow custom OpenAI Base URL models under your plan.',
       },
       {
-        question: 'What happens if a free provider rate-limits my Cursor request?',
+        question: 'What happens if a free provider rate-limits my Grok Build request?',
         answer:
           'If you use wireseal/never-stop:redact or append :never-stop to a model slug (for example deepseek/deepseek-v4.1-flash-1214:never-stop:redact), Wireseal automatically fails over to the next healthy zero-card pool on HTTP 402/429 while preserving Ed25519 receipt signing.',
       },

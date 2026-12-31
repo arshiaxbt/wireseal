@@ -11,6 +11,9 @@ const CLIENTS = [
 export type ConnectTarget = (typeof CLIENTS)[number];
 
 const TARGET_ALIASES = new Map<string, ConnectTarget>([
+  ['grok-build', 'cursor'],
+  ['grokbuild', 'cursor'],
+  ['grok', 'cursor'],
   ['claude-code', 'claude'],
   ['claudecode', 'claude'],
   ['codex-cli', 'codex'],

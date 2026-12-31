@@ -177,7 +177,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
       tags: ['mcp', 'documentation', 'catalog', 'guides', 'zero-auth'],
       capabilities: ['search-documentation', 'inspect-models', 'inspect-providers'],
       representativeQueries: [
-        'How do I connect Claude Code or Cursor to Wireseal?',
+        'How do I connect Claude Code or Grok Build to Wireseal?',
         'Which zero-card AI providers support 1-Click OAuth and ZDR?',
       ],
       auth: {
@@ -270,7 +270,7 @@ export function buildArdEntries(urls: PublicPortalUrls): readonly ArdCatalogEntr
       tags: ['agent-skills', 'skill-md', 'claude-code', 'cursor', 'codex'],
       capabilities: ['gateway-configuration', 'modifier-composition', 'offline-receipt-verification'],
       representativeQueries: [
-        'Install the wireseal-gateway SKILL.md for Claude Code or Cursor',
+        'Install the wireseal-gateway SKILL.md for Claude Code or Grok Build',
         'Configure :never-stop:zdr:redact modifiers for coding agents',
       ],
       auth: {

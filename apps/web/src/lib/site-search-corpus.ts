@@ -70,7 +70,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/guides`,
       category: 'Guide',
       summary:
-        'Copy-paste setup guides for Claude Code, Cursor, Cline, OpenCode, Aider, Codex CLI, Windsurf, Continue.dev, Open WebUI, LibreChat, Vercel AI SDK, LangChain, and Zero-Data-Retention routing, plus error-rescue playbooks for OpenAI 429 insufficient_quota and OpenRouter 50 requests/day limits.',
+        'Copy-paste setup guides for Claude Code, Grok Build (formerly Cursor), Cline, OpenCode, Aider, Codex CLI, Windsurf, Continue.dev, Open WebUI, LibreChat, Vercel AI SDK, LangChain, and Zero-Data-Retention routing, plus error-rescue playbooks for OpenAI 429 insufficient_quota and OpenRouter 50 requests/day limits.',
       keywords:
         'guides setup claude code cursor cline opencode aider codex cli windsurf continue open webui librechat vercel ai sdk langchain zdr openai 429 insufficient_quota openrouter 50 rpd',
     },
@@ -131,7 +131,7 @@ export function buildSearchCorpus(): readonly SearchDoc[] {
       url: `${SITE_SEARCH_ORIGIN}/connect`,
       category: 'Integration',
       summary:
-        '1-command setup (npx wireseal-verify init) and copy-paste configs for Claude Code, OpenCode, Cursor, Cline, Roo Code, Codex CLI, Windsurf, Zed, Continue, Aider, Open WebUI, Vercel AI SDK, and Official MCP Registry (dev.wireseal/gateway).',
+        '1-command setup (npx wireseal-verify init) and copy-paste configs for Claude Code, OpenCode, Grok Build (formerly Cursor), Cline, Roo Code, Codex CLI, Windsurf, Zed, Continue, Aider, Open WebUI, Vercel AI SDK, and Official MCP Registry (dev.wireseal/gateway).',
       keywords:
         'connect ide claude code cursor cline roo code opencode codex windsurf zed continue aider open webui mcp server setup',
     },

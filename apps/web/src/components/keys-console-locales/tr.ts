@@ -215,7 +215,7 @@ export const TR_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'Anahtar oluşturuldu — yalnızca bir kez gösterilir',
   dismiss: 'Kapat',
   copyKey: 'Anahtarı Kopyala',
-  keyLabelPlaceholder: 'Anahtar etiketi (ör. Cursor, Claude Code)',
+  keyLabelPlaceholder: 'Anahtar etiketi (ör. Grok Build, Claude Code)',
   createKeyBtn: 'Anahtar Oluştur',
   zdrToggleShort: 'Yalnızca ZDR',
   verifiedBadge: 'Doğrulandı',

@@ -43,7 +43,7 @@
 
 ## Try It in 10 Seconds (Zero Signup)
 
-Verify the live RFC 6962 C2SP Merkle transparency log right now, or auto-configure your coding IDE (`Claude Code`, `Cursor`, `Cline`, `OpenCode`, `Codex CLI`, `Windsurf`, `Zed`, `Continue`, `Aider`, `Roo Code`):
+Verify the live RFC 6962 C2SP Merkle transparency log right now, or auto-configure your coding IDE (`Claude Code`, `Grok Build`, `Cline`, `OpenCode`, `Codex CLI`, `Windsurf`, `Zed`, `Continue`, `Aider`, `Roo Code`):
 
 ```bash
 # 1. Fetch the checkpoint and JWKS, then verify the signature locally (no account)
@@ -52,7 +52,7 @@ npx wireseal-verify log-verify --api https://api.wireseal.dev
 # 2. Auto-configure your IDE with Never-Stop failover & receipt checks
 npx @wireseal/cli init --client claude-code
 
-# 3. Install the official agent skill for Claude Code / Cursor / Codex / OpenCode
+# 3. Install the official agent skill for Claude Code / Grok Build / Codex / OpenCode
 npx skills add arshiaxbt/wireseal
 ```
 

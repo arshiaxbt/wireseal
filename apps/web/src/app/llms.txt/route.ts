@@ -70,14 +70,14 @@ export async function GET() {
     '- **Cryptographic model verification** — Check the Ed25519 signature from `X-Wireseal-Signature` on JSON replies or the `: wireseal-receipt` SSE trailer. ' +
       RECEIPT_STORAGE_GUIDE +
       ' The RFC 6962 C2SP Merkle compactor runs every 15 minutes (up to 500 persisted receipts per batch).',
-    '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Cursor, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) or zero-auth Docs MCP (`https://api.wireseal.dev/docs/mcp`) to preflight routes (`wireseal_can_run`), delegate subtasks, check live free pools, or verify receipts.',
+    '- **MCP tool delegation:** Connect AI hosts (Claude, ChatGPT, Grok Build, VS Code) to `https://api.wireseal.dev/mcp` (Streamable HTTP + OAuth 2.1 PKCE) or zero-auth Docs MCP (`https://api.wireseal.dev/docs/mcp`) to preflight routes (`wireseal_can_run`), delegate subtasks, check live free pools, or verify receipts.',
     '',
     '## Docs',
     `- [Wireseal API & Developer Portal](${appUrl}/developers): Base URLs, authentication, Scoped Virtual Keys, rate-limit headers, RFC 8594 deprecation policy, and machine-readable specs.`,
     `- [Free AI APIs](${appUrl}/free-ai-api): Directory of recurring $0.00 zero-card AI providers and verified free models.`,
     `- [Verified Model Catalog](${appUrl}/models): Filter, sort, and compare live-verified LLMs, Decision, Image, Audio, 3D, Video, and RAG models.`,
     `- [Zero-Card Providers Directory](${appUrl}/providers): Free limits, reset clocks, ZDR privacy posture, and setup snippets for every supported provider.`,
-    `- [Connect Guide, SDKs & MCP](${appUrl}/connect): Drop-in configuration for @wireseal/sdk, Python wireseal, Claude Code, Cursor, Cline, OpenCode, and Streamable HTTP MCP.`,
+    `- [Connect Guide, SDKs & MCP](${appUrl}/connect): Drop-in configuration for @wireseal/sdk, Python wireseal, Claude Code, Grok Build, Cline, OpenCode, and Streamable HTTP MCP.`,
     `- [Scoped Virtual Keys & Usage Analytics](${appUrl}/keys): Self-serve key minting (expiry, 1..120 RPM, allowlists, auto-modifiers), 24h/7d/30d analytics, and ${MAX_CREDENTIALS_PER_USER}-slot AES-256-GCM BYOK vault.`,
     `- [Ed25519 & C2SP Merkle Verifier](${appUrl}/verify): Offline browser WebCrypto receipt verifier, Merkle inclusion proof checker, and silent-swap drift telemetry.`,
     `- [The Kyoto Test](${appUrl}/kyoto) replays interleaved SSE tool calls byte by byte with a downloadable Apache-2.0 fixture. No inference or signup required.`,

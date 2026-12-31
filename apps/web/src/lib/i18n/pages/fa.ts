@@ -37,7 +37,7 @@ export const faPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'راهنمای اتصال MCP، SDK و CLI به Wireseal',
       description:
-        'اتصال سریع Claude Code، Cursor، Cline، سرور MCP و SDKهای TypeScript و Python به {models} مدل رایگان هوش مصنوعی با یک دستور CLI.',
+        'اتصال سریع Claude Code، Grok Build، Cline، سرور MCP و SDKهای TypeScript و Python به {models} مدل رایگان هوش مصنوعی با یک دستور CLI.',
       ogAlt: 'راهنمای اتصال Wireseal به OpenAI، Anthropic، Claude Code و MCP',
     },
     '/status': {
@@ -199,7 +199,7 @@ export const faPages: LocalizedPagesCopy = {
     faq3Q: 'کدام APIهای رایگان LLM از عدم ذخیره داده (ZDR) پشتیبانی می‌کنند؟',
     faq3ATemplate:
       'ارائه‌دهندگان واجد شرایط شامل {zdrNames} هستند. پسوند ‎:zdr را اضافه کنید یا حالت ZDR-Only را برای کلیدتان فعال کنید. اگر مسیر واجد شرایطی در دسترس نباشد، Wireseal خطای HTTP 422 را برمی‌گرداند. می‌توانید ‎:zdr را با ‎:redact ترکیب کنید.',
-    faq4Q: 'آیا می‌توان از این APIهای رایگان در OpenAI SDK، Claude Code، Cursor و MCP استفاده کرد؟',
+    faq4Q: 'آیا می‌توان از این APIهای رایگان در OpenAI SDK، Claude Code، Grok Build و MCP استفاده کرد؟',
     faq4ATemplate:
       'بله. Wireseal اندپوینت‌های OpenAI Chat ({apiUrl}/v1/chat/completions)، OpenAI Responses ({apiUrl}/v1/responses)، Anthropic Messages ({apiUrl}/v1/messages برای Claude Code)، سرور MCP ({apiUrl}/mcp) و اندپوینت‌های چندرسانه‌ای را پشت یک کلید رایگان wsl_live_ ارائه می‌دهد.',
   },

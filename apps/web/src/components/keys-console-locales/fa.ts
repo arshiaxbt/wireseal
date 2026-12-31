@@ -215,7 +215,7 @@ export const FA_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'کلید ساخته شد — یک‌بار کپی کنید',
   dismiss: 'بستن',
   copyKey: 'کپی کلید',
-  keyLabelPlaceholder: 'نام کلید (مثلاً Cursor، Claude Code)',
+  keyLabelPlaceholder: 'نام کلید (مثلاً Grok Build، Claude Code)',
   createKeyBtn: 'ساخت کلید',
   zdrToggleShort: 'فقط ZDR',
   verifiedBadge: 'تأییدشده',

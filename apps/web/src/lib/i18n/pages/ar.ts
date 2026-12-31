@@ -38,7 +38,7 @@ export const arPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'دليل ربط خادم Wireseal MCP وSDK وCLI',
       description:
-        'إعداد فوري لخادم Wireseal MCP وTypeScript/Python SDK وCLI وClaude Code وCursor وCline وOpenAI/Anthropic عبر {models} نموذجاً مجانياً.',
+        'إعداد فوري لخادم Wireseal MCP وTypeScript/Python SDK وCLI وClaude Code وGrok Build وCline وOpenAI/Anthropic عبر {models} نموذجاً مجانياً.',
       ogAlt: 'دليل ربط Wireseal مع OpenAI وAnthropic وClaude Code وMCP',
     },
     '/status': {
@@ -200,7 +200,7 @@ export const arPages: LocalizedPagesCopy = {
     faq3Q: 'أي واجهات LLM API مجانية تدعم عدم الاحتفاظ بالبيانات (ZDR)؟',
     faq3ATemplate:
       'من المزوّدين المؤهلين {zdrNames}. أضف ‎:zdr أو فعّل ZDR-Only على مفتاحك. إذا لم يتوفر مسار مؤهل، يُرجع Wireseal الخطأ HTTP 422. يمكنك الجمع بين ‎:zdr و‎:redact.',
-    faq4Q: 'هل يمكنني استخدام واجهات AI API المجانية مع OpenAI SDK وAnthropic Claude Code وCursor وMCP؟',
+    faq4Q: 'هل يمكنني استخدام واجهات AI API المجانية مع OpenAI SDK وAnthropic Claude Code وGrok Build وMCP؟',
     faq4ATemplate:
       'نعم. يوفّر Wireseal واجهة OpenAI Chat Completions ({apiUrl}/v1/chat/completions)، وOpenAI Responses ({apiUrl}/v1/responses)، وAnthropic Messages الأصلية ({apiUrl}/v1/messages لـ Claude Code)، وخادم Streamable HTTP MCP ({apiUrl}/mcp)، ونقطة القرارات المعايرة (/v1/decisions)، ونقاط الوسائط المتعددة خلف مفتاح wsl_live_ واحد بتكلفة $0.00 و0% عمولة BYOK وحماية Anti-StealC لاستدعاءات الأدوات.',
   },

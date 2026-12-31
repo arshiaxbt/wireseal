@@ -37,7 +37,7 @@ export const zhPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'Wireseal MCP 服务器、SDK 与 CLI 接入指南',
       description:
-        '一行命令配置 Claude Code、Cursor、Cline、TypeScript/Python SDK 与 MCP 服务器，无缝接入 {models} 个免费 AI 模型。',
+        '一行命令配置 Claude Code、Grok Build、Cline、TypeScript/Python SDK 与 MCP 服务器，无缝接入 {models} 个免费 AI 模型。',
       ogAlt: 'Wireseal OpenAI、Anthropic、Claude Code 与 MCP 接入指南',
     },
     '/status': {
@@ -197,7 +197,7 @@ export const zhPages: LocalizedPagesCopy = {
     faq3Q: '哪些免费 LLM API 支持零数据保留 (ZDR)？',
     faq3ATemplate:
       '符合条件的提供商包括 {zdrNames}。请添加 :zdr 后缀，或为密钥启用 ZDR-Only。如果没有符合条件的路由，Wireseal 会返回 HTTP 422。:zdr 可与 :redact 一起使用。',
-    faq4Q: '能否在 OpenAI SDK、Claude Code、Cursor 与 MCP 中使用这些免费 API？',
+    faq4Q: '能否在 OpenAI SDK、Claude Code、Grok Build 与 MCP 中使用这些免费 API？',
     faq4ATemplate:
       '完全可以。Wireseal 提供 OpenAI Chat ({apiUrl}/v1/chat/completions)、OpenAI Responses ({apiUrl}/v1/responses)、原生 Anthropic Messages ({apiUrl}/v1/messages)、Streamable HTTP MCP ({apiUrl}/mcp) 与多模态接口，一把免费密钥全打通。',
   },

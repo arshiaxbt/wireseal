@@ -38,7 +38,7 @@ export const jaPages: LocalizedPagesCopy = {
     '/connect': {
       title: 'Wireseal MCPサーバー・SDK・CLI接続ガイド',
       description:
-        '{models}個の検証済み無料AIモデル向けにMCPサーバー、TypeScript/Python SDK、CLI、Claude Code、Cursor、Clineを即座に接続。',
+        '{models}個の検証済み無料AIモデル向けにMCPサーバー、TypeScript/Python SDK、CLI、Claude Code、Grok Build、Clineを即座に接続。',
       ogAlt: 'OpenAI・Anthropic・Claude Code・MCP向けWireseal接続ガイド',
     },
     '/status': {
@@ -200,7 +200,7 @@ export const jaPages: LocalizedPagesCopy = {
     faq3Q: 'ゼロデータ保持（ZDR）に対応した無料LLM APIはありますか？',
     faq3ATemplate:
       '対象プロバイダーには {zdrNames} があります。:zdr を付けるか、キーの ZDR-Only を有効にしてください。条件を満たす経路がない場合、Wireseal は HTTP 422 を返します。:redact との併用も可能です。',
-    faq4Q: 'OpenAI SDK、Anthropic Claude Code、Cursor、MCPで無料AI APIを使えますか？',
+    faq4Q: 'OpenAI SDK、Anthropic Claude Code、Grok Build、MCPで無料AI APIを使えますか？',
     faq4ATemplate:
       'はい。Wiresealは1つの$0.00 wsl_live_キー（BYOK手数料0%、Anti-StealCツール保護付き）でOpenAI Chat Completions ({apiUrl}/v1/chat/completions)、OpenAI Responses ({apiUrl}/v1/responses)、ネイティブAnthropic Messages (Claude Code向け {apiUrl}/v1/messages)、Streamable HTTP MCP ({apiUrl}/mcp)、Calibrated Decisions (/v1/decisions)、各種マルチモーダルエンドポイントを提供しています。',
   },

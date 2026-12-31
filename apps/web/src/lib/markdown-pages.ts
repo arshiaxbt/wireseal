@@ -631,7 +631,7 @@ ${hub.faqs.map((faq) => `### ${faq.question}\n${faq.answer}`).join('\n\n')}`,
       status: 200,
       markdown: `# Wireseal Connect — SDKs, MCP Server & IDE Setup
 
-> Drop-in setup for OpenAI SDK, Anthropic SDK, Claude Code, Cursor, Cline, OpenCode, Vercel AI SDK (\`@wireseal/ai-sdk-provider\`), Python SDK (\`wireseal\`), and Streamable HTTP MCP (\`${API_URL}/mcp\`).
+> Drop-in setup for OpenAI SDK, Anthropic SDK, Claude Code, Grok Build, Cline, OpenCode, Vercel AI SDK (\`@wireseal/ai-sdk-provider\`), Python SDK (\`wireseal\`), and Streamable HTTP MCP (\`${API_URL}/mcp\`).
 
 ## 1-Command Auto Setup (CLI)
 \`\`\`bash

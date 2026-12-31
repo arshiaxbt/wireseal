@@ -215,7 +215,7 @@ export const RU_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'Ключ создан — скопируйте один раз',
   dismiss: 'Скрыть',
   copyKey: 'Копировать ключ',
-  keyLabelPlaceholder: 'Название ключа (напр., Cursor, Claude Code)',
+  keyLabelPlaceholder: 'Название ключа (напр., Grok Build, Claude Code)',
   createKeyBtn: 'Создать ключ',
   zdrToggleShort: 'Только ZDR',
   verifiedBadge: 'Проверено',

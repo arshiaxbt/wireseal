@@ -215,7 +215,7 @@ export const PT_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'Chave criada — copie uma única vez',
   dismiss: 'Dispensar',
   copyKey: 'Copiar chave',
-  keyLabelPlaceholder: 'Nome da chave (ex.: Cursor, Claude Code)',
+  keyLabelPlaceholder: 'Nome da chave (ex.: Grok Build, Claude Code)',
   createKeyBtn: 'Criar chave',
   zdrToggleShort: 'Apenas ZDR',
   verifiedBadge: 'Verificado',

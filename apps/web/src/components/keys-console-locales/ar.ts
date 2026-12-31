@@ -215,7 +215,7 @@ export const AR_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'تم إنشاء المفتاح — انسخه مرة واحدة',
   dismiss: 'إغلاق',
   copyKey: 'نسخ المفتاح',
-  keyLabelPlaceholder: 'تسمية المفتاح (مثلاً Cursor، Claude Code)',
+  keyLabelPlaceholder: 'تسمية المفتاح (مثلاً Grok Build، Claude Code)',
   createKeyBtn: 'إنشاء مفتاح',
   zdrToggleShort: 'ZDR فقط',
   verifiedBadge: 'موثَّق',

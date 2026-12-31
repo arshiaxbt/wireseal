@@ -215,7 +215,7 @@ export const KO_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: '키 생성 완료 — 지금 한 번만 표시됩니다',
   dismiss: '닫기',
   copyKey: '키 복사',
-  keyLabelPlaceholder: '키 이름 (예: Cursor, Claude Code)',
+  keyLabelPlaceholder: '키 이름 (예: Grok Build, Claude Code)',
   createKeyBtn: '키 생성',
   zdrToggleShort: 'ZDR-Only',
   verifiedBadge: '검증됨',

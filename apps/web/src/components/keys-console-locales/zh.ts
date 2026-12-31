@@ -215,7 +215,7 @@ export const ZH_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: '密钥已创建 — 仅显示一次',
   dismiss: '关闭',
   copyKey: '复制密钥',
-  keyLabelPlaceholder: '密钥标签（如 Cursor、Claude Code）',
+  keyLabelPlaceholder: '密钥标签（如 Grok Build、Claude Code）',
   createKeyBtn: '创建密钥',
   zdrToggleShort: '仅限 ZDR',
   verifiedBadge: '已验证',

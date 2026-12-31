@@ -215,7 +215,7 @@ export const EN_KEYS_UI: KeysUiStrings = {
   createdKeyHeadline: 'Key created — copy once',
   dismiss: 'Dismiss',
   copyKey: 'Copy Key',
-  keyLabelPlaceholder: 'Key label (e.g. Cursor, Claude Code)',
+  keyLabelPlaceholder: 'Key label (e.g. Grok Build, Claude Code)',
   createKeyBtn: 'Create Key',
   zdrToggleShort: 'ZDR-Only',
   verifiedBadge: 'Verified',

@@ -8,7 +8,7 @@ metadata:
 
 # Wireseal MCP & Sandbox — Agent Host Integration
 
-Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
+Use this skill when connecting Claude Desktop, Claude Code, Grok Build, Windsurf, VS Code, ChatGPT, or custom autonomous agents to Wireseal's Streamable HTTP MCP servers and zero-spend testing sandbox.
 
 ## MCP Servers (Streamable HTTP, Protocol `2025-03-26`, negotiates up to `2026-07-28` + SEP-1865 MCP Apps)
 - **Product Gateway MCP:** `https://api.wireseal.dev/mcp` (OAuth 2.1 + S256 PKCE / CIMD / DCR or `Authorization: Bearer wsl_live_...`)

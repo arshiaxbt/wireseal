@@ -282,7 +282,7 @@ console.log(meta.receiptId, meta.servedProvider);`,
     whenChooseWireseal: [
       'You are building Next.js or AI SDK apps and want recurring $0.00 zero-card inference instead of paying token bills or risking trial expiration.',
       'You want cryptographic Ed25519 receipts, fail-closed :zdr (HTTP 422), and RAM-only :redact secret scrubbing inside Vercel AI SDK calls.',
-      'You want one gateway key that works identically across Next.js, Python, Claude Code, Cursor, and MCP hosts.',
+      'You want one gateway key that works identically across Next.js, Python, Claude Code, Grok Build, and MCP hosts.',
       'You want an open-source, self-hostable gateway with zero vendor lock-in.',
     ],
     whenChooseCompetitor: [
@@ -539,12 +539,12 @@ console.log(meta.receiptId, meta.zdrEnforced);`,
       },
       {
         feature: 'Protocol & Client Reach',
-        wireseal: 'Anthropic /v1/messages (Claude Code), OpenAI /v1 (Kilo Code, Cursor, Cline, Codex, Windsurf, Aider), MCP (/mcp)',
+        wireseal: 'Anthropic /v1/messages (Claude Code), OpenAI /v1 (Kilo Code, Grok Build, Cline, Codex, Windsurf, Aider), MCP (/mcp)',
         competitor: 'OpenAI-compatible endpoint optimized for Kilo Code',
       },
     ] satisfies readonly ComparisonRow[],
     whenChooseWireseal: [
-      'You use Kilo Code (or Cursor, Claude Code, Cline, Codex CLI) and want Kilo’s free tier stacked with dozens of other zero-card pools so 429 limits never stall your session.',
+      'You use Kilo Code (or Grok Build, Claude Code, Cline, Codex CLI) and want Kilo’s free tier stacked with dozens of other zero-card pools so 429 limits never stall your session.',
       'You work on private repositories and need fail-closed :zdr (HTTP 422) plus RAM-only :redact secret scrubbing.',
       'You want Ed25519 cryptographic receipts and open-source AGPL/Apache auditability.',
     ],

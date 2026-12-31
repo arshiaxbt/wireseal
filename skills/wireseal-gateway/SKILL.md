@@ -38,7 +38,7 @@ When present, error.wireseal.exhaustedProviders[] contains WiresealExhaustedProv
 # Authenticate and store key in ~/.wireseal/config.json (0600)
 npx @wireseal/cli login
 
-# Auto-configure Claude Code, Cursor, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
+# Auto-configure Claude Code, Grok Build, Cline, OpenCode, Codex, Windsurf, Zed, Continue, Aider, Roo Code, Open WebUI, or .env
 npx @wireseal/cli init
 
 # Explore catalog, launch coding agents, run prompts, inspect usage, manage combos & cooldowns

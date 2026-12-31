@@ -17,7 +17,7 @@ import { CopyButton } from '@/components/copy-button';
 
 const GUIDES_INDEX_TITLE = 'Free AI API Setup Guides — IDEs, SDKs & ZDR';
 const GUIDES_INDEX_DESCRIPTION =
-  'Copy-paste free AI API setup and 429 rescue guides for Claude Code, Cursor, Codex CLI, Windsurf, Cline, Aider, Open WebUI, Vercel AI SDK, and ZDR.';
+  'Copy-paste free AI API setup and 429 rescue guides for Claude Code, Grok Build, Codex CLI, Windsurf, Cline, Aider, Open WebUI, Vercel AI SDK, and ZDR.';
 
 export const metadata: Metadata = buildSeoMetadata({
   title: GUIDES_INDEX_TITLE,
@@ -26,6 +26,7 @@ export const metadata: Metadata = buildSeoMetadata({
   ogImageAlt: 'Wireseal Developer Setup & Error-Rescue Guides',
   keywords: [
     'free Claude Code API',
+    'free API for Grok Build IDE',
     'free API for Cursor IDE',
     'free Codex CLI API',
     'free Aider API',
@@ -53,7 +54,7 @@ const GUIDES_INDEX_FAQS: readonly SeoFaqItem[] = [
       'Use wireseal/never-stop for the 8-model flagship cross-provider cascade, :never-stop on any specific model ID for a 4-model distinct-provider peer chain (or wireseal/combo/<slug> for saved up to 8-step custom chains), :redact for RAM-only secret & PII scrubbing, :compact to shrink repetitive stack traces and stale tool outputs, and :zdr for fail-closed Zero Data Retention (HTTP 422 if zero ZDR routes exist).',
   },
   {
-    question: 'Can I configure Claude Code, Cursor, and Cline automatically via CLI?',
+    question: 'Can I configure Claude Code, Grok Build, and Cline automatically via CLI?',
     answer:
       'Yes. Run npx @wireseal/cli init (or pass --client claude-code) to detect local tools, write clean gateway configuration, and verify live connectivity with Ed25519 receipt inspection.',
   },
@@ -138,7 +139,7 @@ export default function GuidesIndexPage() {
         <div className="min-w-0 space-y-1.5">
           <h1 className={pageTitle}>Setup Guides</h1>
           <p className={pageSubtitle}>
-            Connect Claude Code, Cursor, Codex, Cline, Aider, SDKs, or ZDR pools in under a minute.
+            Connect Claude Code, Grok Build, Codex, Cline, Aider, SDKs, or ZDR pools in under a minute.
           </p>
         </div>
         <Link

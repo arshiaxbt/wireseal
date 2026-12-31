@@ -295,3 +295,14 @@ test('Spanish comparison button fits both its icon and label', async ({ page }) 
   expect(inset).toBeGreaterThan(4);
   expect(iconWidth).toBe(iconHeight);
 });
+
+for (const [locale, route] of [['ar', '/status'], ['ru', '/status'], ['de', '/observatory']] as const) {
+  test(`${locale} ${route} keeps the whole workspace title beside its actions or above them`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 812 });
+    await visit(page, locale, route);
+    const header = page.locator('[data-workspace-strip]');
+    for (const element of [header, header.getByRole('heading')]) {
+      expect(await element.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+  });
+}

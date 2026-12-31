@@ -334,6 +334,7 @@ export async function writeChatTabSessionKey(
   owner: string | null,
   apiKey: string,
   storageOverride?: Storage | null,
+  shouldCommit?: () => boolean,
 ): Promise<boolean> {
   const storage = getSafeSessionStorage(storageOverride);
   const subtle = globalThis.crypto?.subtle;
@@ -345,6 +346,7 @@ export async function writeChatTabSessionKey(
     globalThis.crypto.getRandomValues(iv);
     const plaintext = new TextEncoder().encode(apiKey);
     const ciphertext = await subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, plaintext);
+    if (shouldCommit && !shouldCommit()) return false;
     const envelope = JSON.stringify({
       v: 2,
       owner,

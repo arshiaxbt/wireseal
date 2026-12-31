@@ -640,20 +640,22 @@ export function ChatWorkspace() {
     };
   }, [lastMintedKey]);
 
+  const sessionKeyWriteSeqRef = React.useRef(0);
+
   // Persist encrypted tab-only key when opt-in toggle is enabled (wait until initial hydration completes)
   React.useEffect(() => {
     if (sessionPending || keyOwner !== owner) return;
-    let cancelled = false;
+    const seq = ++sessionKeyWriteSeqRef.current;
     if (rememberInTab && effectiveApiKey) {
-      void writeChatTabSessionKey(owner, effectiveApiKey).then(() => {
-        if (cancelled) clearChatTabSessionKey();
-      });
+      void writeChatTabSessionKey(
+        owner,
+        effectiveApiKey,
+        undefined,
+        () => sessionKeyWriteSeqRef.current === seq,
+      );
     } else {
       clearChatTabSessionKey();
     }
-    return () => {
-      cancelled = true;
-    };
   }, [rememberInTab, effectiveApiKey, owner, keyOwner, sessionPending]);
 
   const [telemetryRevision, refreshTelemetry] = React.useReducer((value: number) => value + 1, 0);

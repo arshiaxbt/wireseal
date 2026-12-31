@@ -768,7 +768,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
       '/security': {
         title: 'Wireseal Security Architecture',
         summary:
-          'Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, :redact RAM-only secret shield, Anti-StealC tool-call schema firewall, AES-256-GCM vault encryption, and SSRF egress controls.',
+          'Ed25519 receipt signing, 15-minute C2SP tlog-tiles Merkle compaction, :redact RAM-only secret shield, Anti-StealC tool-call schema firewall, AES-256-GCM vault encryption, and SSRF egress controls. No official token or cryptocurrency: Wireseal is an open-source AI gateway and has no official cryptocurrency, memecoin, presale, or ICO on Solana or any other blockchain. Any token using the Wireseal name, logo, or wireseal.dev URL is unauthorized and unaffiliated with Wireseal; we receive no fees or allocation from it and accept no liability for losses. The maintainer’s only legitimate on-chain address is 0xarshia.eth, used solely for voluntary open-source grants and donations (wireseal.dev/funding.json). Canonical notice: https://wireseal.dev/security#no-token.',
       },
       '/privacy': {
         title: 'Wireseal Privacy Policy',

@@ -235,6 +235,10 @@ function subscribeRoutingPrefs(listener: () => void): () => void {
   };
 }
 
+function getClientZdrOnlySnapshot(): boolean {
+  return readRoutingPrefs({ search: '' }).zdrOnly;
+}
+
 function getClientThemePrefSnapshot(): ThemePreference {
   const rawPref = document.documentElement.dataset.themePref;
   return rawPref === 'dark' || rawPref === 'light' || rawPref === 'system' ? rawPref : 'system';
@@ -297,16 +301,41 @@ export function AppProviders({
 
   const zdrOnly = React.useSyncExternalStore(
     subscribeRoutingPrefs,
-    () => readRoutingPrefs().zdrOnly,
+    getClientZdrOnlySnapshot,
     () => false,
   );
 
-  const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
-    const prev = typeof window !== 'undefined' ? readRoutingPrefs().zdrOnly : false;
-    const next = typeof action === 'function' ? action(prev) : action;
-    if (typeof window !== 'undefined') {
-      writeRoutingPrefs({ zdrOnly: next });
+  // Honor explicit `?zdr=1|true` URL opt-in ONCE on mount without clobbering subsequent OFF clicks.
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const search = window.location?.search ?? '';
+    if (!search) return;
+    try {
+      const zdrParam = new URLSearchParams(search).get('zdr')?.trim().toLowerCase();
+      if (zdrParam === '1' || zdrParam === 'true') {
+        writeRoutingPrefs({ zdrOnly: true });
+      }
+    } catch {
+      // Ignore malformed search strings
     }
+  }, []);
+
+  const setZdrOnly = React.useCallback<React.Dispatch<React.SetStateAction<boolean>>>((action) => {
+    if (typeof window === 'undefined') return;
+    const prev = readRoutingPrefs({ search: '' }).zdrOnly;
+    const next = typeof action === 'function' ? action(prev) : action;
+    if (!next) {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has('zdr')) {
+          url.searchParams.delete('zdr');
+          window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+        }
+      } catch {
+        // Ignore history restrictions in constrained environments
+      }
+    }
+    writeRoutingPrefs({ zdrOnly: next });
   }, []);
   const [activeModelId, setActiveModelId] = React.useState<string>(defaultModelId);
   const [keyModalRequest, setKeyModalRequest] = React.useState<KeyModalRequest | null>(null);

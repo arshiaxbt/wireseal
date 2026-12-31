@@ -101,6 +101,7 @@ import {
   buildMediaSnippet,
   buildUniversalSnippet,
   getTrendingRank,
+  groupMediaByBrand,
   groupModelsByBrand,
   isTrendingModelId,
   LLM_CATEGORIES,
@@ -1486,6 +1487,38 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(deepseekGroup?.models.at(-1)?.model.id).toBe('deepseek/deepseek-v4.1-flash-1017');
       const qwenGroup = groups.find((g) => g.brandKey === 'qwen');
       expect(qwenGroup?.models[0]?.model.id).toBe('qwen/qwen4-35b-a3b');
+
+      // Dynamic model-strength brand ordering: stronger labs rise automatically (no hardcoded brand-fame pinning)
+      const brandStrength = (g: (typeof groups)[number]) => {
+        const maxS = Math.max(
+          ...g.models.map(
+            (e) => 0.5 * e.model.scores.reasoning + 0.5 * e.model.scores.coding + 0.03 * e.model.scores.speed,
+          ),
+        );
+        const flags = g.models.filter((e) => e.model.isFlagship).length;
+        return maxS + Math.min(2.0, flags * 0.45);
+      };
+      for (let i = 1; i < groups.length; i++) {
+        expect(brandStrength(groups[i - 1]!)).toBeGreaterThanOrEqual(brandStrength(groups[i]!));
+      }
+      // On calibrated 9d87de1 catalog, stronger frontier labs rank ahead of OpenAI GPT-OSS automatically
+      const openAiIdx = groups.findIndex((g) => g.brandKey === 'openai');
+      const googleIdx = groups.findIndex((g) => g.brandKey === 'google');
+      const deepseekIdx = groups.findIndex((g) => g.brandKey === 'deepseek');
+      expect(openAiIdx).toBeGreaterThan(googleIdx);
+      expect(openAiIdx).toBeGreaterThan(deepseekIdx);
+
+      // If OpenAI gains a stronger active model, it rises to #1 automatically without manual list edits
+      const boosted = entries.map((e) =>
+        e.model.id.startsWith('openai/')
+          ? { ...e, model: { ...e.model, scores: { reasoning: 100, coding: 100, speed: 100 }, isFlagship: true } }
+          : e,
+      );
+      expect(groupModelsByBrand(boosted)[0]?.brandKey).toBe('openai');
+
+      // Media brands rank dynamically by active model rank + flagship/route depth (no hardcoded openai pin)
+      const imageGroups = groupMediaByBrand(MEDIA_MODELS.filter((m) => m.tabGroup === 'image'));
+      expect(imageGroups[0]?.brandKey).toBe('bfl');
 
       // Older/fast media variants are tucked behind per-brand Show More
       for (const secondaryMediaId of [

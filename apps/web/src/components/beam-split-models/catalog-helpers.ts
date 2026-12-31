@@ -110,10 +110,10 @@ export function applyZdrSlug(modelId: string, zdrOnly: boolean): string {
 }
 
 /**
- * Explicit global real-world brand popularity order for LLM brand sections.
- * Universally recognized frontier AI labs always appear first.
+ * Established broad-audience LLM labs surfaced in the default unfiltered All view.
+ * Section ordering itself is strictly dynamic based on live model capability strength.
  */
-export const BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
+const ESTABLISHED_LLM_BRANDS: ReadonlySet<BrandKey> = new Set([
   'openai',
   'google',
   'deepseek',
@@ -128,10 +128,10 @@ export const BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
   'cohere',
   'xiaomi',
   'tencent',
-];
+]);
 
 /**
- * Curated cross-lab Trending leaderboard ordered by late-2026 developer demand,
+ * Curated cross-lab Trending leaderboard ordered by developer demand,
  * release recency, capability benchmarks, and live zero-card route depth.
  * Offline models are automatically omitted by live availability filtering.
  */
@@ -164,44 +164,6 @@ export function getTrendingRank(modelId: string): number {
   return TRENDING_MODEL_RANK.get(modelId) ?? Number.MAX_SAFE_INTEGER;
 }
 
-export const BRAND_POPULARITY_RANK = new Map<BrandKey, number>(
-  BRAND_POPULARITY_ORDER.map((brand, idx) => [brand, idx]),
-);
-
-/**
- * Explicit mainstream-first brand popularity order for Media & Decision tabs.
- * (`black-forest-labs` resolves to BrandKey `'bfl'` in `getModelBrandKey`.)
- */
-export const MEDIA_BRAND_POPULARITY_ORDER: readonly BrandKey[] = [
-  'openai',
-  'google',
-  'bfl',
-  'elevenlabs',
-  'cloudflare',
-  'nvidia',
-  'perplexity',
-  'deepgram',
-  'microsoft',
-  'cartesia',
-  'inworld',
-  'fish-audio',
-  'cohere',
-  'qwen',
-  'moondream',
-  'langchain',
-  'baai',
-  'vaaya',
-  'canopylabs',
-  'opentyphoon',
-  'ocr-space',
-  'antdigital',
-  'respan',
-];
-
-export const MEDIA_BRAND_POPULARITY_RANK = new Map<BrandKey, number>(
-  MEDIA_BRAND_POPULARITY_ORDER.map((brand, idx) => [brand, idx]),
-);
-
 /**
  * Lesser-known / niche / specialist LLM brands cleanly tucked behind the bottom
  * "Show more" toggle on the default unfiltered All view, while always appearing
@@ -225,20 +187,35 @@ export const NICHE_LLM_BRANDS: ReadonlySet<string> = new Set([
 export function isNicheLlmEntry(entry: EnrichedModelEntry): boolean {
   const brandKey = getModelBrandKey(entry.model);
   if (NICHE_LLM_BRANDS.has(brandKey)) return true;
-  if (BRAND_POPULARITY_RANK.has(brandKey)) return false;
+  if (ESTABLISHED_LLM_BRANDS.has(brandKey)) return false;
   return !entry.model.isFeaturedTop;
 }
 
-export function getLlmBrandOrder(brandKey: BrandKey): number {
-  const idx = BRAND_POPULARITY_RANK.get(brandKey);
-  if (idx !== undefined) return idx;
-  if (NICHE_LLM_BRANDS.has(brandKey)) return 1000;
-  return 500;
+function computeLlmModelStrength(entry: EnrichedModelEntry): number {
+  const { reasoning, coding, speed } = entry.model.scores;
+  return 0.5 * reasoning + 0.5 * coding + 0.03 * speed;
 }
 
-export function getMediaBrandOrder(brandKey: BrandKey): number {
-  const idx = MEDIA_BRAND_POPULARITY_RANK.get(brandKey);
-  return idx !== undefined ? idx : 1000;
+function computeLlmBrandStrength(models: readonly EnrichedModelEntry[]): number {
+  let maxStrength = 0;
+  let flagshipCount = 0;
+  for (const entry of models) {
+    const strength = computeLlmModelStrength(entry);
+    if (strength > maxStrength) maxStrength = strength;
+    if (entry.model.isFlagship) flagshipCount++;
+  }
+  return maxStrength + Math.min(2.0, flagshipCount * 0.45);
+}
+
+function computeMediaBrandRank(models: readonly WiresealMediaModel[], minRank: number): number {
+  let flagshipCount = 0;
+  let maxRouteDepth = 0;
+  for (const model of models) {
+    if (model.isFlagship) flagshipCount++;
+    if (model.routes.length > maxRouteDepth) maxRouteDepth = model.routes.length;
+  }
+  // Lower effective rank appears earlier; flagship presence and route redundancy break ties naturally.
+  return minRank - Math.min(2.0, flagshipCount * 0.6 + Math.min(4, maxRouteDepth) * 0.2);
 }
 
 export interface ModelsUiCopy {
@@ -611,19 +588,29 @@ export function groupMediaByBrand(items: readonly WiresealMediaModel[]): readonl
   return Array.from(grouped.entries())
     .map(([brandKey, models]) => {
       const sorted = [...models].sort((a, b) => a.popularityRank - b.popularityRank);
+      const minRank = sorted[0]?.popularityRank ?? Number.MAX_SAFE_INTEGER;
+      const effectiveRank = computeMediaBrandRank(sorted, minRank);
+      const maxPower = sorted.reduce((best, model) => Math.max(best, model.powerScore), 0);
       return {
         brandKey,
         meta: BRAND_META[brandKey],
         models: sorted,
-        minRank: sorted[0]?.popularityRank ?? Number.MAX_SAFE_INTEGER,
+        minRank,
+        effectiveRank,
+        maxPower,
       };
     })
     .sort((a, b) => {
-      const rankA = getMediaBrandOrder(a.brandKey);
-      const rankB = getMediaBrandOrder(b.brandKey);
-      if (rankA !== rankB) return rankA - rankB;
-      return a.minRank - b.minRank;
-    });
+      if (a.effectiveRank !== b.effectiveRank) return a.effectiveRank - b.effectiveRank;
+      if (a.minRank !== b.minRank) return a.minRank - b.minRank;
+      return b.maxPower - a.maxPower;
+    })
+    .map(({ brandKey, meta, models, minRank }) => ({
+      brandKey,
+      meta,
+      models,
+      minRank,
+    }));
 }
 
 export interface BrandGroup {
@@ -656,18 +643,28 @@ export function groupModelsByBrand(entries: readonly EnrichedModelEntry[]): read
         if (trendA !== trendB) return trendA - trendB;
         return a.model.popularityRank - b.model.popularityRank;
       });
+      const minRank = models.reduce(
+        (best, entry) => Math.min(best, entry.model.popularityRank),
+        Number.MAX_SAFE_INTEGER,
+      );
+      const brandStrength = computeLlmBrandStrength(models);
       return {
         brandKey,
         meta: BRAND_META[brandKey],
         models: sorted,
-        minRank: sorted[0]?.model.popularityRank ?? Number.MAX_SAFE_INTEGER,
+        minRank,
+        brandStrength,
       };
     })
     .sort((a, b) => {
-      const rankA = getLlmBrandOrder(a.brandKey);
-      const rankB = getLlmBrandOrder(b.brandKey);
-      if (rankA !== rankB) return rankA - rankB;
+      if (b.brandStrength !== a.brandStrength) return b.brandStrength - a.brandStrength;
       return a.minRank - b.minRank;
-    });
+    })
+    .map(({ brandKey, meta, models, minRank }) => ({
+      brandKey,
+      meta,
+      models,
+      minRank,
+    }));
 }
 

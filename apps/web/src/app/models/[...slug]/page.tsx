@@ -553,6 +553,15 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
   const zdrLabel = zdrBadgeLabel(model, hasZdrRoute);
   const uniqueProviderCount = new Set(model.routes.map((r) => r.provider)).size;
   const sortedRoutes = [...model.routes].sort((a, b) => a.priority - b.priority);
+  const zdrRouteProviders = Array.from(
+    new Set(
+      sortedRoutes
+        .filter((r) => r.privacyPolicy === 'zdr')
+        .map((r) => PROVIDER_METADATA[r.provider]?.name ?? formatProviderShort(r.provider)),
+    ),
+  );
+  const hasNonZdrRoute = sortedRoutes.some((r) => r.privacyPolicy !== 'zdr');
+  const isMixedZdrModel = hasZdrRoute && hasNonZdrRoute && zdrRouteProviders.length > 0;
 
   const neverStopChainIds =
     resolved.kind === 'llm' ? getNeverStopChainForModel(model.id) : [];
@@ -704,6 +713,11 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
                   <span className="inline-flex items-center gap-1 rounded border border-verified-border bg-verified-bg px-1.5 py-0.5 text-[10px] font-medium text-verified">
                     <ShieldCheck className="size-3" aria-hidden="true" />
                     <span dir="ltr">{zdrLabel}</span>
+                    {isMixedZdrModel && (
+                      <span dir="ltr" className="text-verified/90">
+                        · ZDR via {zdrRouteProviders.join(', ')}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
@@ -829,6 +843,12 @@ export default async function ModelDetailPage({ params }: ModelPageProps) {
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Routes run on your connected free OAuth or BYOK keys at 0% markup.
+              {isMixedZdrModel && (
+                <span className="ms-1.5 text-verified">
+                  ZDR via <bdi dir="ltr" className="font-medium">{zdrRouteProviders.join(', ')}</bdi> — append{' '}
+                  <code dir="ltr" className="font-mono font-semibold">:zdr</code> to lock strictly to ZDR routes.
+                </span>
+              )}
             </p>
           </div>
           <span className="font-mono text-[11px] text-muted-foreground">

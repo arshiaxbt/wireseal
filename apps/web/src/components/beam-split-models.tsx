@@ -326,6 +326,28 @@ export function BeamSplitModels() {
           <span dir="ltr" className="truncate font-medium text-foreground">
             {formatProviderShort(route.provider)}
           </span>
+          {route.privacyPolicy === 'zdr' ? (
+            <span
+              data-route-privacy="zdr"
+              className="shrink-0 rounded border border-verified-border bg-verified-bg px-1 py-px font-mono text-[9.5px] font-medium text-verified"
+            >
+              ZDR
+            </span>
+          ) : route.privacyPolicy === 'upstream-logs-no-train' ? (
+            <span
+              data-route-privacy="upstream-logs-no-train"
+              className="shrink-0 rounded border border-border bg-surface px-1 py-px font-mono text-[9.5px] text-secondary-foreground"
+            >
+              {t.proofDrawer.logs}
+            </span>
+          ) : (
+            <span
+              data-route-privacy="upstream-trains"
+              className="shrink-0 rounded border border-degraded/45 bg-degraded/10 px-1 py-px font-mono text-[9.5px] text-degraded"
+            >
+              {t.proofDrawer.trains}
+            </span>
+          )}
           {methodLabel && (
             <span className="shrink-0 rounded border border-border px-1 py-px font-mono text-[9.5px] text-muted-foreground">
               {methodLabel}
@@ -1531,22 +1553,62 @@ export function BeamSplitModels() {
   const renderPrivacy = (catalog: readonly EvaluableRoute[], live: readonly EvaluableRoute[]) => {
     const policy = summarizeRoutePrivacy(catalog, live);
     if (!policy) return null;
+    const zdrProviders =
+      policy === 'zdr-optional'
+        ? Array.from(
+            new Set(
+              live
+                .filter((r) => r.privacyPolicy === 'zdr')
+                .map((r) => formatProviderShort(r.provider)),
+            ),
+          )
+        : [];
     const label = policy === 'zdr' ? `ZDR · ${t.observatory.modelOnly}`
-      : policy === 'zdr-optional' ? ':zdr'
+      : policy === 'zdr-optional'
+        ? zdrProviders.length > 0
+          ? `ZDR via ${zdrProviders.join(', ')}`
+          : ':zdr'
       : policy === 'upstream-logs-no-train' ? t.proofDrawer.logs : t.proofDrawer.trains;
     return (
       <span
         dir="auto"
+        title={
+          policy === 'zdr-optional' && zdrProviders.length > 0
+            ? `:zdr locks strictly to ZDR routes (${zdrProviders.join(', ')})`
+            : undefined
+        }
         className={cn(
           'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
           policy === 'zdr' ? 'border-verified-border bg-verified-bg text-verified'
-            : policy === 'zdr-optional' ? 'border-verified-border/60 bg-verified-bg/40 text-verified'
+            : policy === 'zdr-optional' ? 'border-verified-border/75 bg-verified-bg/60 text-verified'
             : policy === 'upstream-logs-no-train' ? 'border-border bg-surface text-secondary-foreground'
             : 'border-degraded/45 bg-degraded/10 text-degraded',
         )}
       >
         {label}
       </span>
+    );
+  };
+
+  const renderMixedZdrHint = (catalog: readonly EvaluableRoute[], live: readonly EvaluableRoute[]) => {
+    if (summarizeRoutePrivacy(catalog, live) !== 'zdr-optional') return null;
+    const zdrProviders = Array.from(
+      new Set(
+        live
+          .filter((r) => r.privacyPolicy === 'zdr')
+          .map((r) => formatProviderShort(r.provider)),
+      ),
+    );
+    if (zdrProviders.length === 0) return null;
+    return (
+      <p
+        data-mixed-zdr-hint="true"
+        className="text-[11px] leading-snug text-muted-foreground"
+      >
+        <code dir="ltr" className="font-mono font-medium text-verified">:zdr</code>{' '}
+        locks strictly to{' '}
+        <bdi dir="ltr" className="font-medium text-foreground">{zdrProviders.join(', ')}</bdi>.
+      </p>
     );
   };
 
@@ -1899,6 +1961,7 @@ export function BeamSplitModels() {
                       <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
                       {renderPrivacy(model.routes, liveRoutes)}
                     </div>
+                    {renderMixedZdrHint(model.routes, liveRoutes)}
                     {modelQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={model.id} className="space-y-1 pt-0.5">
                         {modelQuota.routes.map((route) => renderRouteQuotaLine(route))}
@@ -2356,6 +2419,7 @@ export function BeamSplitModels() {
                       </span>
                       {renderPrivacy(media.routes, liveMediaRoutes)}
                     </div>
+                    {renderMixedZdrHint(media.routes, liveMediaRoutes)}
                     {mediaQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={media.id} className="space-y-1 pt-0.5">
                         {mediaQuota.routes.map((route) => renderRouteQuotaLine(route))}

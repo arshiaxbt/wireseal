@@ -2064,6 +2064,7 @@ export function UsageDashboard({
                             {log.receiptId ? (
                               <Link
                                 href={localizePath(`/verify?receipt=${encodeURIComponent(log.receiptId)}`, locale)}
+                                rel="nofollow"
                                 className="inline-flex items-center gap-1 font-medium text-verified hover:underline underline-offset-4 instrument-press"
                               >
                                 <span>{ui.usageLogsVerifyBtn}</span>

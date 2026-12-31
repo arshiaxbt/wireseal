@@ -2316,6 +2316,7 @@ export function KeysConsole({
           {pingState.receiptId && (
             <Link
               href={localizePath(`/verify?receipt=${encodeURIComponent(pingState.receiptId)}`, locale)}
+              rel="nofollow"
               prefetch={false}
               className="inline-flex items-center gap-1 text-[11px] font-medium text-verified hover:underline underline-offset-4"
             >
@@ -2577,6 +2578,7 @@ export function KeysConsole({
                       return (
                         <a
                           href={`${oauthCard.startPath}${modelQuerySuffix}`}
+                          rel="nofollow"
                           className="cta-glint inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                         >
                           <Zap className="size-3 shrink-0" aria-hidden="true" />
@@ -2634,6 +2636,7 @@ export function KeysConsole({
                 {/* Primary 1-Click CTA: OpenRouter */}
                 <a
                   href={`/api/oauth/openrouter/start${modelQuerySuffix}`}
+                  rel="nofollow"
                   className="cta-glint group flex w-full items-center justify-between gap-4 rounded-xl bg-primary px-5 py-4 text-start text-primary-foreground transition-opacity hover:opacity-92 instrument-press"
                 >
                   <div className="flex min-w-0 items-center gap-3.5">
@@ -2671,6 +2674,7 @@ export function KeysConsole({
                       <a
                         key={card.providerId}
                         href={`${card.startPath}${modelQuerySuffix}`}
+                        rel="nofollow"
                         className="group flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border-strong bg-transparent p-3.5 text-start transition-colors hover:border-verified/60 hover:bg-surface-hover instrument-press"
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -3296,6 +3300,7 @@ export function KeysConsole({
                                         : '/verify',
                                       locale,
                                     )}
+                                    rel={pingState.receiptId ? 'nofollow' : undefined}
                                     prefetch={false}
                                     className="font-medium text-verified hover:underline underline-offset-4"
                                   >
@@ -4270,6 +4275,7 @@ export function KeysConsole({
                   ) : (
                     <Link
                       href={localizePath('/models?tab=my-access', locale)}
+                      rel="nofollow"
                       prefetch={false}
                       className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
                     >
@@ -4528,6 +4534,7 @@ export function KeysConsole({
                               return (
                                 <a
                                   href={`${oauthCard.startPath}${modelQuerySuffix}`}
+                                  rel="nofollow"
                                   className="cta-glint inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                                 >
                                   <Zap className="size-3 shrink-0" aria-hidden="true" />
@@ -5205,6 +5212,7 @@ export function KeysConsole({
                               <div className="flex flex-wrap items-center gap-3">
                                 <a
                                   href={`${card.startPath}${modelQuerySuffix}`}
+                                  rel="nofollow"
                                   data-provider-connect={providerId}
                                   className={cn(
                                     'inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold instrument-press',
@@ -6030,6 +6038,7 @@ function SmartPoolAdvisor({
           </span>
           <Link
             href={localizePath('/models?tab=my-access', locale)}
+            rel="nofollow"
             prefetch={false}
             title={ui.unlockedOpenCatalogLink}
             className="inline-flex items-center gap-1 text-secondary-foreground underline-offset-4 hover:text-foreground hover:underline"
@@ -6290,6 +6299,7 @@ const ProviderLedgerRow = React.memo(function ProviderLedgerRow({
                   {inlineOAuthHref && (
                     <a
                       href={inlineOAuthHref}
+                      rel="nofollow"
                       className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary px-3 py-1 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                     >
                       <Zap className="size-3" aria-hidden="true" />

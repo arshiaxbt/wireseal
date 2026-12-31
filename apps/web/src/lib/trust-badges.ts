@@ -20,7 +20,7 @@ export const TRUST_BADGE_HEADERS = {
   'Cache-Control': 'public, max-age=300, s-maxage=300',
   'Cross-Origin-Resource-Policy': 'cross-origin',
   'Access-Control-Allow-Origin': '*',
-  'X-Robots-Tag': 'noindex, follow',
+  'X-Robots-Tag': 'noindex, nofollow',
 } as const;
 
 export interface StaticBadgeDefinition {

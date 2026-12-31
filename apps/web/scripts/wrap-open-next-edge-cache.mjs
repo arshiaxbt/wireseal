@@ -250,6 +250,7 @@ const STATIC_HTML_PATHS = [
   '/free/gpt-6-api',
   '/free/qwen-api',
   '/guides',
+  '/guides/claude-code-gateway',
   '/guides/cloudflare-workers-ai-gateway-9-bugs-postmortem',
   '/guides/deploy-on-railway',
   '/guides/fix-openai-429-insufficient-quota-free',
@@ -279,6 +280,8 @@ const STATIC_HTML_PATHS = [
   '/guides/free-sillytavern-api',
   '/guides/free-vercel-ai-sdk-api',
   '/guides/free-windsurf-api',
+  '/guides/helicone-to-wireseal',
+  '/guides/litellm-to-wireseal',
   '/guides/openrouter-50-requests-per-day-limit',
   '/guides/openrouter-alternatives-free',
   '/guides/verify-ai-model-authenticity-ed25519',
@@ -314,6 +317,8 @@ const ALL_CANONICAL_HTML_PATHS = Array.from(
   ]),
 ).sort();
 
+const VALID_HTML_PATHS = new Set(ALL_CANONICAL_HTML_PATHS);
+
 const SPECIAL_CONTENT_TYPES = {
   '/pricing.md': 'text/markdown; charset=utf-8',
   '/auth.md': 'text/markdown; charset=utf-8',
@@ -330,6 +335,7 @@ const SPECIAL_CONTENT_TYPES = {
   '/schemamap.xml': 'application/xml; charset=utf-8',
   '/openapi.json': 'application/json; charset=utf-8',
   '/server.json': 'application/json; charset=utf-8',
+  '/funding.json': 'application/json; charset=utf-8',
   '/.well-known/ard.json': 'application/ai-catalog+json',
   '/.well-known/did.json': 'application/did+json; charset=utf-8',
   '/.well-known/ai-catalog.json': 'application/ai-catalog+json',
@@ -357,16 +363,21 @@ const SPECIAL_CONTENT_TYPES = {
 
 export function buildAgentDiscoveryLinkHeader(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  const mdTwin = clean === "/" || clean === "" ? "/index.md" : `${clean}.md`;
-  return [
+  const links = [
     '</.well-known/api-catalog>; rel="api-catalog"',
     '</.well-known/ard.json>; rel="ard"',
     '</llms.txt>; rel="describedby"; type="text/markdown"',
-    `<${mdTwin}>; rel="alternate"; type="text/markdown"`,
+  ];
+  if (VALID_HTML_PATHS.has(clean)) {
+    const mdTwin = clean === "/" || clean === "" ? "/index.md" : `${clean}.md`;
+    links.push(`<${mdTwin}>; rel="alternate"; type="text/markdown"`);
+  }
+  links.push(
     '</sitemap.xml>; rel="sitemap"; type="application/xml"',
     '</openapi.json>; rel="service-desc"; type="application/openapi+json"',
     '</.well-known/mcp/server-card.json>; rel="mcp-server-card"',
-  ].join(", ");
+  );
+  return links.join(", ");
 }
 
 export function appendVaryTokens(headers, requiredTokens) {
@@ -419,7 +430,7 @@ export function resolveLocalizedRouteLanguage(pathname) {
   return match ? match[1] : null;
 }
 
-export function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
+export function ensureHtmlAgentAndSecurityHeaders(headers, pathname, status = 200) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) return;
   const contentLang = resolveLocalizedRouteLanguage(pathname);
@@ -427,7 +438,7 @@ export function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
     headers.set("Content-Language", contentLang);
   }
   const existingLink = headers.get("link") || "";
-  if (!existingLink.includes('rel="api-catalog"')) {
+  if (status === 200 && !existingLink.includes('rel="api-catalog"')) {
     headers.append("Link", buildAgentDiscoveryLinkHeader(pathname));
   }
   appendVaryTokens(headers, ["Accept", "User-Agent"]);
@@ -636,16 +647,21 @@ function enforceStagingRobotsHeader(headers, url, env) {
 
 function buildAgentDiscoveryLinkHeader(pathname) {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  const mdTwin = clean === "/" || clean === "" ? "/index.md" : \`\${clean}.md\`;
-  return [
+  const links = [
     '</.well-known/api-catalog>; rel="api-catalog"',
     '</.well-known/ard.json>; rel="ard"',
     '</llms.txt>; rel="describedby"; type="text/markdown"',
-    \`<\${mdTwin}>; rel="alternate"; type="text/markdown"\`,
+  ];
+  if (VALID_HTML_PATHS.has(clean)) {
+    const mdTwin = clean === "/" || clean === "" ? "/index.md" : \`\${clean}.md\`;
+    links.push(\`<\${mdTwin}>; rel="alternate"; type="text/markdown"\`);
+  }
+  links.push(
     '</sitemap.xml>; rel="sitemap"; type="application/xml"',
     '</openapi.json>; rel="service-desc"; type="application/openapi+json"',
     '</.well-known/mcp/server-card.json>; rel="mcp-server-card"',
-  ].join(", ");
+  );
+  return links.join(", ");
 }
 
 function appendVaryTokens(headers, requiredTokens) {
@@ -667,7 +683,7 @@ function appendVaryTokens(headers, requiredTokens) {
   }
 }
 
-function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
+function ensureHtmlAgentAndSecurityHeaders(headers, pathname, status = 200) {
   const ct = (headers.get("content-type") || "").toLowerCase();
   if (!ct.includes("text/html")) return;
   const contentLang = resolveLocalizedRouteLanguage(pathname);
@@ -675,7 +691,7 @@ function ensureHtmlAgentAndSecurityHeaders(headers, pathname) {
     headers.set("Content-Language", contentLang);
   }
   const existingLink = headers.get("link") || "";
-  if (!existingLink.includes('rel="api-catalog"')) {
+  if (status === 200 && !existingLink.includes('rel="api-catalog"')) {
     headers.append("Link", buildAgentDiscoveryLinkHeader(pathname));
   }
   appendVaryTokens(headers, ["Accept", "User-Agent"]);
@@ -1047,6 +1063,9 @@ function maybeFastHeadResponse(request, url, env) {
       "X-Wireseal-Edge-Cache": "HEAD-FAST",
     };
     if (pathname === "/pricing.md" || pathname === "/index.md") specialHeaders["Content-Language"] = "en";
+    if (pathname === "/funding.json" || pathname === "/server.json") {
+      specialHeaders["X-Robots-Tag"] = "noindex, follow";
+    }
     if (pathname === "/.well-known/search") {
       specialHeaders["Vary"] = "Accept";
       specialHeaders["Accept-Query"] = "q";
@@ -1178,7 +1197,7 @@ export default {
         return uncachedResp;
       }
       const patchedHeaders = new Headers(uncachedResp.headers);
-      ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname);
+      ensureHtmlAgentAndSecurityHeaders(patchedHeaders, url.pathname, uncachedResp.status);
       enforcePrivateResponseHeaders(patchedHeaders, url.pathname);
       enforceStagingRobotsHeader(patchedHeaders, url, env);
       return applyNonceCspToHtmlResponse(uncachedResp, patchedHeaders, url.pathname, false, env);
@@ -1222,7 +1241,7 @@ export default {
             "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
             "X-Wireseal-Edge-Cache": "STATIC-ASSET",
           });
-          ensureHtmlAgentAndSecurityHeaders(staticHeaders, url.pathname);
+          ensureHtmlAgentAndSecurityHeaders(staticHeaders, url.pathname, 200);
           enforceStagingRobotsHeader(staticHeaders, url, env);
           return applyNonceCspToHtmlResponse(
             new Response(assetResp.body, { status: 200 }),
@@ -1258,7 +1277,7 @@ export default {
         if ((headers.get("content-type") || "").toLowerCase().includes("text/html")) {
           // Keep HTML cached strictly inside versioned caches.default (never in unversioned outer CDN/browser)
           headers.set("Cache-Control", "public, max-age=0, s-maxage=0, must-revalidate");
-          ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
+          ensureHtmlAgentAndSecurityHeaders(headers, url.pathname, hit.status);
         }
         headers.set("X-Wireseal-Edge-Cache", "HIT");
         return applyNonceCspToHtmlResponse(hit, headers, url.pathname, false, env);
@@ -1274,7 +1293,7 @@ export default {
         : safeRequest;
     const resp = await innerWorker.fetch(originFetchRequest, env, ctx);
     const headers = new Headers(resp.headers);
-    ensureHtmlAgentAndSecurityHeaders(headers, url.pathname);
+    ensureHtmlAgentAndSecurityHeaders(headers, url.pathname, resp.status);
     if (resp.status !== 200 || resp.body === null) {
       // Preserve 204/205/304 null bodies and stream redirects/errors directly.
       headers.set("X-Wireseal-Edge-Cache", "MISS");

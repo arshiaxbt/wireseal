@@ -838,6 +838,7 @@ export function ChainDrawer({ open, initialModelIds, onClose }: ChainDrawerProps
                   <div className="flex flex-wrap items-center justify-end gap-3 pt-1 text-xs">
                     <Link
                       href={saveComboHref}
+                      rel="nofollow"
                       onClick={onClose}
                       className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground hover:underline underline-offset-4"
                     >

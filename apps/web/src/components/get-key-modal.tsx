@@ -490,6 +490,7 @@ function GetKeyModalDialog({
               {unlinkedServingOAuth[0] ? (
                 <a
                   href={unlinkedServingOAuth[0].startPath}
+                  rel="nofollow"
                   className="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4 hover:text-verified"
                 >
                   <Zap className="size-3 shrink-0 text-verified" />
@@ -504,6 +505,7 @@ function GetKeyModalDialog({
                 connectedModelRoutes.length === 0 && (
                   <Link
                     href={providerSetupHref}
+                    rel="nofollow"
                     onClick={onClose}
                     className="shrink-0 font-semibold text-foreground underline underline-offset-4"
                   >
@@ -616,6 +618,7 @@ function GetKeyModalDialog({
                   <a
                     key={opt.provider}
                     href={opt.startPath}
+                    rel="nofollow"
                     className={
                       idx === 0
                         ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
@@ -641,6 +644,7 @@ function GetKeyModalDialog({
               <motion.div key="byok" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
                 <Link
                   href={providerSetupHref}
+                  rel="nofollow"
                   onClick={onClose}
                   className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                 >
@@ -689,6 +693,7 @@ function GetKeyModalDialog({
                 )}
                 <Link
                   href={localizePath('/models?zdr=1', locale)}
+                  rel="nofollow"
                   onClick={onClose}
                   className="font-medium text-foreground underline underline-offset-4 hover:text-verified"
                 >

@@ -1,0 +1,97 @@
+{
+  "version": "v1.0.0",
+  "entity": {
+    "type": "individual",
+    "role": "maintainer",
+    "name": "Arshia",
+    "email": "support@wireseal.dev",
+    "description": "Independent open-source maintainer building Wireseal, a verifiable zero-markup AI API gateway and transparency log.",
+    "webpageUrl": {
+      "url": "https://wireseal.dev"
+    }
+  },
+  "projects": [
+    {
+      "guid": "wireseal",
+      "name": "Wireseal",
+      "description": "Open-source AI API gateway (AGPL-3.0-only server, Apache-2.0 SDKs and CLI) unifying zero-card recurring free AI providers behind OpenAI, Anthropic, Responses, and MCP endpoints with 0% BYOK markup, RAM-only :redact secret scrubbing, fail-closed :zdr routing, Ed25519 receipts, and an RFC 6962 C2SP Merkle transparency log.",
+      "webpageUrl": {
+        "url": "https://wireseal.dev"
+      },
+      "repositoryUrl": {
+        "url": "https://github.com/arshiaxbt/wireseal",
+        "wellKnown": "https://github.com/arshiaxbt/wireseal/blob/main/.well-known/funding-manifest-urls"
+      },
+      "licenses": [
+        "spdx:AGPL-3.0-only",
+        "spdx:Apache-2.0"
+      ],
+      "tags": [
+        "artificial-intelligence",
+        "api",
+        "cryptography",
+        "developer-tools",
+        "privacy",
+        "security",
+        "server"
+      ]
+    }
+  ],
+  "funding": {
+    "channels": [
+      {
+        "guid": "crypto-usdc-eth",
+        "type": "other",
+        "address": "0xarshia.eth (0xcd0b67a61e5e8f4616c19e421e929813b6d947df)",
+        "description": "Direct USDC or ETH transfers on Ethereum, Base, Optimism, or Arbitrum to support hosting and open-source maintenance."
+      },
+      {
+        "guid": "direct-grant",
+        "type": "other",
+        "address": "mailto:support@wireseal.dev",
+        "description": "Email support@wireseal.dev for open-source grants, Request Finance USDC invoices, or Founding Sponsor inquiries."
+      }
+    ],
+    "plans": [
+      {
+        "guid": "hosting-support",
+        "status": "active",
+        "name": "Hosting and infrastructure support",
+        "description": "One-time or recurring contribution of any amount to help cover Cloudflare Workers, Neon Postgres, and transparency-log infrastructure.",
+        "amount": 0,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "crypto-usdc-eth",
+          "direct-grant"
+        ]
+      },
+      {
+        "guid": "founding-sponsor",
+        "status": "active",
+        "name": "Founding Sponsor",
+        "description": "Monthly open-source sponsorship listed transparently in README. Sponsors never influence model rankings, routing order, or fail-closed :zdr enforcement.",
+        "amount": 150,
+        "currency": "USD",
+        "frequency": "monthly",
+        "channels": [
+          "crypto-usdc-eth",
+          "direct-grant"
+        ]
+      },
+      {
+        "guid": "oss-grant",
+        "status": "active",
+        "name": "Open-source grant",
+        "description": "Milestone-based public-goods grant funding cryptographic verification, interoperability testing, and open-source maintenance.",
+        "amount": 10000,
+        "currency": "USD",
+        "frequency": "one-time",
+        "channels": [
+          "direct-grant",
+          "crypto-usdc-eth"
+        ]
+      }
+    ]
+  }
+}

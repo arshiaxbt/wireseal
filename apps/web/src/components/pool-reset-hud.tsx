@@ -558,6 +558,7 @@ export function PoolResetHud({
                       <Link
                         key={pq.provider}
                         href={localizePath(`/keys?provider=${encodeURIComponent(pq.provider)}`, locale)}
+                        rel="nofollow"
                         data-pool-chip-state={pq.state}
                         title={`${formatProviderShort(pq.provider)} · ${pq.resetSchedule}`}
                         className={cn(

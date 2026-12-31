@@ -356,6 +356,7 @@ export default function ProvidersDirectoryPage() {
                           <td className="whitespace-nowrap py-3 ps-3 text-end">
                             <Link
                               href={`/keys?provider=${encodeURIComponent(provider.id)}`}
+                              rel="nofollow"
                               prefetch={false}
                               className="inline-flex items-center gap-1 rounded-md border border-border bg-transparent px-2.5 py-1 text-[11px] font-medium text-foreground transition-colors hover:border-border-strong hover:bg-surface"
                             >

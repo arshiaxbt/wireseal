@@ -109,3 +109,28 @@ it('links the selected media row instead of a previously selected text model', a
   expect(probe.find('data-media-row', media.id)?.props['data-open']).toBe('true');
   expect(new URLSearchParams(window.location.search).get('model')).toBe(media.id);
 });
+
+it.each(['audio', 'decision'] as const)(
+  'does not call history.replaceState during initial hydration on ?tab=%s',
+  async (tab) => {
+    const replaceSpy = vi.fn((_state: unknown, _title: string, url: string) => {
+      window.location.href = new URL(url, window.location.href).href;
+    });
+    window.history.replaceState = replaceSpy;
+    window.location.search = `?tab=${tab}`;
+    await probe.render();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(probe.find('data-media-tab', tab)?.props['aria-selected']).toBe(true);
+    expect(replaceSpy).not.toHaveBeenCalled();
+
+    // Only explicit user interaction updates the URL via replaceState
+    const otherTab = tab === 'audio' ? 'decision' : 'audio';
+    await act(async () => {
+      probe.find('data-media-tab', otherTab)?.props.onClick?.();
+    });
+    expect(replaceSpy).toHaveBeenCalled();
+    expect(new URLSearchParams(window.location.search).get('tab')).toBe(otherTab);
+  },
+);

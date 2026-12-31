@@ -90,6 +90,7 @@ function IntegrityTracker({ data }: { readonly data: ObservatorySnapshot | null 
     const proof = row.receiptId && (
       <Link
         href={localizePath(`/verify?receipt=${encodeURIComponent(row.receiptId)}`, locale)}
+        rel="nofollow"
         prefetch={false}
         title={labels.verifyReceipt}
         aria-label={[swapOn ?? providerName, row.modelId, labels.verifyReceipt]

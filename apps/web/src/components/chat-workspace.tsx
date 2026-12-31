@@ -2286,6 +2286,7 @@ export function ChatWorkspace() {
                           </button>
                           <Link
                             href={localizePath(`/keys?tab=sources&model=${encodeURIComponent(selectedModelId)}${modifiers.zdr ? '&zdr=1' : ''}`, locale)}
+                            rel="nofollow"
                             onClick={() => setModelPickerOpen(false)}
                             className="inline-flex h-6 items-center gap-1 font-medium text-verified hover:underline underline-offset-4"
                           >

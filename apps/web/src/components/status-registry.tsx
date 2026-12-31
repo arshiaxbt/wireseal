@@ -913,6 +913,7 @@ export function StatusRegistry() {
                           <span dir="ltr">{provider.resetSchedule}</span>
                           <Link
                             href={localizePath(`/keys?provider=${encodeURIComponent(provider.id)}`, locale)}
+                            rel="nofollow"
                             className="inline-flex items-center gap-1 font-sans text-xs font-medium text-foreground hover:underline underline-offset-4"
                           >
                             <span>

@@ -12,6 +12,11 @@
   X-Robots-Tag: noindex, follow
   Cross-Origin-Resource-Policy: cross-origin
 
+/funding.json
+  X-Robots-Tag: noindex, follow
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin
+
 /.well-known/*
   X-Robots-Tag: noindex, follow
   Cross-Origin-Resource-Policy: cross-origin

@@ -165,6 +165,10 @@ const nextConfig: NextConfig = {
       headers: [{ key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER }],
     },
     {
+      source: '/api/:path((?!og(?:/|$)).*)',
+      headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }],
+    },
+    {
       source: '/admin',
       headers: [
         { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
@@ -208,11 +212,17 @@ const nextConfig: NextConfig = {
     },
     {
       source: '/oauth/authorize',
-      headers: [{ key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' }],
+      headers: [
+        { key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' },
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+      ],
     },
     {
       source: '/oauth/:path*',
-      headers: [{ key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' }],
+      headers: [
+        { key: 'Cross-Origin-Opener-Policy', value: 'unsafe-none' },
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+      ],
     },
     {
       source: '/oauth/kilo-client.json',
@@ -230,7 +240,7 @@ const nextConfig: NextConfig = {
     },
     {
       source:
-        '/:file(openapi\\.json|server\\.json|manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|apple-touch-icon\\.png|og-image\\.png|favicon\\.ico|llms\\.txt|llms-full\\.txt|pricing\\.md|SKILL\\.md|skill\\.md|auth\\.md|index\\.md|robots\\.txt|sitemap\\.xml|schemamap\\.xml|ask)',
+        '/:file(openapi\\.json|server\\.json|funding\\.json|manifest\\.webmanifest|icon\\.svg|icon-192\\.png|icon-512\\.png|icon-maskable-512\\.png|apple-touch-icon\\.png|og-image\\.png|favicon\\.ico|llms\\.txt|llms-full\\.txt|pricing\\.md|SKILL\\.md|skill\\.md|auth\\.md|index\\.md|robots\\.txt|sitemap\\.xml|schemamap\\.xml|ask)',
       headers: [
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
         { key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER },

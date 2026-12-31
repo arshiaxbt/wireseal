@@ -358,7 +358,7 @@ export async function ReceiptPermalinkView({
             </bdi>{' '}
             {copy.verifyOfflineMiddle}{' '}
             <a
-              href="https://api.wireseal.dev/.well-known/wireseal-jwks.json"
+              href="/.well-known/wireseal-jwks.json"
               dir="ltr"
               className="font-mono text-foreground underline underline-offset-4 hover:text-verified"
             >

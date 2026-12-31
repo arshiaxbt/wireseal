@@ -392,6 +392,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             ) : access.oauthStartPath ? (
               <a
                 href={access.oauthStartPath}
+                rel="nofollow"
                 className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
               >
                 <Zap className="size-3.5" aria-hidden="true" />
@@ -400,6 +401,7 @@ export default async function ProviderDetailPage({ params }: ProviderPageProps) 
             ) : (
               <Link prefetch={false}
                 href={`/keys?provider=${encodedProviderId}`}
+                rel="nofollow"
                 className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
               >
                 <KeyRound className="size-3.5" aria-hidden="true" />

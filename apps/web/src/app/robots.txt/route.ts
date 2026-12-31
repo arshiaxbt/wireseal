@@ -25,6 +25,16 @@ const EXPLICIT_AI_AND_SEARCH_CRAWLERS = [
   'DuckAssistBot',
 ] as const;
 
+const ALLOWED_PUBLIC_SUBPATHS = [
+  '/api/og/',
+  '/api/status',
+  '/api/incidents',
+  '/api/jwks',
+  '/api/badge/',
+  '/oauth/kilo-client.json',
+  '/oauth/authorize',
+] as const;
+
 const DISALLOWED_PATHS = ['/api/', '/oauth/'] as const;
 
 export async function GET(): Promise<Response> {
@@ -70,7 +80,7 @@ export async function GET(): Promise<Response> {
       'User-Agent: *',
       'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
       'Allow: /',
-      'Allow: /api/og/',
+      ...ALLOWED_PUBLIC_SUBPATHS.map((p) => `Allow: ${p}`),
       ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
     ].join('\n'),
   ];
@@ -81,7 +91,7 @@ export async function GET(): Promise<Response> {
         `User-Agent: ${userAgent}`,
         'Content-Signal: ai-train=yes, search=yes, ai-input=yes',
         'Allow: /',
-        'Allow: /api/og/',
+        ...ALLOWED_PUBLIC_SUBPATHS.map((p) => `Allow: ${p}`),
         ...DISALLOWED_PATHS.map((p) => `Disallow: ${p}`),
       ].join('\n'),
     );

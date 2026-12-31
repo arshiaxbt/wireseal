@@ -1979,6 +1979,7 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
           <Link
             key={mod.href}
             href={localizePath(mod.href, locale)}
+            rel={mod.href.includes('?') ? 'nofollow' : undefined}
             prefetch={false}
             ref={(el) => {
               orbitLabelRefs.current[idx] = el;

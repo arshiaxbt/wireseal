@@ -15,7 +15,7 @@ const NOT_FOUND_HEADERS = {
   'Content-Type': 'application/json; charset=utf-8',
   'X-Content-Type-Options': 'nosniff',
   'Cache-Control': 'public, max-age=60',
-  'X-Robots-Tag': 'noindex, follow',
+  'X-Robots-Tag': 'noindex, nofollow',
 } as const;
 
 async function resolveStatusBadgeSpec(): Promise<{

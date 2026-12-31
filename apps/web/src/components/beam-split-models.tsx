@@ -335,6 +335,7 @@ export function BeamSplitModels() {
         {route.accessMethod === 'unconnected' ? (
           <Link
             href={localizePath(`/keys?provider=${encodeURIComponent(route.provider)}`, locale)}
+            rel="nofollow"
             className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
           >
             {t.common.getKey}
@@ -442,6 +443,9 @@ export function BeamSplitModels() {
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const urlHydratedRef = React.useRef(false);
   const hasUrlSyncIntentRef = React.useRef(false);
+  const markUrlSyncIntent = React.useCallback(() => {
+    hasUrlSyncIntentRef.current = true;
+  }, []);
   const initialActiveModelIdRef = React.useRef<string>(activeModelId);
   const sweepTimerRef = React.useRef<number | null>(null);
   const spotlightHandlers = React.useMemo(
@@ -520,28 +524,26 @@ export function BeamSplitModels() {
       const compareParam = params.get('compare')?.trim();
 
       if (tabParam && VALID_TAB_PARAMS.has(tabParam)) {
-        hasUrlSyncIntentRef.current = true;
         setCategory(tabParam as CategoryFilter);
         setSortKey(null);
       }
 
       if (qParam !== null && qParam.length > 0) {
-        hasUrlSyncIntentRef.current = true;
         setSearchQuery(qParam);
       }
 
       if (modifiers.zdr || zdrParam === '1' || zdrParam === 'true') {
-        hasUrlSyncIntentRef.current = true;
+        if (modifiers.zdr && zdrParam !== '1' && zdrParam !== 'true') {
+          hasUrlSyncIntentRef.current = true;
+        }
         setZdrOnly(true);
       }
 
       if (accessParam === 'no-signup' || accessParam === 'oauth' || accessParam === 'api-key') {
-        hasUrlSyncIntentRef.current = true;
         setAccessFilter(accessParam);
       }
 
       if (readyParam === '1' || readyParam === 'true') {
-        hasUrlSyncIntentRef.current = true;
         setReadyNowOnly(true);
       }
 
@@ -551,7 +553,6 @@ export function BeamSplitModels() {
         sortParam === 'context' ||
         sortParam === 'speed'
       ) {
-        hasUrlSyncIntentRef.current = true;
         setSortKey(sortParam);
         if (dirParam === 'asc' || dirParam === 'desc') {
           setSortDir(dirParam);
@@ -561,14 +562,12 @@ export function BeamSplitModels() {
       }
 
       if (offlineParam === '1' || offlineParam === 'true') {
-        hasUrlSyncIntentRef.current = true;
         setShowOffline(true);
       }
 
       if (modelParam) {
         const matched = directory.models.find((m) => m.model.id === modelParam);
         if (matched) {
-          hasUrlSyncIntentRef.current = true;
           setActiveModelId(matched.model.id);
           setExpandedId(matched.model.id);
           if (matched.liveAvailable === false) {
@@ -584,7 +583,6 @@ export function BeamSplitModels() {
         } else {
           const matchedMedia = MEDIA_MODELS.find((m) => m.id === modelParam);
           if (matchedMedia) {
-            hasUrlSyncIntentRef.current = true;
             setCategory(matchedMedia.tabGroup);
             setSortKey(null);
             setExpandedId(matchedMedia.id);
@@ -615,7 +613,6 @@ export function BeamSplitModels() {
           }
         }
         if (validIds.length > 0) {
-          hasUrlSyncIntentRef.current = true;
           setPinnedIds(validIds);
           setCompareOpen(true);
         }
@@ -641,6 +638,7 @@ export function BeamSplitModels() {
       const detail = (event as CustomEvent<{ modelId?: string; tabGroup?: MediaTabGroup }>).detail;
       if (!detail?.modelId) return;
       if (detail.tabGroup && isMediaTab(detail.tabGroup)) {
+        markUrlSyncIntent();
         setCategory(detail.tabGroup);
         setSortKey(null);
         setSearchQuery('');
@@ -651,31 +649,14 @@ export function BeamSplitModels() {
     }
     window.addEventListener('wireseal:select-model', handleSelectModel);
     return () => window.removeEventListener('wireseal:select-model', handleSelectModel);
-  }, [revealMediaRow]);
+  }, [markUrlSyncIntent, revealMediaRow]);
 
   // Bidirectionally sync `?q=`, `?tab=`, `?zdr=1`, `?access=`, `?ready=1`, `?sort=`, `?offline=1`, `?model=`, `?compare=`
   React.useEffect(() => {
-    if (typeof window === 'undefined' || !urlHydratedRef.current) return;
-    const hasFilterOrSearchIntent =
-      searchQuery.trim().length > 0 ||
-      category !== 'all' ||
-      zdrOnly ||
-      accessFilter !== null ||
-      readyNowOnly ||
-      sortKey !== null ||
-      showOffline ||
-      pinnedIds.length > 0;
-
-    if (
-      !hasUrlSyncIntentRef.current &&
-      !hasFilterOrSearchIntent &&
-      !expandedId &&
-      activeModelId === initialActiveModelIdRef.current
-    ) {
+    if (typeof window === 'undefined' || !urlHydratedRef.current || !hasUrlSyncIntentRef.current) {
       return;
     }
 
-    hasUrlSyncIntentRef.current = true;
     const url = new URL(window.location.href);
 
     if (category === 'all') {
@@ -1312,6 +1293,7 @@ export function BeamSplitModels() {
           const next =
             filteredMediaModels[curIdx < 0 ? 0 : (curIdx + 1) % filteredMediaModels.length];
           if (next) {
+            markUrlSyncIntent();
             setExpandedId(next.id);
             setCodeOpenFor(null);
           }
@@ -1325,6 +1307,7 @@ export function BeamSplitModels() {
                 : (curIdx - 1 + filteredMediaModels.length) % filteredMediaModels.length
             ];
           if (prev) {
+            markUrlSyncIntent();
             setExpandedId(prev.id);
             setCodeOpenFor(null);
           }
@@ -1341,6 +1324,7 @@ export function BeamSplitModels() {
         );
         const next = navigableModels[curIdx < 0 ? 0 : (curIdx + 1) % navigableModels.length];
         if (next) {
+          markUrlSyncIntent();
           setActiveModelId(next.model.id);
           setExpandedId(next.model.id);
           setCodeOpenFor(null);
@@ -1357,6 +1341,7 @@ export function BeamSplitModels() {
               : (curIdx - 1 + navigableModels.length) % navigableModels.length
           ];
         if (prev) {
+          markUrlSyncIntent();
           setActiveModelId(prev.model.id);
           setExpandedId(prev.model.id);
           setCodeOpenFor(null);
@@ -1384,6 +1369,7 @@ export function BeamSplitModels() {
     expandedId,
     filteredMediaModels,
     keyModalModel,
+    markUrlSyncIntent,
     navigableModels,
     openKeyModal,
     paletteOpen,
@@ -1434,6 +1420,7 @@ export function BeamSplitModels() {
 
   const handleSortClick = React.useCallback(
     (col: SortKey) => {
+      markUrlSyncIntent();
       const initialDir: SortDir = col === 'name' ? 'asc' : 'desc';
       const secondDir: SortDir = col === 'name' ? 'desc' : 'asc';
       if (sortKey !== col) {
@@ -1446,10 +1433,11 @@ export function BeamSplitModels() {
         setSortDir('desc');
       }
     },
-    [sortKey, sortDir],
+    [markUrlSyncIntent, sortKey, sortDir],
   );
 
   const togglePin = React.useCallback((modelId: string) => {
+    markUrlSyncIntent();
     setPinnedIds((prev) => {
       if (prev.includes(modelId)) {
         return prev.filter((id) => id !== modelId);
@@ -1457,18 +1445,20 @@ export function BeamSplitModels() {
       if (prev.length >= MAX_PINNED) return prev;
       return [...prev, modelId];
     });
-  }, []);
+  }, [markUrlSyncIntent]);
 
   const addPin = React.useCallback((modelId: string) => {
+    markUrlSyncIntent();
     setPinnedIds((prev) => {
       if (prev.includes(modelId) || prev.length >= MAX_PINNED) return prev;
       return [...prev, modelId];
     });
-  }, []);
+  }, [markUrlSyncIntent]);
 
   const removePin = React.useCallback((modelId: string) => {
+    markUrlSyncIntent();
     setPinnedIds((prev) => prev.filter((id) => id !== modelId));
-  }, []);
+  }, [markUrlSyncIntent]);
 
   const getCategoryLabel = React.useCallback(
     (id: CategoryFilter): string => {
@@ -1629,6 +1619,7 @@ export function BeamSplitModels() {
             type="button"
             aria-expanded={isOpen}
             onClick={() => {
+              markUrlSyncIntent();
               setActiveModelId(model.id);
               setExpandedId((prev) => (prev === model.id ? null : model.id));
               setCodeOpenFor(null);
@@ -2211,6 +2202,7 @@ export function BeamSplitModels() {
             type="button"
             aria-expanded={isOpen}
             onClick={() => {
+              markUrlSyncIntent();
               setExpandedId(isOpen ? null : media.id);
               setCodeOpenFor(null);
             }}
@@ -2566,7 +2558,10 @@ export function BeamSplitModels() {
         ref={compact ? compactSearchRef : searchInputRef}
         type="text"
         value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
+        onChange={(e) => {
+          markUrlSyncIntent();
+          setSearchQuery(e.target.value);
+        }}
         aria-label={t.home.searchPlaceholder}
         placeholder={t.home.searchPlaceholder}
         className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
@@ -2574,7 +2569,10 @@ export function BeamSplitModels() {
       {searchQuery ? (
         <button
           type="button"
-          onClick={() => setSearchQuery('')}
+          onClick={() => {
+            markUrlSyncIntent();
+            setSearchQuery('');
+          }}
           aria-label={t.common.reset}
           className="instrument-press inline-flex size-7 items-center justify-center cursor-pointer text-muted-foreground hover:text-foreground"
         >
@@ -2672,6 +2670,7 @@ export function BeamSplitModels() {
                           data-my-access-tab={isMyAccess ? 'true' : undefined}
                           data-trending-tab={isTrendingTab ? 'true' : undefined}
                           onClick={() => {
+                            markUrlSyncIntent();
                             setCategory(cat.id);
                             setSortKey(null);
                           }}
@@ -2733,6 +2732,7 @@ export function BeamSplitModels() {
                           aria-selected={active}
                           data-media-tab={cat.id}
                           onClick={() => {
+                            markUrlSyncIntent();
                             setCategory(cat.id);
                             setSortKey(null);
                             setExpandedId(null);
@@ -2777,7 +2777,10 @@ export function BeamSplitModels() {
                     type="button"
                     data-filter-ready-now="true"
                     aria-pressed={readyNowOnly}
-                    onClick={() => setReadyNowOnly((prev) => !prev)}
+                    onClick={() => {
+                      markUrlSyncIntent();
+                      setReadyNowOnly((prev) => !prev);
+                    }}
                     className={cn(
                       'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
                       readyNowOnly
@@ -2802,7 +2805,10 @@ export function BeamSplitModels() {
                 data-filter-zdr="true"
                 aria-pressed={zdrOnly}
                 title={t.common.zdr}
-                onClick={() => setZdrOnly((prev) => !prev)}
+                onClick={() => {
+                  markUrlSyncIntent();
+                  setZdrOnly((prev) => !prev);
+                }}
                 className={cn(
                   'inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 font-mono text-[11px] font-medium transition-colors duration-150 instrument-press',
                   zdrOnly
@@ -2820,6 +2826,7 @@ export function BeamSplitModels() {
                   data-filter-access-select="true"
                   value={accessFilter ?? ''}
                   onChange={(e) => {
+                    markUrlSyncIntent();
                     const val = e.target.value;
                     setAccessFilter(
                       val === 'no-signup' || val === 'oauth' || val === 'api-key' ? val : null,
@@ -2871,7 +2878,10 @@ export function BeamSplitModels() {
                 <button
                   type="button"
                   data-show-offline-btn="true"
-                  onClick={() => setShowOffline(true)}
+                  onClick={() => {
+                    markUrlSyncIntent();
+                    setShowOffline(true);
+                  }}
                   className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified instrument-press"
                 >
                   {ui.showOfflineModelsBtn}
@@ -2889,7 +2899,10 @@ export function BeamSplitModels() {
                 <button
                   type="button"
                   data-hide-offline-btn="true"
-                  onClick={() => setShowOffline(false)}
+                  onClick={() => {
+                    markUrlSyncIntent();
+                    setShowOffline(false);
+                  }}
                   className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:text-verified instrument-press"
                 >
                   {ui.hideOfflineModelsBtn}
@@ -2963,6 +2976,7 @@ export function BeamSplitModels() {
                     <button
                       type="button"
                       onClick={() => {
+                        markUrlSyncIntent();
                         setCategory('all');
                         setSortKey(null);
                       }}
@@ -3036,7 +3050,10 @@ export function BeamSplitModels() {
                           <button
                             type="button"
                             data-relax-no-signup="true"
-                            onClick={() => setAccessFilter(null)}
+                            onClick={() => {
+                              markUrlSyncIntent();
+                              setAccessFilter(null);
+                            }}
                             className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                           >
                             {ui.relaxNoSignupBtn}
@@ -3044,7 +3061,10 @@ export function BeamSplitModels() {
                           <button
                             type="button"
                             data-turn-off-zdr="true"
-                            onClick={() => setZdrOnly(false)}
+                            onClick={() => {
+                              markUrlSyncIntent();
+                              setZdrOnly(false);
+                            }}
                             className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
                           >
                             {ui.turnOffZdrBtn}
@@ -3057,6 +3077,7 @@ export function BeamSplitModels() {
                         <button
                           type="button"
                           onClick={() => {
+                            markUrlSyncIntent();
                             setReadyNowOnly(false);
                             setZdrOnly(false);
                             setAccessFilter(null);
@@ -3286,7 +3307,10 @@ export function BeamSplitModels() {
                       <button
                         type="button"
                         data-relax-no-signup="true"
-                        onClick={() => setAccessFilter(null)}
+                        onClick={() => {
+                          markUrlSyncIntent();
+                          setAccessFilter(null);
+                        }}
                         className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                       >
                         {ui.relaxNoSignupBtn}
@@ -3294,7 +3318,10 @@ export function BeamSplitModels() {
                       <button
                         type="button"
                         data-turn-off-zdr="true"
-                        onClick={() => setZdrOnly(false)}
+                        onClick={() => {
+                          markUrlSyncIntent();
+                          setZdrOnly(false);
+                        }}
                         className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
                       >
                         {ui.turnOffZdrBtn}
@@ -3307,6 +3334,7 @@ export function BeamSplitModels() {
                     <button
                       type="button"
                       onClick={() => {
+                        markUrlSyncIntent();
                         setCategory('all');
                         setReadyNowOnly(false);
                         setZdrOnly(false);
@@ -3553,6 +3581,7 @@ export function BeamSplitModels() {
                           type="button"
                           data-sort-reset="true"
                           onClick={() => {
+                            markUrlSyncIntent();
                             setSortKey(null);
                             setSortDir('desc');
                           }}
@@ -3586,7 +3615,10 @@ export function BeamSplitModels() {
                         <button
                           type="button"
                           data-relax-no-signup="true"
-                          onClick={() => setAccessFilter(null)}
+                          onClick={() => {
+                            markUrlSyncIntent();
+                            setAccessFilter(null);
+                          }}
                           className="cursor-pointer rounded-full bg-primary px-4 py-1.5 font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                         >
                           {ui.relaxNoSignupBtn}
@@ -3594,7 +3626,10 @@ export function BeamSplitModels() {
                         <button
                           type="button"
                           data-turn-off-zdr="true"
-                          onClick={() => setZdrOnly(false)}
+                          onClick={() => {
+                            markUrlSyncIntent();
+                            setZdrOnly(false);
+                          }}
                           className="cursor-pointer rounded-full border border-border-strong px-4 py-1.5 font-medium text-foreground hover:bg-surface-hover instrument-press"
                         >
                           {ui.turnOffZdrBtn}
@@ -3607,6 +3642,7 @@ export function BeamSplitModels() {
                       <button
                         type="button"
                         onClick={() => {
+                          markUrlSyncIntent();
                           setCategory('all');
                           setReadyNowOnly(false);
                           setZdrOnly(false);

@@ -2,10 +2,17 @@
 import { betterAuth } from 'better-auth';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
+import { expireCookie } from 'better-auth/cookies';
 import { magicLink } from 'better-auth/plugins/magic-link';
-import { account as accountTable, createNeonHttpDb, schema, user as userTable } from '@wireseal/db';
+import {
+  account as accountTable,
+  createNeonHttpDb,
+  schema,
+  user as userTable,
+  type NeonHttpDb,
+} from '@wireseal/db';
 import { bytesToBase64Url, fetchBoundedText } from '@wireseal/shared';
-import { eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { readAdminRuntimeControlsWithStatus } from './admin-controls';
 import {
   deliverTransactionalEmail,
@@ -251,8 +258,254 @@ export function isSyntheticOAuthEmail(email: string | null | undefined): boolean
   );
 }
 
+/**
+ * Resolves the OAuth provider id (`github`, `google`, `twitter`, ...) from Better Auth
+ * endpoint contexts where `ctx.path` is `/callback/:id` (with `ctx.params.id`) or a literal
+ * `/callback/<provider>` path.
+ */
+function getOAuthCallbackProvider(
+  ctx: { readonly path?: unknown; readonly params?: Record<string, unknown> } | null | undefined,
+): string | null {
+  const path = typeof ctx?.path === 'string' ? ctx.path : '';
+  if (path === '/callback/:id') {
+    const id = ctx?.params?.id;
+    return typeof id === 'string' && id.trim() ? id.trim() : null;
+  }
+  if (path.startsWith('/callback/')) {
+    const segment = path.slice('/callback/'.length).split('/')[0]?.trim();
+    return segment || null;
+  }
+  return null;
+}
+
+type SyntheticEmailPromotionOutcome =
+  | { readonly status: 'not_applicable' }
+  | { readonly status: 'promoted'; readonly email: string }
+  | { readonly status: 'already_promoted'; readonly email: string }
+  | { readonly status: 'verified_email_required' }
+  | { readonly status: 'email_already_in_use' };
+
+type SyntheticEmailPromotionErrorCode = 'verified_email_required' | 'email_already_in_use';
+
+/**
+ * Promotes a legacy synthetic-email user (`@oauth.wireseal.*` / `*.placeholder.invalid`)
+ * to the verified real email returned by GitHub or Google without ever merging accounts.
+ *
+ * `rollbackAccountId` MUST only be passed for brand-new `account.create.after` links so
+ * pre-existing linked GitHub/Google rows are never deleted on collision or transient errors.
+ */
+export async function promoteSyntheticUserEmailFromProvider(input: {
+  readonly db: NeonHttpDb;
+  readonly loopsApiKey?: string;
+  readonly userId: string;
+  readonly providerId: string;
+  readonly accessToken: string | null | undefined;
+  readonly rollbackAccountId?: string;
+}): Promise<SyntheticEmailPromotionOutcome> {
+  const { db, loopsApiKey, userId, providerId, accessToken, rollbackAccountId } = input;
+  if (providerId !== 'google' && providerId !== 'github') {
+    return { status: 'not_applicable' };
+  }
+
+  const existingRows = await db
+    .select({
+      id: userTable.id,
+      email: userTable.email,
+      name: userTable.name,
+    })
+    .from(userTable)
+    .where(eq(userTable.id, userId))
+    .limit(1);
+  const existingUser = existingRows[0];
+  if (!existingUser || !isSyntheticOAuthEmail(existingUser.email)) {
+    return { status: 'not_applicable' };
+  }
+
+  const verifiedEmail = await fetchVerifiedProviderEmail(
+    providerId,
+    typeof accessToken === 'string' ? accessToken : '',
+  );
+  if (
+    !verifiedEmail ||
+    isSyntheticOAuthEmail(verifiedEmail) ||
+    isDisposableEmailDomain(verifiedEmail)
+  ) {
+    if (rollbackAccountId) {
+      await db
+        .delete(accountTable)
+        .where(eq(accountTable.id, rollbackAccountId))
+        .catch(() => undefined);
+    }
+    return { status: 'verified_email_required' };
+  }
+
+  let promoted = false;
+  let taken = false;
+  try {
+    const res = await db.execute<{ promoted: boolean; taken: boolean }>(sql`
+      WITH taken AS (
+        SELECT 1 FROM ${userTable}
+        WHERE lower(email) = ${verifiedEmail} AND id <> ${existingUser.id}
+      ), updated AS (
+        UPDATE ${userTable}
+        SET email = ${verifiedEmail}, email_verified = true, updated_at = statement_timestamp()
+        WHERE id = ${existingUser.id}
+          AND email = ${existingUser.email}
+          AND NOT EXISTS (SELECT 1 FROM taken)
+        RETURNING id
+      )
+      SELECT
+        EXISTS (SELECT 1 FROM updated) AS promoted,
+        EXISTS (SELECT 1 FROM taken) AS taken
+    `);
+    const row = (
+      Array.isArray(res)
+        ? res[0]
+        : (res as { rows?: Array<{ promoted?: boolean; taken?: boolean }> }).rows?.[0]
+    ) as { promoted?: boolean; taken?: boolean } | undefined;
+    promoted = Boolean(row?.promoted);
+    taken = Boolean(row?.taken);
+  } catch (err) {
+    if ((err as { code?: string })?.code === '23505') {
+      promoted = false;
+      taken = true;
+    } else {
+      throw err;
+    }
+  }
+
+  if (!promoted) {
+    // Distinguish a concurrent promotion of this same user from a real cross-account collision.
+    if (!taken) {
+      const latestRows = await db
+        .select({ email: userTable.email })
+        .from(userTable)
+        .where(eq(userTable.id, existingUser.id))
+        .limit(1);
+      const latestEmail = latestRows[0]?.email;
+      if (latestEmail && !isSyntheticOAuthEmail(latestEmail)) {
+        return { status: 'already_promoted', email: latestEmail.trim().toLowerCase() };
+      }
+    }
+
+    if (rollbackAccountId) {
+      await db
+        .delete(accountTable)
+        .where(eq(accountTable.id, rollbackAccountId))
+        .catch(() => undefined);
+    }
+    return { status: 'email_already_in_use' };
+  }
+
+  await syncVerifiedUserToLoops(loopsApiKey, {
+    email: verifiedEmail,
+    emailVerified: true,
+    name: existingUser.name,
+  });
+
+  return { status: 'promoted', email: verifiedEmail };
+}
+
+/**
+ * Best-effort, non-destructive auto-heal for already-linked synthetic-email users whose
+ * stored GitHub or Google OAuth access token is still unexpired. Never deletes linked
+ * account rows and never performs cross-account merges on email collision.
+ */
+export async function autoHealSyntheticUserEmailFromLinkedAccounts(input: {
+  readonly db: NeonHttpDb;
+  readonly loopsApiKey?: string;
+  readonly userId: string;
+  readonly currentEmail: string | null | undefined;
+}): Promise<{ readonly promoted: true; readonly email: string } | { readonly promoted: false }> {
+  if (!isSyntheticOAuthEmail(input.currentEmail)) {
+    return { promoted: false };
+  }
+
+  const linkedRows = await input.db
+    .select({
+      providerId: accountTable.providerId,
+      accessToken: accountTable.accessToken,
+      accessTokenExpiresAt: accountTable.accessTokenExpiresAt,
+    })
+    .from(accountTable)
+    .where(
+      and(
+        eq(accountTable.userId, input.userId),
+        inArray(accountTable.providerId, ['github', 'google']),
+      ),
+    )
+    .orderBy(desc(accountTable.updatedAt));
+
+  const nowMs = Date.now();
+  for (const row of linkedRows) {
+    const token = typeof row.accessToken === 'string' ? row.accessToken.trim() : '';
+    if (!token) continue;
+    if (row.accessTokenExpiresAt) {
+      const expiresAtMs =
+        row.accessTokenExpiresAt instanceof Date
+          ? row.accessTokenExpiresAt.getTime()
+          : Date.parse(String(row.accessTokenExpiresAt));
+      if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
+        continue;
+      }
+    }
+
+    try {
+      const outcome = await promoteSyntheticUserEmailFromProvider({
+        db: input.db,
+        loopsApiKey: input.loopsApiKey,
+        userId: input.userId,
+        providerId: row.providerId,
+        accessToken: token,
+      });
+      if (outcome.status === 'promoted' || outcome.status === 'already_promoted') {
+        return { promoted: true, email: outcome.email };
+      }
+    } catch {
+      // Non-fatal auto-heal: keep the user signed in and fall back to LegacyEmailGate.
+    }
+  }
+
+  return { promoted: false };
+}
+
+function resolveSafeLinkErrorRedirectUrl(
+  baseURL: string,
+  existingLocation: string | null | undefined,
+  errorCode: SyntheticEmailPromotionErrorCode,
+): string {
+  const canonicalOrigin = new URL(baseURL).origin;
+  if (existingLocation) {
+    try {
+      const parsed = new URL(existingLocation, canonicalOrigin);
+      if (parsed.origin === canonicalOrigin) {
+        parsed.searchParams.delete('linked');
+        parsed.searchParams.set('link_error', errorCode);
+        return parsed.toString();
+      }
+    } catch {
+      // Fall back to canonical /account redirect below.
+    }
+  }
+  const fallback = new URL('/account', canonicalOrigin);
+  fallback.searchParams.set('link_error', errorCode);
+  return fallback.toString();
+}
+
+function extractPromotionErrorCode(returned: unknown): SyntheticEmailPromotionErrorCode | null {
+  if (!returned || typeof returned !== 'object') return null;
+  const body = (returned as { body?: { code?: unknown } }).body;
+  const code = body?.code;
+  if (code === 'email_already_in_use' || code === 'verified_email_required') {
+    return code;
+  }
+  return null;
+}
+
 function buildAuthInstance(config: RuntimeAuthConfig) {
   const db = config.databaseUrl ? createNeonHttpDb(config.databaseUrl) : null;
+  const requestPromotionErrors = new WeakMap<object, SyntheticEmailPromotionErrorCode>();
+  const requestPromotionAttempted = new WeakSet<object>();
   const socialProviders: {
     github?: { clientId: string; clientSecret: string };
     google?: { clientId: string; clientSecret: string };
@@ -317,13 +570,51 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
     },
     hooks: {
       after: createAuthMiddleware(async (ctx) => {
-        // Clear Better Auth's 5-min sessionData cookie cache after OAuth link callbacks so
-        // promoted verified emails appear immediately on the next getSession() read.
-        if (ctx.path === '/callback/google' || ctx.path === '/callback/github') {
-          const dataCookie = ctx.context.authCookies.sessionData;
-          ctx.setCookie(dataCookie.name, '', {
-            ...dataCookie.attributes,
-            maxAge: 0,
+        const provider = getOAuthCallbackProvider(ctx);
+        if (provider !== 'google' && provider !== 'github') {
+          return;
+        }
+
+        // Defense-in-depth: if an OAuth callback signed in a synthetic-email user without
+        // firing account.create/update hooks, still attempt non-destructive promotion.
+        const newSessionUser = ctx.context.newSession?.user;
+        if (
+          db &&
+          newSessionUser?.id &&
+          isSyntheticOAuthEmail(newSessionUser.email) &&
+          !requestPromotionAttempted.has(ctx.context)
+        ) {
+          requestPromotionAttempted.add(ctx.context);
+          await autoHealSyntheticUserEmailFromLinkedAccounts({
+            db,
+            loopsApiKey: config.loopsApiKey,
+            userId: newSessionUser.id,
+            currentEmail: newSessionUser.email,
+          });
+        }
+
+        // Scrub any stale session_data cookie written by setSessionCookie (which holds the
+        // pre-promotion synthetic email) AND expire the browser's 5-min cookie cache so the
+        // very next getSession() read loads the freshly promoted verified email from Neon.
+        expireCookie(ctx, ctx.context.authCookies.sessionData);
+
+        const promotionError =
+          extractPromotionErrorCode(ctx.context.returned) ??
+          requestPromotionErrors.get(ctx.context) ??
+          null;
+        if (promotionError) {
+          const existingLocation = ctx.context.responseHeaders?.get('location');
+          const redirectUrl = resolveSafeLinkErrorRedirectUrl(
+            config.baseURL,
+            existingLocation,
+            promotionError,
+          );
+          ctx.context.responseHeaders?.delete('content-type');
+          ctx.context.responseHeaders?.set('location', redirectUrl);
+          ctx.setHeader('location', redirectUrl);
+          return new Response(null, {
+            status: 302,
+            headers: { Location: redirectUrl },
           });
         }
       }),
@@ -332,8 +623,10 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
       user: {
         create: {
           before: async (newUser, ctx) => {
-            const path = typeof ctx?.path === 'string' ? ctx.path : '';
-            if (path === '/callback/twitter' || isSyntheticOAuthEmail(newUser.email)) {
+            const callbackProvider = getOAuthCallbackProvider(
+              ctx as { readonly path?: unknown; readonly params?: Record<string, unknown> } | null,
+            );
+            if (callbackProvider === 'twitter' || isSyntheticOAuthEmail(newUser.email)) {
               throw new APIError('FORBIDDEN', {
                 code: 'x_signup_disabled',
                 message:
@@ -361,92 +654,88 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
       },
       account: {
         create: {
-          after: async (createdAccount) => {
+          after: async (createdAccount, ctx) => {
             if (!db) return;
             if (createdAccount.providerId !== 'google' && createdAccount.providerId !== 'github') {
               return;
             }
-            const existingRows = await db
-              .select({
-                id: userTable.id,
-                email: userTable.email,
-                name: userTable.name,
-              })
-              .from(userTable)
-              .where(eq(userTable.id, createdAccount.userId))
-              .limit(1);
-            const existingUser = existingRows[0];
-            if (!existingUser || !isSyntheticOAuthEmail(existingUser.email)) {
-              return;
+            if (ctx?.context) {
+              requestPromotionAttempted.add(ctx.context);
             }
-            const accessToken =
-              typeof createdAccount.accessToken === 'string' ? createdAccount.accessToken : '';
-            const verifiedEmail = await fetchVerifiedProviderEmail(
-              createdAccount.providerId,
-              accessToken,
-            );
-            if (
-              !verifiedEmail ||
-              isSyntheticOAuthEmail(verifiedEmail) ||
-              isDisposableEmailDomain(verifiedEmail)
-            ) {
-              await db
-                .delete(accountTable)
-                .where(eq(accountTable.id, createdAccount.id))
-                .catch(() => undefined);
+            const outcome = await promoteSyntheticUserEmailFromProvider({
+              db,
+              loopsApiKey: config.loopsApiKey,
+              userId: createdAccount.userId,
+              providerId: createdAccount.providerId,
+              accessToken:
+                typeof createdAccount.accessToken === 'string' ? createdAccount.accessToken : '',
+              rollbackAccountId: createdAccount.id,
+            });
+            if (outcome.status === 'verified_email_required') {
               throw new APIError('BAD_REQUEST', {
                 code: 'verified_email_required',
                 message:
                   'This social account does not expose a verified permanent email. Use a verified Email magic link instead.',
               });
             }
-
-            let promoted = false;
-            try {
-              const res = await db.execute<{ promoted: boolean }>(sql`
-                WITH taken AS (
-                  SELECT 1 FROM ${userTable}
-                  WHERE email = ${verifiedEmail} AND id <> ${existingUser.id}
-                ), updated AS (
-                  UPDATE ${userTable}
-                  SET email = ${verifiedEmail}, email_verified = true, updated_at = statement_timestamp()
-                  WHERE id = ${existingUser.id}
-                    AND email = ${existingUser.email}
-                    AND NOT EXISTS (SELECT 1 FROM taken)
-                  RETURNING id
-                )
-                SELECT EXISTS (SELECT 1 FROM updated) AS promoted
-              `);
-              const row = (
-                Array.isArray(res) ? res[0] : (res as { rows?: Array<{ promoted?: boolean }> }).rows?.[0]
-              ) as { promoted?: boolean } | undefined;
-              promoted = Boolean(row?.promoted);
-            } catch (err) {
-              if ((err as { code?: string })?.code === '23505') {
-                promoted = false;
-              } else {
-                throw err;
-              }
-            }
-
-            if (!promoted) {
-              // Roll back the newly linked OAuth row so the account never stays half-linked on collision.
-              await db
-                .delete(accountTable)
-                .where(eq(accountTable.id, createdAccount.id))
-                .catch(() => undefined);
+            if (outcome.status === 'email_already_in_use') {
               throw new APIError('CONFLICT', {
                 code: 'email_already_in_use',
                 message:
                   'This email is already linked to another Wireseal account. Use a different email, or sign out and sign in to your existing account.',
               });
             }
+          },
+        },
+        update: {
+          after: async (updatedAccount, ctx) => {
+            if (!db) return;
+            let userId = typeof updatedAccount.userId === 'string' ? updatedAccount.userId : '';
+            let providerId =
+              typeof updatedAccount.providerId === 'string' ? updatedAccount.providerId : '';
+            let accessToken =
+              typeof updatedAccount.accessToken === 'string' ? updatedAccount.accessToken : '';
 
-            await syncVerifiedUserToLoops(config.loopsApiKey, {
-              email: verifiedEmail,
-              emailVerified: true,
-              name: existingUser.name,
+            if ((!userId || !providerId) && typeof updatedAccount.id === 'string' && updatedAccount.id) {
+              const fallbackRows = await db
+                .select({
+                  userId: accountTable.userId,
+                  providerId: accountTable.providerId,
+                  accessToken: accountTable.accessToken,
+                })
+                .from(accountTable)
+                .where(eq(accountTable.id, updatedAccount.id))
+                .limit(1);
+              const fallback = fallbackRows[0];
+              if (fallback) {
+                userId = userId || fallback.userId;
+                providerId = providerId || fallback.providerId;
+                accessToken = accessToken || (fallback.accessToken ?? '');
+              }
+            }
+
+            if (!userId || (providerId !== 'google' && providerId !== 'github')) {
+              return;
+            }
+            if (ctx?.context) {
+              requestPromotionAttempted.add(ctx.context);
+            }
+
+            const outcome = await promoteSyntheticUserEmailFromProvider({
+              db,
+              loopsApiKey: config.loopsApiKey,
+              userId,
+              providerId,
+              accessToken,
+              // NEVER roll back or delete pre-existing linked GitHub/Google account rows.
             });
+            if (
+              (outcome.status === 'email_already_in_use' ||
+                outcome.status === 'verified_email_required') &&
+              ctx?.context
+            ) {
+              requestPromotionErrors.set(ctx.context, outcome.status);
+            }
           },
         },
       },

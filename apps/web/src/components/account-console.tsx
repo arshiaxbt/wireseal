@@ -72,7 +72,7 @@ export function AccountConsole({
   const { locale, t, dir } = useI18n();
   const copy = getAccountCopy(locale);
   const searchParams = useSearchParams();
-  const { data: session, isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
   const [profile, setProfile] = React.useState<AccountProfilePayload | null>(null);
@@ -113,7 +113,17 @@ export function AccountConsole({
 
   const linkedParam = searchParams.get('linked')?.trim() ?? null;
   const linkErrorParam = searchParams.get('link_error')?.trim() ?? null;
+  const oauthErrCode = searchParams.get('error')?.trim() ?? null;
   const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
+  const isLinkCollisionError =
+    linkErrorParam === 'email_already_in_use' ||
+    linkErrorParam === 'account_already_linked' ||
+    linkErrorParam === 'account_already_linked_to_different_user' ||
+    oauthErrCode === 'email_already_in_use' ||
+    oauthErrCode === 'account_already_linked' ||
+    oauthErrCode === 'account_already_linked_to_different_user';
+  const linkedRefetchKeyRef = React.useRef<string | null>(null);
+  const promotedRefetchKeyRef = React.useRef<string | null>(null);
 
   const isAuthenticated = Boolean(session?.user?.id) || demoSignedIn;
   const useDemoHeaders = demoSignedIn && !session?.user;
@@ -190,13 +200,38 @@ export function AccountConsole({
     }
   }, [isAuthenticated, loadAccountData]);
 
+  React.useEffect(() => {
+    if (typeof refetchSession !== 'function' || !session?.user?.id) return;
+    if (linkedParam === 'github' || linkedParam === 'google' || linkedParam === 'email') {
+      const key = `${session.user.id}:${linkedParam}`;
+      if (linkedRefetchKeyRef.current !== key) {
+        linkedRefetchKeyRef.current = key;
+        void refetchSession({ query: { disableCookieCache: true } });
+        return;
+      }
+    }
+    if (
+      profile &&
+      !profile.isSyntheticEmail &&
+      profile.email &&
+      session.user.email &&
+      isSyntheticAccountEmail(session.user.email)
+    ) {
+      const key = `${session.user.id}:${profile.email}`;
+      if (promotedRefetchKeyRef.current !== key) {
+        promotedRefetchKeyRef.current = key;
+        void refetchSession({ query: { disableCookieCache: true } });
+      }
+    }
+  }, [linkedParam, profile, refetchSession, session?.user?.email, session?.user?.id]);
+
   const queryBanner = React.useMemo(() => {
     if (bannerDismissed) return null;
     if (linkedParam === 'github') return { tone: 'ok' as const, text: copy.linkedGithubOk };
     if (linkedParam === 'google') return { tone: 'ok' as const, text: copy.linkedGoogleOk };
     if (linkedParam === 'twitter') return { tone: 'ok' as const, text: copy.linkedTwitterOk };
     if (linkedParam === 'email') return { tone: 'ok' as const, text: copy.linkedEmailOk };
-    if (linkErrorParam === 'email_already_in_use' || linkErrorParam === 'account_already_linked') {
+    if (isLinkCollisionError) {
       return { tone: 'error' as const, text: copy.collisionError };
     }
     if (linkErrorParam === 'invalid_or_expired') {
@@ -210,7 +245,14 @@ export function AccountConsole({
       return { tone: 'error' as const, text: copy.legacyNotFoundError };
     }
     return null;
-  }, [bannerDismissed, copy, linkErrorParam, linkedParam, oauthErrorParam]);
+  }, [
+    bannerDismissed,
+    copy,
+    isLinkCollisionError,
+    linkErrorParam,
+    linkedParam,
+    oauthErrorParam,
+  ]);
 
   const needsEmailVerification = Boolean(
     isAuthenticated &&
@@ -558,12 +600,7 @@ export function AccountConsole({
             connectedProviderCount={profile?.connectedCredentialCount ?? null}
             isGithubOAuthConfigured={isGithubOAuthConfigured}
             isGoogleOAuthConfigured={isGoogleOAuthConfigured}
-            initialError={
-              linkErrorParam === 'email_already_in_use' ||
-              linkErrorParam === 'account_already_linked'
-                ? copy.collisionError
-                : null
-            }
+            initialError={isLinkCollisionError ? copy.collisionError : null}
             onSignedOut={() => {
               setDemoSignedIn(false);
               setProfile(null);

@@ -443,7 +443,72 @@ export function ChatWorkspace() {
   } = useWireseal();
   const { t, locale } = useI18n();
   const onboardingCopy = CHAT_ONBOARDING_COPY[locale];
-  const { data: session, isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
+  const sessionUserId = session?.user?.id ?? null;
+  const sessionUserEmail = session?.user?.email ?? null;
+  const sessionLooksSynthetic = Boolean(
+    sessionUserId && sessionUserEmail && isSyntheticAccountEmail(sessionUserEmail),
+  );
+  const [syntheticCheck, setSyntheticCheck] = React.useState<{
+    readonly userId: string;
+    readonly synthetic: boolean;
+  } | null>(null);
+  const syntheticRefetchUserRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!sessionUserId) {
+      syntheticRefetchUserRef.current = null;
+      return;
+    }
+    if (!sessionLooksSynthetic) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8_000);
+    void fetch('/api/account/identities', {
+      credentials: 'same-origin',
+      redirect: 'manual',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (cancelled) return;
+        if (!res.ok) {
+          setSyntheticCheck({ userId: sessionUserId, synthetic: true });
+          return;
+        }
+        const data = (await res.json()) as {
+          readonly userId?: string;
+          readonly isSyntheticEmail?: boolean;
+        };
+        if (cancelled) return;
+        const confirmedReal =
+          typeof data?.userId === 'string' &&
+          data.userId === sessionUserId &&
+          data.isSyntheticEmail === false;
+        setSyntheticCheck({ userId: sessionUserId, synthetic: !confirmedReal });
+        if (
+          confirmedReal &&
+          typeof refetchSession === 'function' &&
+          syntheticRefetchUserRef.current !== sessionUserId
+        ) {
+          syntheticRefetchUserRef.current = sessionUserId;
+          void refetchSession({ query: { disableCookieCache: true } });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSyntheticCheck({ userId: sessionUserId, synthetic: true });
+        }
+      })
+      .finally(() => {
+        clearTimeout(timeoutId);
+      });
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [refetchSession, sessionLooksSynthetic, sessionUserId]);
 
   React.useEffect(() => {
     syncAccountQuotaSessionUser(session?.user?.id ?? null, {
@@ -854,6 +919,7 @@ export function ChatWorkspace() {
       setRememberInTab(false);
       setKeyError(null);
       setKeyPopoverOpen(false);
+      setSyntheticCheck(null);
     });
     return () => { cancelled = true; };
   }, [owner, switchingAccount, setLastMintedKey]);
@@ -1797,12 +1863,17 @@ export function ChatWorkspace() {
 
   if (switchingAccount) return <div aria-busy="true" className="flex-1" />;
 
-  if (session?.user?.id && session.user.email && isSyntheticAccountEmail(session.user.email)) {
-    return (
-      <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10">
-        <LegacyEmailGate returnTo="/account" />
-      </div>
-    );
+  if (sessionLooksSynthetic) {
+    if (syntheticCheck?.userId !== sessionUserId) {
+      return <div aria-busy="true" className="flex-1" />;
+    }
+    if (syntheticCheck.synthetic) {
+      return (
+        <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10">
+          <LegacyEmailGate returnTo="/account" />
+        </div>
+      );
+    }
   }
 
   return (

@@ -179,10 +179,13 @@ export function McpOAuthConsent({
   const [redirectingTo, setRedirectingTo] = React.useState<string | null>(null);
 
   const isAuthenticated = Boolean(sessionData?.user?.id || initialSignedIn || demoSignedIn);
+  const sessionEmail = sessionData?.user?.email ?? null;
   const displayEmail =
-    sessionData?.user?.email ??
-    initialUserEmail ??
-    (demoSignedIn ? 'local-preview@wireseal.dev' : null);
+    sessionEmail && !isSyntheticAccountEmail(sessionEmail)
+      ? sessionEmail
+      : initialUserEmail && !isSyntheticAccountEmail(initialUserEmail)
+        ? initialUserEmail
+        : (sessionEmail ?? initialUserEmail ?? (demoSignedIn ? 'local-preview@wireseal.dev' : null));
   const needsEmailVerification = Boolean(
     isAuthenticated &&
       !demoSignedIn &&

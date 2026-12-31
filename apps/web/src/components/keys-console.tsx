@@ -688,7 +688,7 @@ export function KeysConsole({
   const { directory, apiBaseUrl, openProofForModel, lastMintedKey, setLastMintedKey, zdrOnly, turnstileSiteKey } =
     useWireseal();
   const { t, locale, isRtl } = useI18n();
-  const { data: session, isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
   const reduceMotion = useReducedMotion();
 
   const comboParam = searchParams.get('combo')?.trim() ?? null;
@@ -698,6 +698,14 @@ export function KeysConsole({
   const oauthErrorParam = searchParams.get('oauth_error')?.trim() ?? null;
   const linkedParam = searchParams.get('linked')?.trim() ?? null;
   const linkErrorParam = searchParams.get('link_error')?.trim() ?? null;
+  const oauthErrCode = searchParams.get('error')?.trim() ?? null;
+  const isLinkCollisionError =
+    linkErrorParam === 'email_already_in_use' ||
+    linkErrorParam === 'account_already_linked' ||
+    linkErrorParam === 'account_already_linked_to_different_user' ||
+    oauthErrCode === 'email_already_in_use' ||
+    oauthErrCode === 'account_already_linked' ||
+    oauthErrCode === 'account_already_linked_to_different_user';
   const noticeParam = searchParams.get('notice')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
@@ -714,7 +722,7 @@ export function KeysConsole({
   const [linkBannerDismissed, setLinkBannerDismissed] = React.useState(false);
   const [focusedProviderDismissed, setFocusedProviderDismissed] = React.useState(false);
 
-  const linkBannerKey = `${linkedParam ?? ''}|${linkErrorParam ?? ''}`;
+  const linkBannerKey = `${linkedParam ?? ''}|${linkErrorParam ?? ''}|${oauthErrCode ?? ''}`;
   const [prevLinkBannerKey, setPrevLinkBannerKey] = React.useState(linkBannerKey);
   if (prevLinkBannerKey !== linkBannerKey) {
     setPrevLinkBannerKey(linkBannerKey);
@@ -777,6 +785,10 @@ export function KeysConsole({
   // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
   const [identities, setIdentities] = React.useState<AccountIdentities | null>(null);
+  const identitiesRef = React.useRef<AccountIdentities | null>(null);
+  const sessionEmailRef = React.useRef<string | null>(session?.user?.email ?? null);
+  const linkedRefetchKeyRef = React.useRef<string | null>(null);
+  const promotedRefetchKeyRef = React.useRef<string | null>(null);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
   const accountCopy = React.useMemo(() => getAccountCopy(locale), [locale]);
   void isDatabaseConfigured;
@@ -1024,6 +1036,7 @@ export function KeysConsole({
     setPoolStatus('loading');
     poolVersion.current++;
     setTelemetry(null);
+    identitiesRef.current = null;
     setIdentities(null);
     setEditingKey(null);
     setEnvImportOpen(false);
@@ -1144,8 +1157,12 @@ export function KeysConsole({
     void read<AccountTelemetryPayload>('/api/keys/telemetry?days=7').then((data) => {
       if (!signal.aborted && data) setTelemetry(data);
     });
-    void read<AccountIdentities>('/api/account/identities').then((data) => {
-      if (!signal.aborted && typeof data?.userId === 'string') setIdentities(data);
+    const identitiesReq = read<AccountIdentities>('/api/account/identities');
+    void identitiesReq.then((data) => {
+      if (!signal.aborted && typeof data?.userId === 'string') {
+        identitiesRef.current = data;
+        setIdentities(data);
+      }
     });
 
     let autoMint: symbol | undefined;
@@ -1160,9 +1177,22 @@ export function KeysConsole({
         data.mode !== 'neon' ||
         autoMintAttemptedRef.current ||
         pendingMint.current ||
-        autoKeyParam === '1' ||
-        (session?.user?.email && isSyntheticAccountEmail(session.user.email))
+        autoKeyParam === '1'
       ) return;
+      if (sessionEmailRef.current && isSyntheticAccountEmail(sessionEmailRef.current)) {
+        const currentIdentities = identitiesRef.current;
+        if (!currentIdentities || currentIdentities.isSyntheticEmail) {
+          const freshIdentities = await identitiesReq;
+          if (signal.aborted || revision !== keyRevision.current) return;
+          if (
+            !freshIdentities ||
+            typeof freshIdentities.userId !== 'string' ||
+            freshIdentities.isSyntheticEmail
+          ) {
+            return;
+          }
+        }
+      }
       autoMintAttemptedRef.current = true;
       autoMint = Symbol();
       pendingMint.current = autoMint;
@@ -1205,6 +1235,35 @@ export function KeysConsole({
       }
     }
   }, [authHeaders, autoKeyParam, effectiveQuotaUserId, loadPoolSettings, requestedZdrOnly, revealFirstKey, t.getKeyModal.errNetworkMint]);
+
+  React.useLayoutEffect(() => {
+    sessionEmailRef.current = session?.user?.email ?? null;
+  }, [session?.user?.email]);
+
+  React.useEffect(() => {
+    if (typeof refetchSession !== 'function' || !session?.user?.id) return;
+    if (linkedParam === 'github' || linkedParam === 'google' || linkedParam === 'email') {
+      const key = `${session.user.id}:${linkedParam}`;
+      if (linkedRefetchKeyRef.current !== key) {
+        linkedRefetchKeyRef.current = key;
+        void refetchSession({ query: { disableCookieCache: true } });
+        return;
+      }
+    }
+    if (
+      identities &&
+      !identities.isSyntheticEmail &&
+      identities.email &&
+      session.user.email &&
+      isSyntheticAccountEmail(session.user.email)
+    ) {
+      const key = `${session.user.id}:${identities.email}`;
+      if (promotedRefetchKeyRef.current !== key) {
+        promotedRefetchKeyRef.current = key;
+        void refetchSession({ query: { disableCookieCache: true } });
+      }
+    }
+  }, [identities, linkedParam, refetchSession, session?.user?.email, session?.user?.id]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -1890,12 +1949,12 @@ export function KeysConsole({
     if (linkedParam === 'email') {
       return { tone: 'ok' as const, text: ui.linkedEmailNotice };
     }
+    if (isLinkCollisionError) {
+      return { tone: 'error' as const, text: ui.linkErrorEmailInUse };
+    }
     if (linkErrorParam) {
       if (linkErrorParam === 'invalid_or_expired') {
         return { tone: 'error' as const, text: ui.linkErrorExpired };
-      }
-      if (linkErrorParam === 'email_already_in_use') {
-        return { tone: 'error' as const, text: ui.linkErrorEmailInUse };
       }
       if (linkErrorParam === 'github') {
         return { tone: 'error' as const, text: ui.linkErrorGithub };
@@ -1913,6 +1972,7 @@ export function KeysConsole({
     }
     return null;
   }, [
+    isLinkCollisionError,
     linkBannerDismissed,
     linkedParam,
     linkErrorParam,
@@ -2153,7 +2213,7 @@ export function KeysConsole({
 
         {linkBannerMessage && (
           <motion.div
-            key={`account-link-${linkedParam ?? linkErrorParam}`}
+            key={`account-link-${linkedParam ?? linkErrorParam ?? oauthErrCode}`}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, transform: 'translateY(5px)' }}
             animate={{
               opacity: 1,
@@ -2282,12 +2342,7 @@ export function KeysConsole({
             connectedProviderCount={activeConnectedProviderCount}
             isGithubOAuthConfigured={isGithubOAuthConfigured}
             isGoogleOAuthConfigured={isGoogleOAuthConfigured}
-            initialError={
-              linkErrorParam === 'email_already_in_use' ||
-              linkErrorParam === 'account_already_linked'
-                ? accountCopy.collisionError
-                : null
-            }
+            initialError={isLinkCollisionError ? accountCopy.collisionError : null}
             onSignedOut={() => {
               activeAccount.current = null;
               refreshRef.current?.abort();

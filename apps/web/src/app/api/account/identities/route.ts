@@ -4,8 +4,11 @@ import { headers } from 'next/headers';
 import { z } from 'zod';
 import { account, createNeonHttpDb, user } from '@wireseal/db';
 import { and, eq } from 'drizzle-orm';
-import { withPrivateCacheHeaders } from '@/lib/account-http';
-import { isSyntheticOAuthEmail } from '@/lib/auth';
+import { buildClearAuthCookies, withPrivateCacheHeaders } from '@/lib/account-http';
+import {
+  autoHealSyntheticUserEmailFromLinkedAccounts,
+  isSyntheticOAuthEmail,
+} from '@/lib/auth';
 import { readRuntimeEnvVar, resolveCredentialActor } from '@/lib/credentials-store';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
 
@@ -98,11 +101,31 @@ export async function GET(request: Request) {
     ]);
 
     const userRow = userRows[0] ?? null;
-    const email = userRow?.email ?? null;
+    let email = userRow?.email ?? null;
+    let emailVerified = Boolean(userRow?.emailVerified);
+    let isSyntheticEmail = isSyntheticOAuthEmail(email);
     const providerIds = accountRows.map((row) => row.providerId);
     const githubLinked = providerIds.includes('github');
     const googleLinked = providerIds.includes('google');
     const twitterLinked = providerIds.includes('twitter');
+    let autoHealed = false;
+
+    if (userRow && isSyntheticEmail && (githubLinked || googleLinked)) {
+      const loopsApiKey = await readRuntimeEnvVar('LOOPS_API_KEY');
+      const healed = await autoHealSyntheticUserEmailFromLinkedAccounts({
+        db,
+        loopsApiKey,
+        userId: actor.userId,
+        currentEmail: email,
+      });
+      if (healed.promoted) {
+        email = healed.email;
+        emailVerified = true;
+        isSyntheticEmail = false;
+        autoHealed = true;
+      }
+    }
+
     const oauthProviders = Array.from(
       new Set(
         providerIds.filter(
@@ -118,15 +141,22 @@ export async function GET(request: Request) {
     const payload: AccountIdentitiesPayload = {
       userId: actor.userId,
       email,
-      isSyntheticEmail: isSyntheticOAuthEmail(email),
-      emailVerified: Boolean(userRow?.emailVerified),
+      isSyntheticEmail,
+      emailVerified,
       githubLinked,
       googleLinked,
       twitterLinked,
       oauthProviders,
     };
 
-    return withPrivateCacheHeaders(NextResponse.json(payload, { status: 200 }));
+    const response = withPrivateCacheHeaders(NextResponse.json(payload, { status: 200 }));
+    if (autoHealed) {
+      const clearCookies = await buildClearAuthCookies(requestUrl);
+      for (const cookie of clearCookies) {
+        response.headers.append('Set-Cookie', cookie);
+      }
+    }
+    return response;
   } catch {
     return withPrivateCacheHeaders(
       NextResponse.json({ error: 'Unable to load account identities.' }, { status: 500 }),

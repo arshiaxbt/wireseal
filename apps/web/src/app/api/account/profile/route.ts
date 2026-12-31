@@ -12,7 +12,10 @@ import {
 } from '@wireseal/db';
 import { eq } from 'drizzle-orm';
 import { buildClearAuthCookies, withPrivateCacheHeaders } from '@/lib/account-http';
-import { isSyntheticOAuthEmail } from '@/lib/auth';
+import {
+  autoHealSyntheticUserEmailFromLinkedAccounts,
+  isSyntheticOAuthEmail,
+} from '@/lib/auth';
 import {
   getDemoCredsStore,
   getDemoKeysStore,
@@ -152,6 +155,30 @@ export async function GET(request: Request) {
     }
 
     const providerIds = accountRows.map((row) => row.providerId);
+    let effectiveEmail = userRow.email;
+    let effectiveEmailVerified = Boolean(userRow.emailVerified);
+    let effectiveIsSynthetic = isSyntheticOAuthEmail(effectiveEmail);
+    let autoHealed = false;
+
+    if (
+      effectiveIsSynthetic &&
+      (providerIds.includes('github') || providerIds.includes('google'))
+    ) {
+      const loopsApiKey = await readRuntimeEnvVar('LOOPS_API_KEY');
+      const healed = await autoHealSyntheticUserEmailFromLinkedAccounts({
+        db,
+        loopsApiKey,
+        userId: userRow.id,
+        currentEmail: effectiveEmail,
+      });
+      if (healed.promoted) {
+        effectiveEmail = healed.email;
+        effectiveEmailVerified = true;
+        effectiveIsSynthetic = false;
+        autoHealed = true;
+      }
+    }
+
     const legacyOAuthProviders = Array.from(
       new Set(
         providerIds.filter(
@@ -167,10 +194,10 @@ export async function GET(request: Request) {
     const payload: AccountProfilePayload = {
       userId: userRow.id,
       name: userRow.name,
-      email: userRow.email,
+      email: effectiveEmail,
       image: userRow.image ?? null,
-      emailVerified: Boolean(userRow.emailVerified),
-      isSyntheticEmail: isSyntheticOAuthEmail(userRow.email),
+      emailVerified: effectiveEmailVerified,
+      isSyntheticEmail: effectiveIsSynthetic,
       createdAt:
         userRow.createdAt instanceof Date
           ? userRow.createdAt.toISOString()
@@ -188,7 +215,14 @@ export async function GET(request: Request) {
       isDemo: false,
     };
 
-    return withPrivateCacheHeaders(NextResponse.json(payload, { status: 200 }));
+    const response = withPrivateCacheHeaders(NextResponse.json(payload, { status: 200 }));
+    if (autoHealed) {
+      const clearCookies = await buildClearAuthCookies(requestUrl);
+      for (const cookie of clearCookies) {
+        response.headers.append('Set-Cookie', cookie);
+      }
+    }
+    return response;
   } catch {
     return withPrivateCacheHeaders(
       NextResponse.json({ error: 'Unable to load account profile.' }, { status: 500 }),

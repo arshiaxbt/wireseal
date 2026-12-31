@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { eq } from 'drizzle-orm';
 import {
   account,
   apikey,
@@ -21,11 +22,12 @@ import { GET as kadoStart } from '@/app/api/oauth/kado/start/route';
 import { GET as getKeys, POST as postKeys, PATCH as patchKeys, DELETE as deleteKeys } from '@/app/api/keys/route';
 import { GET as getCreds, POST as postCreds, DELETE as deleteCreds } from '@/app/api/credentials/route';
 import { GET as getProfile, PATCH as patchProfile, DELETE as deleteProfile } from '@/app/api/account/profile/route';
-import { DELETE as deleteIdentity } from '@/app/api/account/identities/route';
+import { GET as getIdentities, DELETE as deleteIdentity } from '@/app/api/account/identities/route';
 import { GET as getEmailPrefs, PATCH as patchEmailPrefs } from '@/app/api/account/email-preferences/route';
 import { GET as getSessions, DELETE as deleteSessions } from '@/app/api/account/sessions/route';
 import { GET as exportAccount } from '@/app/api/account/export/route';
 import { GET as verifyLinkEmail } from '@/app/api/account/link-email/verify/route';
+import { signBetterAuthCookieValue } from '@/lib/oauth-session';
 import { SUPPORTED_LOCALES } from '@/lib/i18n/types';
 import { getAccountCopy } from '@/lib/i18n/account-copy';
 import {
@@ -588,5 +590,681 @@ describe('3. /account routing, sitemap exclusion, and 12-locale zero-em-dash cop
         expect(value, `${locale}.${key} contains em-dash`).not.toContain('—');
       }
     }
+  });
+});
+
+function extractSetCookies(headers: Headers): string[] {
+  const anyHeaders = headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof anyHeaders.getSetCookie === 'function') {
+    return anyHeaders.getSetCookie();
+  }
+  const single = headers.get('set-cookie');
+  return single ? [single] : [];
+}
+
+function mergeCookieJar(jar: Map<string, string>, setCookies: readonly string[]): string {
+  for (const header of setCookies) {
+    const firstPart = header.split(';')[0] ?? '';
+    const eqIdx = firstPart.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const name = firstPart.slice(0, eqIdx).trim();
+    const val = firstPart.slice(eqIdx + 1).trim();
+    if (/max-age=0/i.test(header) || !val) {
+      jar.delete(name);
+    } else {
+      jar.set(name, val);
+    }
+  }
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join('; ');
+}
+
+describe('4. End-to-end Better Auth /callback/:id promotion, cookie cache scrubbing & collision safety', () => {
+  beforeEach(() => {
+    globalThis.__wiresealAuthInstanceCache?.clear();
+    vi.stubEnv('BETTER_AUTH_SECRET', 'test-secret-'.repeat(4));
+    vi.stubEnv('BETTER_AUTH_URL', 'https://wireseal.dev');
+    vi.stubEnv('GITHUB_CLIENT_ID', 'gh_client_test');
+    vi.stubEnv('GITHUB_CLIENT_SECRET', 'gh_secret_test');
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'google_client_test');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', 'google_secret_test');
+    vi.stubEnv('TWITTER_CLIENT_ID', 'tw_client_test');
+    vi.stubEnv('TWITTER_CLIENT_SECRET', 'tw_secret_test');
+  });
+
+  afterEach(() => {
+    globalThis.__wiresealAuthInstanceCache?.clear();
+  });
+
+  async function createRealAuth() {
+    const actual = await vi.importActual<typeof import('@/lib/auth')>('@/lib/auth');
+    return actual.getAuth(new URL('https://wireseal.dev'));
+  }
+
+  function stubGithubFetch(options: {
+    readonly githubAccountId: string;
+    readonly githubEmail: string;
+    readonly emailVerified?: boolean;
+    readonly accessToken?: string;
+    readonly loopsCalls?: Array<{ url: string; body: string }>;
+  }) {
+    const token = options.accessToken ?? 'gho_fresh_token_123';
+    const verified = options.emailVerified ?? true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('github.com/login/oauth/access_token')) {
+          return Response.json({
+            access_token: token,
+            token_type: 'bearer',
+            scope: 'read:user,user:email',
+          });
+        }
+        if (url === 'https://api.github.com/user') {
+          return Response.json({
+            id: Number(options.githubAccountId),
+            login: 'founder-dev',
+            name: 'Founder Dev',
+            email: null,
+            avatar_url: 'https://avatars.githubusercontent.com/u/1',
+          });
+        }
+        if (url === 'https://api.github.com/user/emails') {
+          return Response.json([
+            {
+              email: options.githubEmail,
+              primary: true,
+              verified,
+              visibility: 'private',
+            },
+          ]);
+        }
+        if (url.includes('app.loops.so/api/v1/contacts/update')) {
+          options.loopsCalls?.push({ url, body: String(init?.body ?? '') });
+          return Response.json({ success: true });
+        }
+        return new Response('unexpected fetch: ' + url, { status: 500 });
+      }),
+    );
+  }
+
+  it('promotes an ALREADY-LINKED GitHub synthetic user on signIn.social, scrubs stale session_data, and unlocks get-session immediately', async () => {
+    const loopsCalls: Array<{ url: string; body: string }> = [];
+    stubGithubFetch({
+      githubAccountId: '424242',
+      githubEmail: 'founder@example.com',
+      loopsCalls,
+    });
+
+    await store.db.insert(user).values({
+      id: 'usr_syn_linked_signin',
+      name: 'Legacy Founder',
+      email: 'or_founder@oauth.wireseal.dev',
+      emailVerified: false,
+    });
+    await store.db.insert(account).values({
+      id: 'acc_existing_gh',
+      userId: 'usr_syn_linked_signin',
+      providerId: 'github',
+      accountId: '424242',
+      accessToken: 'gho_expired_old_token',
+      scope: 'read:user,user:email',
+    });
+
+    const auth = await createRealAuth();
+    const jar = new Map<string, string>();
+
+    const startRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/sign-in/social', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://wireseal.dev',
+        },
+        body: JSON.stringify({ provider: 'github', callbackURL: '/keys' }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const startCookieHeader = mergeCookieJar(jar, extractSetCookies(startRes.headers));
+    const startJson = (await startRes.json()) as { url: string };
+    const state = new URL(startJson.url).searchParams.get('state')!;
+    expect(state).toBeTruthy();
+
+    const cbRes = await auth.handler(
+      new Request(`https://wireseal.dev/api/auth/callback/github?code=gh_code_1&state=${encodeURIComponent(state)}`, {
+        method: 'GET',
+        headers: { Cookie: startCookieHeader },
+      }),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('/keys');
+
+    const cbCookies = extractSetCookies(cbRes.headers);
+    const sessionDataCookies = cbCookies.filter((c) => c.includes('session_data='));
+    expect(sessionDataCookies).toHaveLength(1);
+    expect(sessionDataCookies[0]).toMatch(/__Secure-better-auth\.session_data=;\s*Max-Age=0/i);
+    expect(cbCookies.some((c) => c.includes('__Secure-better-auth.session_token='))).toBe(true);
+
+    // DB email is promoted and verified.
+    const [updatedUser] = await store.db
+      .select()
+      .from(user)
+      .where(eq(user.id, 'usr_syn_linked_signin'));
+    expect(updatedUser?.email).toBe('founder@example.com');
+    expect(updatedUser?.emailVerified).toBe(true);
+
+    await vi.waitFor(() => {
+      expect(loopsCalls.some((c) => c.url.includes('/contacts/update'))).toBe(true);
+    });
+
+    // Immediate next get-session with the browser's updated cookie jar returns the real verified email.
+    const nextCookieHeader = mergeCookieJar(jar, cbCookies);
+    const sessionRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/get-session', {
+        method: 'GET',
+        headers: { Cookie: nextCookieHeader },
+      }),
+    );
+    expect(sessionRes.status).toBe(200);
+    const sessionJson = (await sessionRes.json()) as {
+      user: { id: string; email: string; emailVerified: boolean };
+    };
+    expect(sessionJson.user).toMatchObject({
+      id: 'usr_syn_linked_signin',
+      email: 'founder@example.com',
+      emailVerified: true,
+    });
+  });
+
+  it('promotes an ALREADY-LINKED GitHub synthetic user on linkSocial ("Verify with GitHub") and clears session_data cache', async () => {
+    stubGithubFetch({
+      githubAccountId: '777888',
+      githubEmail: 'relinked@example.com',
+      accessToken: 'gho_relink_fresh_token',
+    });
+
+    await store.db.insert(user).values({
+      id: 'usr_syn_relink',
+      name: 'Legacy Relink',
+      email: 'or_relink@oauth.wireseal.dev',
+      emailVerified: false,
+    });
+    await store.db.insert(account).values({
+      id: 'acc_existing_relink_gh',
+      userId: 'usr_syn_relink',
+      providerId: 'github',
+      accountId: '777888',
+      accessToken: 'gho_old_expired',
+      scope: 'read:user,user:email',
+    });
+
+    const auth = await createRealAuth();
+    const authCtx = await auth.$context;
+    const rawSessionToken = 'tok_live_relink_session_123456';
+    await store.db.insert(sessionTable).values({
+      id: 'sess_relink_1',
+      userId: 'usr_syn_relink',
+      token: rawSessionToken,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    // Sign the Better Auth session cookie using Better Auth's own HMAC secret format.
+    const signedToken = await signBetterAuthCookieValue(rawSessionToken, authCtx.secret);
+    const jar = new Map<string, string>([
+      [authCtx.authCookies.sessionToken.name, signedToken],
+      [authCtx.authCookies.sessionData.name, 'stale_synthetic_cookie_cache'],
+    ]);
+    const cookieHeader = () =>
+      Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+
+    const linkStartRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/link-social', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://wireseal.dev',
+          Cookie: cookieHeader(),
+        },
+        body: JSON.stringify({
+          provider: 'github',
+          callbackURL: '/keys?linked=github',
+          errorCallbackURL: '/keys?link_error=github',
+        }),
+      }),
+    );
+    expect(linkStartRes.status).toBe(200);
+    mergeCookieJar(jar, extractSetCookies(linkStartRes.headers));
+    const linkStartJson = (await linkStartRes.json()) as { url: string };
+    const state = new URL(linkStartJson.url).searchParams.get('state')!;
+
+    const cbRes = await auth.handler(
+      new Request(`https://wireseal.dev/api/auth/callback/github?code=gh_relink_code&state=${encodeURIComponent(state)}`, {
+        method: 'GET',
+        headers: { Cookie: cookieHeader() },
+      }),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('/keys?linked=github');
+
+    const cbCookies = extractSetCookies(cbRes.headers);
+    expect(cbCookies.some((c) => /__Secure-better-auth\.session_data=;\s*Max-Age=0/i.test(c))).toBe(true);
+
+    const [updatedUser] = await store.db
+      .select()
+      .from(user)
+      .where(eq(user.id, 'usr_syn_relink'));
+    expect(updatedUser?.email).toBe('relinked@example.com');
+    expect(updatedUser?.emailVerified).toBe(true);
+
+    // Follow-up get-session sees the promoted email immediately because session_data was expired.
+    mergeCookieJar(jar, cbCookies);
+    const sessionRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/get-session', {
+        method: 'GET',
+        headers: { Cookie: cookieHeader() },
+      }),
+    );
+    expect(sessionRes.status).toBe(200);
+    expect(await sessionRes.json()).toMatchObject({
+      user: {
+        id: 'usr_syn_relink',
+        email: 'relinked@example.com',
+        emailVerified: true,
+      },
+    });
+  });
+
+  it('rolls back a brand-new GitHub link on email collision and redirects 302 to ?link_error=email_already_in_use (never raw 409 JSON or cross-account merge)', async () => {
+    stubGithubFetch({
+      githubAccountId: '999001',
+      githubEmail: 'taken@example.com',
+    });
+
+    await store.db.insert(user).values([
+      {
+        id: 'usr_existing_owner',
+        name: 'Existing Owner',
+        email: 'taken@example.com',
+        emailVerified: true,
+      },
+      {
+        id: 'usr_syn_new_collision',
+        name: 'Synthetic Collide',
+        email: 'or_collide@oauth.wireseal.dev',
+        emailVerified: false,
+      },
+    ]);
+
+    const auth = await createRealAuth();
+    const authCtx = await auth.$context;
+    const rawSessionToken = 'tok_new_collision_session_123';
+    await store.db.insert(sessionTable).values({
+      id: 'sess_new_col',
+      userId: 'usr_syn_new_collision',
+      token: rawSessionToken,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    const signedToken = await signBetterAuthCookieValue(rawSessionToken, authCtx.secret);
+    const jar = new Map<string, string>([[authCtx.authCookies.sessionToken.name, signedToken]]);
+    const cookieHeader = () =>
+      Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+
+    const linkStartRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/link-social', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://wireseal.dev',
+          Cookie: cookieHeader(),
+        },
+        body: JSON.stringify({
+          provider: 'github',
+          callbackURL: '/keys?linked=github',
+          errorCallbackURL: '/keys?link_error=github',
+        }),
+      }),
+    );
+    expect(linkStartRes.status).toBe(200);
+    mergeCookieJar(jar, extractSetCookies(linkStartRes.headers));
+    const state = new URL(((await linkStartRes.json()) as { url: string }).url).searchParams.get('state')!;
+
+    const cbRes = await auth.handler(
+      new Request(`https://wireseal.dev/api/auth/callback/github?code=gh_col_1&state=${encodeURIComponent(state)}`, {
+        method: 'GET',
+        headers: { Cookie: cookieHeader() },
+      }),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('https://wireseal.dev/account?link_error=email_already_in_use');
+
+    // Newly created GitHub row was rolled back and NO cross-account merge happened.
+    const accounts = await store.db
+      .select()
+      .from(account)
+      .where(eq(account.userId, 'usr_syn_new_collision'));
+    expect(accounts).toHaveLength(0);
+    const [synUser] = await store.db
+      .select()
+      .from(user)
+      .where(eq(user.id, 'usr_syn_new_collision'));
+    expect(synUser?.email).toBe('or_collide@oauth.wireseal.dev');
+    expect(synUser?.emailVerified).toBe(false);
+  });
+
+  it('preserves an ALREADY-LINKED GitHub row on email collision and rewrites ?linked=github to ?link_error=email_already_in_use', async () => {
+    stubGithubFetch({
+      githubAccountId: '999002',
+      githubEmail: 'taken-existing@example.com',
+    });
+
+    await store.db.insert(user).values([
+      {
+        id: 'usr_other_owner',
+        name: 'Other Owner',
+        email: 'taken-existing@example.com',
+        emailVerified: true,
+      },
+      {
+        id: 'usr_syn_linked_collision',
+        name: 'Linked Collide',
+        email: 'or_linked_col@oauth.wireseal.dev',
+        emailVerified: false,
+      },
+    ]);
+    await store.db.insert(account).values({
+      id: 'acc_keep_me',
+      userId: 'usr_syn_linked_collision',
+      providerId: 'github',
+      accountId: '999002',
+      accessToken: 'gho_old_token',
+      scope: 'read:user,user:email',
+    });
+
+    const auth = await createRealAuth();
+    const authCtx = await auth.$context;
+    const rawSessionToken = 'tok_linked_collision_session_456';
+    await store.db.insert(sessionTable).values({
+      id: 'sess_linked_col',
+      userId: 'usr_syn_linked_collision',
+      token: rawSessionToken,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    const signedToken = await signBetterAuthCookieValue(rawSessionToken, authCtx.secret);
+    const jar = new Map<string, string>([[authCtx.authCookies.sessionToken.name, signedToken]]);
+    const cookieHeader = () =>
+      Array.from(jar.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join('; ');
+
+    const linkStartRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/link-social', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://wireseal.dev',
+          Cookie: cookieHeader(),
+        },
+        body: JSON.stringify({
+          provider: 'github',
+          callbackURL: '/ar/keys?linked=github',
+          errorCallbackURL: '/ar/keys?link_error=github',
+        }),
+      }),
+    );
+    expect(linkStartRes.status).toBe(200);
+    mergeCookieJar(jar, extractSetCookies(linkStartRes.headers));
+    const state = new URL(((await linkStartRes.json()) as { url: string }).url).searchParams.get('state')!;
+
+    const cbRes = await auth.handler(
+      new Request(`https://wireseal.dev/api/auth/callback/github?code=gh_col_2&state=${encodeURIComponent(state)}`, {
+        method: 'GET',
+        headers: { Cookie: cookieHeader() },
+      }),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toBe('https://wireseal.dev/ar/keys?link_error=email_already_in_use');
+
+    // Existing linked GitHub account row MUST NOT be deleted, and emails stay untouched.
+    const accounts = await store.db
+      .select()
+      .from(account)
+      .where(eq(account.userId, 'usr_syn_linked_collision'));
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]?.id).toBe('acc_keep_me');
+    const [synUser] = await store.db
+      .select()
+      .from(user)
+      .where(eq(user.id, 'usr_syn_linked_collision'));
+    expect(synUser?.email).toBe('or_linked_col@oauth.wireseal.dev');
+  });
+
+  it('blocks brand-new X/Twitter signups in user.create.before on /callback/:id even when Twitter returns a real email', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('api.x.com/2/oauth2/token') || url.includes('api.twitter.com/2/oauth2/token')) {
+          return Response.json({
+            access_token: 'tw_tok_1',
+            token_type: 'bearer',
+            scope: 'users.read tweet.read users.email',
+          });
+        }
+        if (url.includes('api.x.com/2/users/me') || url.includes('api.twitter.com/2/users/me')) {
+          return Response.json({
+            data: {
+              id: 'tw_new_999',
+              name: 'New X User',
+              username: 'newxuser',
+              confirmed_email: 'real-x-email@example.com',
+            },
+          });
+        }
+        return new Response('unexpected fetch: ' + url, { status: 500 });
+      }),
+    );
+
+    const auth = await createRealAuth();
+    const jar = new Map<string, string>();
+    const startRes = await auth.handler(
+      new Request('https://wireseal.dev/api/auth/sign-in/social', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://wireseal.dev',
+        },
+        body: JSON.stringify({
+          provider: 'twitter',
+          callbackURL: '/keys',
+          errorCallbackURL: '/keys?oauth_error=x_signup_disabled',
+        }),
+      }),
+    );
+    expect(startRes.status).toBe(200);
+    const cookieHeader = mergeCookieJar(jar, extractSetCookies(startRes.headers));
+    const state = new URL(((await startRes.json()) as { url: string }).url).searchParams.get('state')!;
+
+    const cbRes = await auth.handler(
+      new Request(`https://wireseal.dev/api/auth/callback/twitter?code=tw_code_1&state=${encodeURIComponent(state)}`, {
+        method: 'GET',
+        headers: { Cookie: cookieHeader },
+      }),
+    );
+    expect(cbRes.status).toBe(302);
+    expect(cbRes.headers.get('location')).toContain('x_signup_disabled');
+    expect(await store.db.select().from(user)).toHaveLength(0);
+  });
+});
+
+describe('5. Non-destructive auto-heal on GET /api/account/profile and GET /api/account/identities', () => {
+  it('auto-heals an already-linked synthetic user with a fresh GitHub access token on GET /api/account/profile and clears session_data', async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === 'https://api.github.com/user/emails') {
+        return Response.json([
+          { email: 'healed-profile@example.com', primary: true, verified: true },
+        ]);
+      }
+      if (url.includes('/contacts/update')) {
+        return Response.json({ success: true });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await store.db.insert(user).values({
+      id: 'usr_heal_profile',
+      name: 'Auto Heal User',
+      email: 'or_heal_p@oauth.wireseal.dev',
+      emailVerified: false,
+    });
+    await store.db.insert(account).values({
+      id: 'acc_heal_gh',
+      userId: 'usr_heal_profile',
+      providerId: 'github',
+      accountId: 'gh_heal_1',
+      accessToken: 'gho_valid_unexpired',
+      accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
+    });
+    activeSession = {
+      user: { id: 'usr_heal_profile', email: 'or_heal_p@oauth.wireseal.dev', emailVerified: false },
+      session: { id: 'sess_heal_1' },
+    };
+
+    const res = await getProfile(new Request('https://wireseal.dev/api/account/profile'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'usr_heal_profile',
+      email: 'healed-profile@example.com',
+      emailVerified: true,
+      isSyntheticEmail: false,
+      linkedProviders: { github: true, google: false, twitter: false },
+    });
+    expect(res.headers.get('set-cookie')).toContain('better-auth.session_data=');
+    expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
+  });
+
+  it('auto-heals an already-linked synthetic user with a fresh Google access token on GET /api/account/identities and skips expired tokens', async () => {
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+        return Response.json({ email: 'healed-google@example.com', email_verified: true });
+      }
+      if (url.includes('/contacts/update')) {
+        return Response.json({ success: true });
+      }
+      return new Response('unexpected', { status: 500 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await store.db.insert(user).values([
+      {
+        id: 'usr_heal_google',
+        name: 'Google Heal',
+        email: 'or_heal_g@oauth.wireseal.dev',
+        emailVerified: false,
+      },
+      {
+        id: 'usr_expired_only',
+        name: 'Expired Only',
+        email: 'or_exp@oauth.wireseal.dev',
+        emailVerified: false,
+      },
+    ]);
+    await store.db.insert(account).values([
+      {
+        id: 'acc_heal_gg',
+        userId: 'usr_heal_google',
+        providerId: 'google',
+        accountId: 'gg_heal_1',
+        accessToken: 'ya29_valid_token',
+        accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
+      },
+      {
+        id: 'acc_expired_gh',
+        userId: 'usr_expired_only',
+        providerId: 'github',
+        accountId: 'gh_exp_1',
+        accessToken: 'gho_expired_token',
+        accessTokenExpiresAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+
+    activeSession = {
+      user: { id: 'usr_heal_google', email: 'or_heal_g@oauth.wireseal.dev', emailVerified: false },
+      session: { id: 'sess_heal_g' },
+    };
+    const okRes = await getIdentities(new Request('https://wireseal.dev/api/account/identities'));
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toMatchObject({
+      userId: 'usr_heal_google',
+      email: 'healed-google@example.com',
+      emailVerified: true,
+      isSyntheticEmail: false,
+      googleLinked: true,
+    });
+    expect(okRes.headers.get('set-cookie')).toContain('better-auth.session_data=');
+
+    fetchMock.mockClear();
+    activeSession = {
+      user: { id: 'usr_expired_only', email: 'or_exp@oauth.wireseal.dev', emailVerified: false },
+      session: { id: 'sess_exp' },
+    };
+    const expRes = await getIdentities(new Request('https://wireseal.dev/api/account/identities'));
+    expect(expRes.status).toBe(200);
+    expect(await expRes.json()).toMatchObject({
+      userId: 'usr_expired_only',
+      email: 'or_exp@oauth.wireseal.dev',
+      emailVerified: false,
+      isSyntheticEmail: true,
+      githubLinked: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('never merges accounts or deletes linked provider rows when auto-heal encounters an email collision', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json([{ email: 'owner@example.com', primary: true, verified: true }]),
+      ),
+    );
+
+    await store.db.insert(user).values([
+      { id: 'usr_owner', name: 'Owner', email: 'owner@example.com', emailVerified: true },
+      { id: 'usr_syn_col', name: 'Syn', email: 'or_syn_col@oauth.wireseal.dev', emailVerified: false },
+    ]);
+    await store.db.insert(account).values({
+      id: 'acc_syn_col_gh',
+      userId: 'usr_syn_col',
+      providerId: 'github',
+      accountId: 'gh_col_heal',
+      accessToken: 'gho_valid_col',
+      accessTokenExpiresAt: new Date(Date.now() + 3_600_000),
+    });
+
+    activeSession = {
+      user: { id: 'usr_syn_col', email: 'or_syn_col@oauth.wireseal.dev', emailVerified: false },
+      session: { id: 'sess_syn_col' },
+    };
+    const res = await getProfile(new Request('https://wireseal.dev/api/account/profile'));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      userId: 'usr_syn_col',
+      email: 'or_syn_col@oauth.wireseal.dev',
+      isSyntheticEmail: true,
+      linkedProviders: { github: true, google: false, twitter: false },
+    });
+    expect(
+      await store.db.select().from(account).where(eq(account.userId, 'usr_syn_col')),
+    ).toHaveLength(1);
   });
 });

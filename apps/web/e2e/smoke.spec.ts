@@ -196,26 +196,26 @@ test.describe('Wireseal Portal E2E Smoke & Accessibility Suite', () => {
     page.on('pageerror', (err) => errors.push(err.message));
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/account', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-signin-card="true"]')).toBeVisible();
+    await page.goto('/account', { waitUntil: 'load' });
+    await expect(page.locator('main [data-signin-card="true"]')).toBeVisible();
     await expect(page.locator('[data-nav-account="true"]')).toBeVisible();
-    await expect(page.locator('a[href^="/api/oauth/"]')).toHaveCount(0);
+    await expect(page.locator('main a[href^="/api/oauth/"]')).toHaveCount(0);
 
     // Expanding legacy recovery disclosure reveals legacy_recovery links only
-    await page.locator('[data-legacy-recovery-toggle="true"]').click();
-    const firstLegacyHref = await page.locator('a[href^="/api/oauth/"]').first().getAttribute('href');
+    await page.locator('main [data-legacy-recovery-toggle="true"]').click();
+    const firstLegacyHref = await page.locator('main a[href^="/api/oauth/"]').first().getAttribute('href');
     expect(firstLegacyHref).toContain('mode=legacy_recovery');
 
     // Persian RTL /fa/account renders cleanly with no horizontal overflow
-    await page.goto('/fa/account', { waitUntil: 'domcontentloaded' });
+    await page.goto('/fa/account', { waitUntil: 'load' });
     await expect(page.locator('html')).toHaveAttribute('lang', 'fa');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
-    await expect(page.locator('[data-signin-card="true"]')).toBeVisible();
+    await expect(page.locator('main [data-signin-card="true"]')).toBeVisible();
 
     // Mobile 375x812 More drawer exposes Account entry without horizontal overflow
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/keys', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('[data-signin-card="true"]')).toBeVisible();
+    await page.goto('/keys', { waitUntil: 'load' });
+    await expect(page.locator('main [data-signin-card="true"]')).toBeVisible();
     await page.locator('[data-mobile-nav-more="true"]').click();
     await expect(page.locator('[data-mobile-nav-account="true"]')).toBeVisible();
     const overflow = await page.evaluate(

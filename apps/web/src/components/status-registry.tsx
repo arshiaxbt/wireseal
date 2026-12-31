@@ -448,7 +448,7 @@ export function StatusRegistry() {
                 disabled={!availabilityKnown && tab === 'online'}
                 onClick={() => setFilter(tab)}
                 className={cn(
-                  'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 instrument-press',
+                  'relative shrink-0 cursor-pointer whitespace-nowrap pb-3 text-xs font-medium transition-[color,transform] duration-150 enabled:active:scale-[0.97] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-50',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >

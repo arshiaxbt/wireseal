@@ -112,7 +112,7 @@ export function Sparkline24h({
       <div role="img" aria-label={ariaLabel} className="inline-flex items-center gap-1.5">
         <span
           aria-hidden="true"
-          className={liveAvailable ? 'text-verified/60' : 'text-failed/60'}
+          className={liveAvailable ? 'text-verified' : 'text-failed'}
         >
           ···
         </span>

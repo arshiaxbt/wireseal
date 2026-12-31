@@ -214,7 +214,7 @@ const NON_OPENAI_TTS_PROVIDERS = new Set<UpstreamProviderId>([
 
 const DECISION_ALLOWED_EXTRAS_BY_PROVIDER: Readonly<
   Record<
-    'google-ai-studio' | 'openrouter' | 'nvidia-nim' | 'cloudflare-workers-ai',
+    'google-ai-studio' | 'openrouter' | 'nvidia-nim' | 'cloudflare-workers-ai' | 'munito',
     ReadonlySet<string>
   >
 > = {
@@ -251,6 +251,8 @@ const DECISION_ALLOWED_EXTRAS_BY_PROVIDER: Readonly<
     'temperature',
     'seed',
   ]),
+  // Munito /systemone synchronous ZDR endpoint accepts only model, state, questions, and optional images (never store/background/overflow).
+  munito: new Set(['images']),
 };
 
 function filterDecisionExtrasForProvider(
@@ -3981,12 +3983,12 @@ mediaRoute.post('/v1/videos/generations', async (c) => {
 // ============================================================================
 // 9. POST /v1/decisions (Unified 2026 Calibrated Decision / System One API)
 //    Routes seamlessly across Google AI Studio (v1beta/decisions), OpenRouter
-//    (/api/v1/decisions), Cloudflare Workers AI (Clef & Clairic), and NVIDIA NIM
-//    (/v1/decisions).
+//    (/api/v1/decisions), Cloudflare Workers AI (Clef & Clairic), NVIDIA NIM
+//    (/v1/decisions), and Munito EU ZDR (/inference/systemone).
 // ============================================================================
 function normalizeDecisionQuestionsForProvider(
   questions: Record<string, unknown>,
-  targetStyle: 'google' | 'standard',
+  targetStyle: 'google' | 'standard' | 'munito',
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, rawQ] of Object.entries(questions)) {
@@ -4017,10 +4019,14 @@ function normalizeDecisionQuestionsForProvider(
       delete stdCrit.false_description;
       if (trueVal !== undefined) stdCrit.true = trueVal;
       if (falseVal !== undefined) stdCrit.false = falseVal;
-      out[key] = { ...q, criteria: stdCrit };
+      out[key] = {
+        ...q,
+        ...(targetStyle === 'munito' && qType === 'predicate' ? { type: 'noul' } : {}),
+        criteria: stdCrit,
+      };
       continue;
     }
-    if (targetStyle === 'google' && qType === 'predicate') {
+    if ((targetStyle === 'google' || targetStyle === 'munito') && qType === 'predicate') {
       out[key] = { ...q, type: 'noul' };
       continue;
     }
@@ -4272,6 +4278,33 @@ mediaRoute.post('/v1/decisions', async (c) => {
           contentType: 'application/json; charset=utf-8',
           upstreamOrigin: 'https://api.cloudflare.com',
           upstreamRequestId: res.headers.get('cf-ray'),
+        };
+      }
+
+      if (provider === 'munito') {
+        const base = (c.env.MUNITO_BASE_URL?.trim() || 'https://api.munito.ai/inference/v1').replace(/\/+$/, '');
+        const endpoint = `${base.replace(/\/v1$/i, '')}/systemone`;
+        const munitoExtras = filterDecisionExtrasForProvider(passthroughExtras, 'munito');
+        const res = await fetchMedia(endpoint, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${candidate.apiKey}`,
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            ...munitoExtras,
+            model: upstreamModelId,
+            state: sanitizedState,
+            questions: normalizeDecisionQuestionsForProvider(sanitizedQuestions, 'munito'),
+          }),
+        });
+        return {
+          body: new Uint8Array(await res.arrayBuffer()),
+          passthrough: true,
+          contentType: res.headers.get('content-type') || 'application/json; charset=utf-8',
+          upstreamOrigin: new URL(endpoint).origin,
+          upstreamRequestId: res.headers.get('x-request-id'),
         };
       }
 

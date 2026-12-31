@@ -453,42 +453,46 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(capturedCalls.at(-1)?.headers.get('x-kado-web-search')).toBe('on');
     expect(capturedCalls.at(-1)?.body.safety_identifier).toBe('caller_opaque_handle_99');
 
-    // 7. Munito (upstream-logs-no-train): blocked under :zdr (HTTP 422) and routes cleanly without :zdr!
-    const munitoZdrBlocked = await app.request(
+    // 7. Munito (documented synchronous EU ZDR): routes cleanly under :zdr without ever sending store/background/overflow!
+    const munitoZdrRes = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: 'deepseek/deepseek-v4.1-flash-1214:zdr',
-          messages: [{ role: 'user', content: 'Munito is logs-no-train and must fail closed on :zdr' }],
+          messages: [{ role: 'user', content: 'Munito default synchronous EU ZDR inference' }],
         }),
       },
       env,
     );
-    expect(munitoZdrBlocked.status).toBe(422);
+    expect(munitoZdrRes.status).toBe(200);
+    expect(munitoZdrRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('munito');
+    expect(munitoZdrRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    expect(capturedCalls.at(-1)?.url).toBe('https://api.munito.ai/inference/v1/chat/completions');
+    expect(capturedCalls.at(-1)?.body.model).toBe('deepseek-ai/deepseek-v4.1-flash-1214');
+    expect(capturedCalls.at(-1)?.body).not.toHaveProperty('store');
+    expect(capturedCalls.at(-1)?.body).not.toHaveProperty('background');
+    expect(capturedCalls.at(-1)?.body).not.toHaveProperty('overflow');
 
-    const munitoRes = await app.request(
+    // Non-ZDR DeepSeek pool (tokenrouter) MUST still fail closed (HTTP 422) when pinned with :zdr
+    const tokenRouterZdrBlocked = await app.request(
       'http://api.wireseal.dev/v1/chat/completions',
       {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${rawKey}`,
           'Content-Type': 'application/json',
-          'X-Wireseal-Provider': 'munito',
+          [WIRESEAL_HEADERS.PROVIDER_ONLY]: 'tokenrouter',
         },
         body: JSON.stringify({
-          model: 'deepseek/deepseek-v4.1-flash-1214',
-          messages: [{ role: 'user', content: 'Non-ZDR inference on Munito' }],
+          model: 'deepseek/deepseek-v4.1-flash-1214:zdr',
+          messages: [{ role: 'user', content: 'TokenRouter is non-ZDR and must fail closed on :zdr' }],
         }),
       },
       env,
     );
-    expect(munitoRes.status).toBe(200);
-    expect(munitoRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('munito');
-    expect(munitoRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
-    expect(capturedCalls.at(-1)?.url).toBe('https://api.munito.ai/inference/v1/chat/completions');
-    expect(capturedCalls.at(-1)?.body.model).toBe('deepseek-ai/deepseek-v4.1-flash-1214');
+    expect(tokenRouterZdrBlocked.status).toBe(422);
   });
 
   it('decrypts Kilo OAuth 2.1 StoredOAuthEnvelope and performs single-flight atomic rotating refresh (issued_tokens[] extraction + DB persistence + KV invalidation)', async () => {
@@ -1083,14 +1087,14 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://api.clod.io/v1/videos/generations');
     expect(((await clodVidRes.json()) as { status: string }).status).toBe('completed');
 
-    // 6. Moondream OCR (HIPAA ZDR)
+    // 6. Moondream OCR (documented direct ZDR)
     const mdOcrRes = await app.request(
       'http://api.wireseal.dev/v1/ocr',
       {
         method: 'POST',
         headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          model: 'moondream/moondream3.1-9b-a2b',
+          model: 'moondream/moondream3.1-9b-a2b:zdr',
           image_url: 'data:image/png;base64,AAAA',
         }),
       },
@@ -1098,7 +1102,7 @@ describe('Wireseal V4.1 — 41 Free Providers, OAuth 2.1 Single-Flight Rotating 
     );
     expect(mdOcrRes.status).toBe(200);
     expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('moondream');
-    expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('false');
+    expect(mdOcrRes.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
     expect(capturedMediaCalls.at(-1)?.url).toBe('https://api.moondream.ai/v1/chat/completions');
     expect(((await mdOcrRes.json()) as { text: string }).text).toBe('Moondream OCR: Total $0.00');
 

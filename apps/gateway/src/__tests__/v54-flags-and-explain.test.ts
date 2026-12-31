@@ -545,7 +545,7 @@ describe('GET and POST /v1/route/explain', () => {
         estimatedTtftMs: null,
         hedgeEligible: true,
       },
-      { provider: 'munito', privacyPolicy: 'upstream-logs-no-train', hedgeEligible: true },
+      { provider: 'munito', privacyPolicy: 'zdr', hedgeEligible: true },
     ]);
     expect(data.skippedCandidates).toContainEqual(
       expect.objectContaining({ provider: 'orcarouter', reason: 'provider_filtered' }),

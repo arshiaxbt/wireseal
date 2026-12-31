@@ -286,7 +286,7 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://console.groq.com/keys',
     keyPrefixHint: 'gsk_...',
     freeLimits:
-      '10 RPM · 100 RPD · 200,000 TPD (qwen/qwen3.8-27b) + 2h/d Whisper STT & Orpheus TTS separately',
+      '10 RPM · 100 RPD · 200,000 TPD per model (qwen/qwen3.8-27b, openai/gpt-oss-120b, openai/gpt-oss-20b) + 2h/d Whisper STT & Orpheus TTS separately',
     resetSchedule: 'Rolling 24h',
     estimatedDailyRequests: 100,
     estimatedDailyTokens: 200_000,
@@ -714,17 +714,17 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://munito.ai',
     keyPrefixHint: 'munito-api-key',
     freeLimits:
-      'YC F26 Paris EU spare-capacity tier: 1M TPD (2.5 RPM) across DeepSeek V4.1 Flash & Inkling 2 Mini; resets 00:00 UTC (phone-verified, zero card)',
+      'YC F26 Paris EU spare-capacity ZDR tier: 1M TPD each on DeepSeek V4.1 Flash (1214/1017), 4M TPD on other chat models, 400 RPM on pplx-decider-v1.3; resets 00:00 UTC (phone-verified, zero card)',
     resetSchedule: '00:00 UTC',
     estimatedDailyRequests: 200,
     estimatedDailyTokens: 1_000_000,
     resetScheduleType: 'utc-midnight',
     tokenExpiryDays: null,
-    privacyPolicy: 'upstream-logs-no-train',
+    privacyPolicy: 'zdr',
     privacyNote:
-      'Requires verified phone number; storage, async, and overflow carve-outs prevent blanket :zdr qualification.',
+      'Default synchronous inference is zero data retention with no training or human review per docs.munito.ai/data-privacy (Wireseal never sends store: true, background: true, or overflow flags). Requires verified phone number.',
     hardStopGuaranteed: true,
-    badgeLabel: 'EU Free · 1M TPD',
+    badgeLabel: 'EU ZDR · 1M TPD',
   },
   tokenrouter: {
     id: 'tokenrouter',
@@ -1064,17 +1064,17 @@ export const PROVIDER_METADATA: Readonly<Record<UpstreamProviderId, ProviderMeta
     signupUrl: 'https://console.moondream.ai',
     keyPrefixHint: 'moondream-key',
     freeLimits:
-      'M87 Labs vision-OCR API: $5/mo recurring free credits (~2 RPS); resets monthly (zero card, never trains)',
+      'M87 Labs vision-OCR API: $5/mo recurring free credits (~2 RPS); resets monthly (zero card, direct ZDR, never trains)',
     resetSchedule: 'Monthly Reset',
     estimatedDailyRequests: 150,
     estimatedDailyTokens: 200_000,
     resetScheduleType: 'monthly-reset',
     tokenExpiryDays: null,
-    privacyPolicy: 'upstream-logs-no-train',
+    privacyPolicy: 'zdr',
     privacyNote:
-      'Retains technical and usage metadata without a free HIPAA BAA per moondream.ai/privacy; excluded from fail-closed :zdr.',
+      'Direct inference zero data retention with no training per moondream.ai/blog/announcing-moondream-cloud and moondream.ai/terms; operational metadata retained without a free HIPAA BAA.',
     hardStopGuaranteed: true,
-    badgeLabel: 'Vision OCR · $5/mo',
+    badgeLabel: 'Vision ZDR · $5/mo',
   },
   'fish-audio': {
     id: 'fish-audio',
@@ -2845,10 +2845,10 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: false,
       inputModalities: ['text'],
-      privacyPolicy: 'upstream-logs-no-train',
+      privacyPolicy: 'zdr',
       probeTrack: 'track-a-logprob',
       description:
-        'DeepSeek V4.1 Flash (1214) is a 552B mixture of experts for long text, code and tool calls. TokenHarbor requires opt-in to prompt archiving.',
+        'DeepSeek V4.1 Flash (1214) is a 552B mixture of experts for long text, code and tool calls. Munito offers default synchronous EU ZDR; TokenHarbor requires opt-in to prompt archiving.',
       routes: [
         {
           provider: 'munito',
@@ -2857,7 +2857,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-logs-no-train',
+          privacyPolicy: 'zdr',
           priority: 1,
         },
         {
@@ -3346,10 +3346,10 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image'],
-      privacyPolicy: 'upstream-logs-no-train',
+      privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'MIT-licensed coding model with vision across non-ZDR recurring free routes. Kado is a floating ad-funded alias.',
+        'MIT-licensed coding model with vision across recurring free routes including Munito synchronous EU ZDR. Kado is a floating ad-funded alias.',
       routes: [
         {
           provider: 'vaaya',
@@ -3411,7 +3411,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-logs-no-train',
+          privacyPolicy: 'zdr',
           priority: 6,
         },
       ],
@@ -3661,11 +3661,11 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       supportsTools: true,
       supportsVision: true,
       inputModalities: ['text', 'image'],
-      privacyPolicy: 'upstream-logs-no-train',
+      privacyPolicy: 'zdr',
       complianceGate: 'nim-non-commercial',
       probeTrack: 'track-b-behavioral',
       description:
-        'Thinking Machines looped-transformer model for text and image reasoning.',
+        'Thinking Machines looped-transformer model for text and image reasoning across NVIDIA NIM, LLMTR, and Munito synchronous EU ZDR.',
       routes: [
         {
           provider: 'nvidia-nim',
@@ -3696,7 +3696,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           requiresUserCredential: true,
           supportsLogprobs: false,
           probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-logs-no-train',
+          privacyPolicy: 'zdr',
           priority: 3,
         },
       ],
@@ -4676,11 +4676,11 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
     },
     {
       id: 'openai/gpt-oss-120b',
-      name: 'OpenAI gpt-oss-120b',
+      name: 'GPT-OSS 120B',
       family: 'gpt-oss',
-      bestFor: 'ZDR Open Reasoning',
+      bestFor: 'Open Reasoning',
       category: 'reasoning',
-      scores: { reasoning: 92, coding: 90, speed: 84 },
+      scores: { reasoning: 84, coding: 83, speed: 86 },
       typicalTokPerSec: 85,
       accessMode: 'free-byok',
       resetSchedule: '00:00 UTC',
@@ -4700,7 +4700,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Open-weight Apache-2.0 reasoning and tool-calling MoE served statelessly with Zero Data Retention on Cloudflare Workers AI.',
+        'Open-weight Apache-2.0 reasoning and tool-calling MoE across Cloudflare Workers AI (stateless ZDR), Groq Free LPU, and Vaaya AI Free.',
       routes: [
         {
           provider: 'cloudflare-workers-ai',
@@ -4712,15 +4712,35 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           privacyPolicy: 'zdr',
           priority: 1,
         },
+        {
+          provider: 'groq',
+          upstreamModelId: 'openai/gpt-oss-120b',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          priority: 2,
+        },
+        {
+          provider: 'vaaya',
+          upstreamModelId: 'openai/gpt-oss-120b:free',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          priority: 3,
+        },
       ],
     },
     {
       id: 'openai/gpt-oss-20b',
-      name: 'OpenAI gpt-oss-20b',
+      name: 'GPT-OSS 20B',
       family: 'gpt-oss',
-      bestFor: 'Fast ZDR Reasoning',
+      bestFor: 'Fast Open Reasoning',
       category: 'fast',
-      scores: { reasoning: 85, coding: 84, speed: 94 },
+      scores: { reasoning: 77, coding: 76, speed: 94 },
       typicalTokPerSec: 160,
       accessMode: 'free-byok',
       resetSchedule: '00:00 UTC',
@@ -4740,7 +4760,7 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
       privacyPolicy: 'zdr',
       probeTrack: 'track-b-behavioral',
       description:
-        'Low-latency Apache-2.0 open-weight reasoning and tool-calling model on Cloudflare Workers AI stateless ZDR.',
+        'Low-latency Apache-2.0 open-weight reasoning and tool-calling model across Cloudflare Workers AI (stateless ZDR), Groq Free LPU, and Vaaya AI Free.',
       routes: [
         {
           provider: 'cloudflare-workers-ai',
@@ -4751,6 +4771,26 @@ export const OPTIONAL_BYOK_MODELS: readonly WiresealModel[] = (
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'zdr',
           priority: 1,
+        },
+        {
+          provider: 'groq',
+          upstreamModelId: 'openai/gpt-oss-20b',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          priority: 2,
+        },
+        {
+          provider: 'vaaya',
+          upstreamModelId: 'openai/gpt-oss-20b:free',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-logs-no-train',
+          priority: 3,
         },
       ],
     },

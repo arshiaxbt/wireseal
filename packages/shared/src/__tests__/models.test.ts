@@ -318,10 +318,11 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     }
   });
 
-  it('enforces strict ZDR honesty: ONLY cloudflare-workers-ai holds verified ZDR across all providers and routes', () => {
+  it('enforces strict ZDR honesty: ONLY cloudflare-workers-ai, munito, and moondream hold verified ZDR across all providers and routes', () => {
+    const allowedZdrProviders = new Set(['cloudflare-workers-ai', 'munito', 'moondream']);
     for (const id of UPSTREAM_PROVIDER_IDS) {
-      if (id === 'cloudflare-workers-ai') {
-        expect(PROVIDER_METADATA[id].privacyPolicy).toBe('zdr');
+      if (allowedZdrProviders.has(id)) {
+        expect(PROVIDER_METADATA[id].privacyPolicy, id).toBe('zdr');
       } else {
         expect(PROVIDER_METADATA[id].privacyPolicy, id).not.toBe('zdr');
       }
@@ -329,9 +330,33 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
       for (const route of model.routes) {
         if (route.privacyPolicy === 'zdr') {
-          expect(route.provider, `${model.id} -> ${route.provider}`).toBe('cloudflare-workers-ai');
+          expect(
+            allowedZdrProviders.has(route.provider),
+            `${model.id} -> ${route.provider}`,
+          ).toBe(true);
         }
       }
+    }
+    // Calibrated OpenAI GPT-OSS naming, scores, and 3-pool routing (CF ZDR + Groq + Vaaya)
+    const gptOss120 = getModelById('openai/gpt-oss-120b')!;
+    const gptOss20 = getModelById('openai/gpt-oss-20b')!;
+    expect(gptOss120.name).toBe('GPT-OSS 120B');
+    expect(gptOss120.scores).toEqual({ reasoning: 84, coding: 83, speed: 86 });
+    expect(gptOss120.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['cloudflare-workers-ai', '@cf/openai/gpt-oss-120b', 'zdr'],
+      ['groq', 'openai/gpt-oss-120b', 'upstream-logs-no-train'],
+      ['vaaya', 'openai/gpt-oss-120b:free', 'upstream-logs-no-train'],
+    ]);
+    expect(gptOss20.name).toBe('GPT-OSS 20B');
+    expect(gptOss20.scores).toEqual({ reasoning: 77, coding: 76, speed: 94 });
+    expect(gptOss20.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['cloudflare-workers-ai', '@cf/openai/gpt-oss-20b', 'zdr'],
+      ['groq', 'openai/gpt-oss-20b', 'upstream-logs-no-train'],
+      ['vaaya', 'openai/gpt-oss-20b:free', 'upstream-logs-no-train'],
+    ]);
+    // Ensure zero catalog model names start with lowercase characters
+    for (const model of [...ALL_MODELS, ...MEDIA_MODELS]) {
+      expect(model.name, model.id).not.toMatch(/^[a-z]/);
     }
     expect(PROVIDER_METADATA['fish-audio'].privacyPolicy).toBe('upstream-trains');
     expect(PROVIDER_METADATA['plugsky'].privacyPolicy).toBe('upstream-trains');
@@ -498,7 +523,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(PROVIDER_METADATA['blockrun'].inferenceBaseUrl).toBe('https://blockrun.ai/api/v1');
     expect(PROVIDER_METADATA['blockrun'].complianceGate).toBe('upstream-free-non-zdr');
     expect(PROVIDER_METADATA['munito'].inferenceBaseUrl).toBe('https://api.munito.ai/inference/v1');
-    expect(PROVIDER_METADATA['munito'].privacyPolicy).toBe('upstream-logs-no-train');
+    expect(PROVIDER_METADATA['munito'].privacyPolicy).toBe('zdr');
     expect(PROVIDER_METADATA['tokenrouter'].inferenceBaseUrl).toBe('https://api.tokenrouter.com/v1');
     expect(PROVIDER_METADATA['tokenrouter'].privacyPolicy).toBe('upstream-logs-no-train');
     expect(PROVIDER_METADATA['dl-new'].inferenceBaseUrl).toBe('https://api.dl.new/v1');
@@ -522,7 +547,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(PROVIDER_METADATA['synap402'].inferenceBaseUrl).toBe('https://synap402.com/v1');
     expect(PROVIDER_METADATA['synap402'].privacyPolicy).toBe('upstream-logs-no-train');
     expect(PROVIDER_METADATA['moondream'].inferenceBaseUrl).toBe('https://api.moondream.ai/v1');
-    expect(PROVIDER_METADATA['moondream'].privacyPolicy).toBe('upstream-logs-no-train');
+    expect(PROVIDER_METADATA['moondream'].privacyPolicy).toBe('zdr');
     expect(PROVIDER_METADATA['elevenlabs'].resetScheduleType).toBe('monthly-reset');
     expect(PROVIDER_METADATA['cartesia'].resetScheduleType).toBe('monthly-reset');
     expect(PROVIDER_METADATA['inworld'].resetScheduleType).toBe('monthly-reset');
@@ -639,13 +664,13 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     ]);
     const deadSlugs = new Set([
       'subquadratic/subq-savant-1.4',
-      'openai/gpt-oss-120b:free',
       'qwen/qwen3.8-27b:free',
       '@cf/qwen/qwen-3.8-27b',
       'nvidia/nemotron-3-120b-a12b:free',
       'meta-llama/llama-4-scout:free',
       'opencode/deepseek-v4.1-flash-free',
     ]);
+    const deadOpenRouterSlugs = new Set(['openai/gpt-oss-120b:free']);
 
     const usedLlmProviders = new Set<string>();
     const usedAllProviders = new Set<string>();
@@ -669,6 +694,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       for (const route of model.routes) {
         expect(route.requiresUserCredential).toBe(true);
         expect(deadSlugs.has(route.upstreamModelId)).toBe(false);
+        if (route.provider === 'openrouter') {
+          expect(deadOpenRouterSlugs.has(route.upstreamModelId)).toBe(false);
+        }
         expect(bannedProviders.has(route.provider)).toBe(false);
         expect(LLM_PROVIDER_IDS).toContain(route.provider);
         usedLlmProviders.add(route.provider);
@@ -740,7 +768,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
         r.privacyPolicy,
       ]),
     ).toEqual([
-      ['munito', 'deepseek-ai/deepseek-v4.1-flash-1214', 'upstream-logs-no-train'],
+      ['munito', 'deepseek-ai/deepseek-v4.1-flash-1214', 'zdr'],
       ['tokenrouter', 'deepseek/deepseek-v4.1-flash-1214-free', 'upstream-logs-no-train'],
       ['orcarouter', 'deepseek/deepseek-v4.1-flash-1214-free', 'upstream-trains'],
       ['dl-new', 'deepseek/deepseek-v4.1-flash-1214', 'upstream-logs-no-train'],
@@ -970,12 +998,16 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ]),
     );
 
-    expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual(['qwen/qwen3.8-27b']);
+    expect(listPublicModels({ provider: 'groq' }).map((m) => m.id)).toEqual([
+      'qwen/qwen3.8-27b',
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+    ]);
     expect(listPublicModels({ provider: 'kilo-gateway' })).toHaveLength(11);
     expect(listPublicModels({ provider: 'cloudflare-workers-ai' })).toHaveLength(7);
     expect(listPublicModels({ provider: 'requesty' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'cohere' })).toHaveLength(2);
-    expect(listPublicModels({ provider: 'vaaya' })).toHaveLength(2);
+    expect(listPublicModels({ provider: 'vaaya' })).toHaveLength(4);
     expect(listPublicModels({ provider: 'clod' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'freeinference' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'orcarouter' })).toHaveLength(2);
@@ -1009,6 +1041,9 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(
       listPublicModels({ includeOptionalByok: true, zdrOnly: true }).map((m) => m.id),
     ).toEqual([
+      'deepseek/deepseek-v4.1-flash-1214',
+      'deepseek/deepseek-v4.1-flash-1017',
+      'thinkingmachines/inkling-2-mini',
       'qwen/qwen3.8-27b',
       'google/gemma-4-26b-a4b-it:free',
       'z-ai/glm-4.7-flash',
@@ -1629,14 +1664,14 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
           expect(route.privacyPolicy).toBe('upstream-logs-no-train');
           expect(route.complianceGate).toBe('decentralized-miner-non-zdr');
         }
-        if (route.provider === 'cloudflare-workers-ai') {
-          expect(route.privacyPolicy).toBe('zdr');
-        }
         if (
-          route.provider === 'vaaya' ||
-          route.provider === 'clod' ||
+          route.provider === 'cloudflare-workers-ai' ||
+          route.provider === 'munito' ||
           route.provider === 'moondream'
         ) {
+          expect(route.privacyPolicy).toBe('zdr');
+        }
+        if (route.provider === 'vaaya' || route.provider === 'clod') {
           expect(route.privacyPolicy).toBe('upstream-logs-no-train');
         }
       }
@@ -1737,10 +1772,10 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     // ZDR-only Never-Stop chain includes ONLY verified ZDR-capable models
     const zdrChain = getNeverStopChainForModel('z-ai/glm-5.3:free', { zdrOnly: true });
     expect(zdrChain).toEqual([
+      'deepseek/deepseek-v4.1-flash-1214',
       'openai/gpt-oss-120b',
+      'deepseek/deepseek-v4.1-flash-1017',
       'z-ai/glm-4.7-flash',
-      'mistralai/mistral-small-3.1-24b-instruct',
-      'qwen/qwen3.8-27b',
     ]);
     expect(zdrChain).not.toContain('z-ai/glm-5.3:free');
     expect(zdrChain).not.toContain('google/gemini-helium');

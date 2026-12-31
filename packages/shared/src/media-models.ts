@@ -1194,7 +1194,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
         upstreamModelId: 'moondream/moondream3-preview',
         zeroKyc: false,
         requiresUserCredential: true,
-        privacyPolicy: 'upstream-logs-no-train',
+        privacyPolicy: 'zdr',
         priority: 2,
       },
     ],
@@ -1319,7 +1319,7 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
     releasedAt: '2026-11-12',
     popularityRank: 36,
     isFlagship: true,
-    privacyPolicy: 'upstream-trains',
+    privacyPolicy: 'zdr',
     routes: [
       {
         provider: 'openrouter',
@@ -1338,9 +1338,17 @@ export const MEDIA_MODELS: readonly WiresealMediaModel[] = [
         complianceGate: 'nim-non-commercial',
         priority: 2,
       },
+      {
+        provider: 'munito',
+        upstreamModelId: 'perplexity-ai/pplx-decider-v1.3',
+        zeroKyc: false,
+        requiresUserCredential: true,
+        privacyPolicy: 'zdr',
+        priority: 3,
+      },
     ],
     description:
-      'Open-weight decision model for choices, scores and locating spans in multimodal input.',
+      'Open-weight decision model for choices, scores and locating spans across OpenRouter, NVIDIA NIM, and Munito synchronous EU ZDR.',
   },
   {
     id: 'cloudflare/clef-2',

@@ -234,7 +234,7 @@ print(res.data.get("markdown") or res.data.get("text"), res.meta.receipt_id)`,
       {
         question: 'Which free OCR APIs support Zero Data Retention for sensitive documents?',
         answer:
-          'Wireseal routes moondream/moondream3.1-9b-a2b:zdr strictly to Cloudflare Workers AI (stateless ZDR). Non-ZDR OCR providers such as Moondream Cloud, OpenTyphoon, and NVIDIA NIM are automatically excluded when :zdr is active.',
+          'Wireseal routes moondream/moondream3.1-9b-a2b:zdr strictly to Cloudflare Workers AI and Moondream Cloud (both document direct Zero Data Retention with no training). Non-ZDR OCR providers such as OCR.space, OpenTyphoon, and NVIDIA NIM are automatically excluded when :zdr is active.',
       },
       {
         question: 'Can I cache repeated OCR calls or redact PII from OCR prompts?',

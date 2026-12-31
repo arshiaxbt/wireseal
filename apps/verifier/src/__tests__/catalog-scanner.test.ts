@@ -276,8 +276,12 @@ describe('Free-model catalog scanner discovery & tier filtering', () => {
       formatMarkdown,
     } = await loadScanner();
 
-    // 1. Strict ZDR allowlist permits ONLY cloudflare-workers-ai
-    expect([...STRICT_ZDR_PROVIDER_ALLOWLIST]).toEqual(['cloudflare-workers-ai']);
+    // 1. Strict ZDR allowlist permits ONLY documented ZDR providers (cloudflare-workers-ai, munito, moondream)
+    expect([...STRICT_ZDR_PROVIDER_ALLOWLIST]).toEqual([
+      'cloudflare-workers-ai',
+      'munito',
+      'moondream',
+    ]);
     expect(
       reconcileZdr(
         { provider: 'vaaya', upstreamModelId: 'm', privacyPolicy: 'zdr' },
@@ -288,6 +292,20 @@ describe('Free-model catalog scanner discovery & tier filtering', () => {
     expect(
       reconcileZdr(
         { provider: 'cloudflare-workers-ai', upstreamModelId: '@cf/openai/gpt-oss-120b', privacyPolicy: 'zdr' },
+        [],
+        'zdr',
+      ),
+    ).toBeNull();
+    expect(
+      reconcileZdr(
+        { provider: 'munito', upstreamModelId: 'deepseek-ai/deepseek-v4.1-flash-1214', privacyPolicy: 'zdr' },
+        [],
+        'zdr',
+      ),
+    ).toBeNull();
+    expect(
+      reconcileZdr(
+        { provider: 'moondream', upstreamModelId: 'moondream/moondream3-preview', privacyPolicy: 'zdr' },
         [],
         'zdr',
       ),

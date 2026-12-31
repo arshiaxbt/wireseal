@@ -735,7 +735,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     expect(defaultAuthJson.data.every((m) => m.x_accessible === true)).toBe(true);
     expect(
       defaultAuthJson.data.filter((m) => !m.is_alias).map((m) => m.id).sort(),
-    ).toEqual(['qwen/qwen3.8-27b']);
+    ).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
 
     // 2b. Authenticated GET /v1/models?connected_only=true returns ONLY Groq-accessible models + accessible aliases!
     const connRes = await app.request(
@@ -751,7 +751,7 @@ describe('V3.0 Anti-StealC Tool-Call Firewall, Model-ID Pinning, /v1/responses, 
     expect(connJson.catalog_filter).toBe('usable_only');
     expect(connJson.data.every((m) => m.x_accessible === true)).toBe(true);
     const nonAliasIds = connJson.data.filter((m) => !m.is_alias).map((m) => m.id).sort();
-    expect(nonAliasIds).toEqual(['qwen/qwen3.8-27b']);
+    expect(nonAliasIds).toEqual(['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
 
     // 3. GET /v1/status computes honest live fallback (`trustScore: null`, `'catalog-live'` / `'offline'`, quantization preserved)
     const statusRes = await app.request('http://api.wireseal.dev/v1/status', {}, env);

@@ -81,7 +81,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
       {
         question: 'Are free DeepSeek V4.1 Flash routes classified as strict Zero Data Retention?',
         answer:
-          'No. Munito, TokenRouter, and Vaaya are classified as upstream-logs-no-train (excluded from fail-closed :zdr unless a provider documents stateless zero-retention guarantees). Use :redact when sending sensitive code to non-ZDR DeepSeek pools, or use Cloudflare Workers AI models with :zdr.',
+          'Munito documents default synchronous EU Zero Data Retention (no prompt/output storage, no training) for DeepSeek V4.1 Flash, so deepseek/deepseek-v4.1-flash-1214:zdr and deepseek/deepseek-v4.1-flash-1017:zdr fail-closed route strictly to Munito. Non-ZDR pools such as TokenRouter and Vaaya are automatically excluded when :zdr is active (use :redact when routing to non-ZDR pools).',
       },
       {
         question: 'How do I stack DeepSeek free quotas across multiple providers?',

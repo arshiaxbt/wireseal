@@ -519,4 +519,144 @@ describe('Commit 2 — Cloudflare Workers AI Tier 1 additions + OCR.space, OpenA
     expect(seenRequests.some((r) => r.url === 'https://api.tavily.com/search')).toBe(false);
     expect(seenRequests.some((r) => r.url.startsWith('https://api.openalex.org/works'))).toBe(false);
   });
+
+  it('routes GPT-OSS 120B/20B across Groq and Vaaya pools while failing closed 422 on :zdr without Workers AI, and routes Munito /systemone EU ZDR decisions', async () => {
+    const kv = new MockKVNamespace();
+    const rawKey = 'wsl_live_0000_0000_0000_0014';
+    await seedApiKeyInKv(kv, rawKey, { userId: 'user_gpt_oss_munito' });
+    const { privateKeyPkcs8Base64, keyId } = await createTestSigningEnv();
+
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ url, body });
+
+      if (url === 'https://api.munito.ai/inference/systemone') {
+        return new Response(
+          JSON.stringify({
+            model: 'perplexity-ai/pplx-decider-v1.3',
+            answers: { retry: { type: 'noul', noul: 0.94 } },
+            usage: { input_tokens: 42, output_tokens: 0 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json', 'x-request-id': 'munito-dec-1' } },
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          id: 'chatcmpl_multi',
+          object: 'chat.completion',
+          created: 1_767_000_000,
+          model: String(body.model ?? 'openai/gpt-oss-120b'),
+          choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+
+    const app = createGatewayApp({
+      now: () => 1_767_000_000_000,
+      fetchImpl: fetchMock,
+      resolveUserCredentials: async () => [
+        { provider: 'groq', keyLabel: 'primary', apiKey: 'groq_test_0001', quotaSource: 'byok' },
+        { provider: 'vaaya', keyLabel: 'primary', apiKey: 'vaaya_test_0001', quotaSource: 'byok' },
+        { provider: 'munito', keyLabel: 'primary', apiKey: 'munito_test_0001', quotaSource: 'byok' },
+      ],
+    });
+    const env = createBaseTestEnv({
+      GATEWAY_KV: kv,
+      WIRESEAL_ED25519_PRIVATE_KEY: privateKeyPkcs8Base64,
+      WIRESEAL_ED25519_KEY_ID: keyId,
+    });
+
+    // 1. GPT-OSS 120B routes to Groq and Vaaya on standard requests
+    const groq120 = await app.request(
+      'https://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'groq',
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b',
+          messages: [{ role: 'user', content: 'ping groq' }],
+        }),
+      },
+      env,
+    );
+    expect(groq120.status).toBe(200);
+    expect(groq120.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('groq');
+    expect(calls.at(-1)?.url).toBe('https://api.groq.com/openai/v1/chat/completions');
+    expect(calls.at(-1)?.body.model).toBe('openai/gpt-oss-120b');
+
+    const vaaya20 = await app.request(
+      'https://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'vaaya',
+        },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-20b',
+          messages: [{ role: 'user', content: 'ping vaaya' }],
+        }),
+      },
+      env,
+    );
+    expect(vaaya20.status).toBe(200);
+    expect(vaaya20.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('vaaya');
+    expect(calls.at(-1)?.url).toBe('https://vaaya.ai/api/llm/v1/chat/completions');
+    expect(calls.at(-1)?.body.model).toBe('openai/gpt-oss-20b:free');
+
+    // 2. Without Cloudflare Workers AI connected, :zdr on GPT-OSS MUST fail closed (HTTP 422)
+    const gptOssZdrFail = await app.request(
+      'https://api.wireseal.dev/v1/chat/completions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai/gpt-oss-120b:zdr',
+          messages: [{ role: 'user', content: 'strict zdr' }],
+        }),
+      },
+      env,
+    );
+    expect(gptOssZdrFail.status).toBe(422);
+
+    // 3. Perplexity Decider V1.3 :zdr routes strictly to Munito /systemone (normalizes predicate->noul, strips store/background/overflow)
+    const munitoDecision = await app.request(
+      'https://api.wireseal.dev/v1/decisions',
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'perplexity/pplx-decider-v1.3:free:zdr',
+          state: 'Payment failed.',
+          store: true,
+          background: true,
+          overflow: true,
+          questions: {
+            retry: { type: 'predicate', instructions: 'Did payment fail?' },
+          },
+        }),
+      },
+      env,
+    );
+    expect(munitoDecision.status).toBe(200);
+    expect(munitoDecision.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('munito');
+    expect(munitoDecision.headers.get(WIRESEAL_HEADERS.ZDR_ENFORCED)).toBe('true');
+    const decCall = calls.at(-1)!;
+    expect(decCall.url).toBe('https://api.munito.ai/inference/systemone');
+    expect(decCall.body.model).toBe('perplexity-ai/pplx-decider-v1.3');
+    expect((decCall.body.questions as Record<string, { type: string }>).retry?.type).toBe('noul');
+    expect(decCall.body).not.toHaveProperty('store');
+    expect(decCall.body).not.toHaveProperty('background');
+    expect(decCall.body).not.toHaveProperty('overflow');
+  });
 });

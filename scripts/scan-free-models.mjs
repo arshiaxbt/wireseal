@@ -84,10 +84,14 @@ const PAID_FLIP_ERROR_RE =
   /payment[\s_-]?required|insufficient[\s_-]?(?:credits|balance|quota)|billing[\s_-]?required|upgrade[\s_-]?(?:plan|tier)|paid[\s_-]?only|credit[\s_-]?card[\s_-]?required/i;
 
 /**
- * Only providers with independently verified stateless zero-data-retention guarantees
+ * Only providers with independently verified stateless/synchronous zero-data-retention guarantees
  * may hold `privacyPolicy: 'zdr'` in Wireseal's catalog.
  */
-const STRICT_ZDR_PROVIDER_ALLOWLIST = new Set(['cloudflare-workers-ai']);
+const STRICT_ZDR_PROVIDER_ALLOWLIST = new Set([
+  'cloudflare-workers-ai',
+  'munito',
+  'moondream',
+]);
 
 const PRICING_DRIFT_FREE_SHUTDOWN_PATTERNS = [
   /\bfree\s+tier\s+(?:has\s+|was\s+|is\s+)?(?:ended|discontinued|retired|shut\s*down|removed|deprecated|closed|no\s+longer\s+available)\b/i,

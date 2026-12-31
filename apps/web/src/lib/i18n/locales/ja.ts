@@ -956,6 +956,8 @@ export const ja: Messages = {
       lastCheckedPrefix: '最終確認',
       retryFeedBtn: '再試行',
       catalogScopeTemplate: '（LLM {llms}件、マルチモーダル・意思決定 {media}件）',
+      routePrivacyNoTrain: '学習なし',
+      routePrivacyTrains: '学習あり',
     },
     misc: {
       cacheHit: 'CACHE HIT',

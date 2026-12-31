@@ -956,6 +956,8 @@ export const ru: Messages = {
       lastCheckedPrefix: 'Проверено',
       retryFeedBtn: 'Повторить',
       catalogScopeTemplate: '({llms} LLM, {media} мультимодальных и решений)',
+      routePrivacyNoTrain: 'Без обучения',
+      routePrivacyTrains: 'Обучает',
     },
     misc: {
       cacheHit: 'CACHE HIT',

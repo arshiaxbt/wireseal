@@ -5,7 +5,6 @@ import {
   type ModelCategory,
   type UpstreamProviderId,
 } from '@wireseal/shared/models';
-import type { ModelBenchmark } from '@wireseal/shared/arena-benchmarks';
 import {
   type MediaTabGroup,
   type WiresealMediaModel,
@@ -189,98 +188,6 @@ export function isNicheLlmEntry(entry: EnrichedModelEntry): boolean {
   if (NICHE_LLM_BRANDS.has(brandKey)) return true;
   if (ESTABLISHED_LLM_BRANDS.has(brandKey)) return false;
   return !entry.model.isFeaturedTop;
-}
-
-export function formatArenaRowBadge(benchmark?: ModelBenchmark): {
-  readonly label: string;
-  readonly title: string;
-  readonly ranked: boolean;
-} {
-  if (!benchmark || benchmark.status !== 'ranked') {
-    return {
-      label: 'Unranked',
-      title: 'Not yet listed on official Arena leaderboards (lmarena.ai · CC BY 4.0)',
-      ranked: false,
-    };
-  }
-  const parts: string[] = [];
-  if (benchmark.textElo !== null) {
-    parts.push(
-      benchmark.textRank !== null
-        ? `Arena Text #${benchmark.textRank} (${benchmark.textElo} Elo)`
-        : `Arena Text ${benchmark.textElo} Elo`,
-    );
-  }
-  if (benchmark.webdevElo !== null) {
-    parts.push(
-      benchmark.webdevRank !== null
-        ? `WebDev #${benchmark.webdevRank} (${benchmark.webdevElo} Elo)`
-        : `WebDev ${benchmark.webdevElo} Elo`,
-    );
-  }
-  if (benchmark.visionElo !== null) {
-    parts.push(
-      benchmark.visionRank !== null
-        ? `Vision #${benchmark.visionRank} (${benchmark.visionElo} Elo)`
-        : `Vision ${benchmark.visionElo} Elo`,
-    );
-  }
-  if (benchmark.imageElo !== null) {
-    parts.push(
-      benchmark.imageRank !== null
-        ? `Image #${benchmark.imageRank} (${benchmark.imageElo} Elo)`
-        : `Image ${benchmark.imageElo} Elo`,
-    );
-  }
-  const label =
-    benchmark.textElo !== null
-      ? `Arena ${benchmark.textElo}`
-      : benchmark.webdevElo !== null
-        ? `Code ${benchmark.webdevElo}`
-        : benchmark.imageElo !== null
-          ? `Arena ${benchmark.imageElo}`
-          : 'Ranked';
-  return {
-    label,
-    title: `${parts.join(' · ')} · ${benchmark.source} (${benchmark.license}, ${benchmark.publishedAt})`,
-    ranked: true,
-  };
-}
-
-export function formatArenaDetailSummary(benchmark?: ModelBenchmark): string {
-  if (!benchmark || benchmark.status !== 'ranked') {
-    return 'Arena: Unranked';
-  }
-  const parts: string[] = [];
-  if (benchmark.textElo !== null) {
-    parts.push(
-      benchmark.textRank !== null
-        ? `Arena ${benchmark.textElo} (#${benchmark.textRank})`
-        : `Arena ${benchmark.textElo}`,
-    );
-  }
-  if (benchmark.webdevElo !== null) {
-    parts.push(
-      benchmark.webdevRank !== null
-        ? `Code ${benchmark.webdevElo} (#${benchmark.webdevRank})`
-        : `Code ${benchmark.webdevElo}`,
-    );
-  }
-  if (benchmark.visionElo !== null && parts.length < 2) {
-    parts.push(
-      benchmark.visionRank !== null
-        ? `Vision ${benchmark.visionElo} (#${benchmark.visionRank})`
-        : `Vision ${benchmark.visionElo}`,
-    );
-  }
-  if (benchmark.imageElo !== null) {
-    parts.push(
-      benchmark.imageRank !== null
-        ? `Arena ${benchmark.imageElo} (#${benchmark.imageRank})`
-        : `Arena ${benchmark.imageElo}`,
-    );
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Arena: Ranked';
 }
 
 function getBestArenaLlmElo(models: readonly EnrichedModelEntry[]): number | null {

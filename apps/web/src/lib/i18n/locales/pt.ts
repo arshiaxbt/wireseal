@@ -956,6 +956,8 @@ export const pt: Messages = {
       lastCheckedPrefix: 'Verificado',
       retryFeedBtn: 'Tentar novamente',
       catalogScopeTemplate: '({llms} LLMs, {media} Multimodal e Decisão)',
+      routePrivacyNoTrain: 'Sem treino',
+      routePrivacyTrains: 'Treina',
     },
     misc: {
       cacheHit: 'CACHE HIT',

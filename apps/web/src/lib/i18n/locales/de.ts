@@ -956,6 +956,8 @@ export const de: Messages = {
       lastCheckedPrefix: 'Geprüft',
       retryFeedBtn: 'Erneut versuchen',
       catalogScopeTemplate: '({llms} LLMs, {media} Multimodal & Decision)',
+      routePrivacyNoTrain: 'Kein Training',
+      routePrivacyTrains: 'Trainiert',
     },
     misc: {
       cacheHit: 'CACHE-HIT',

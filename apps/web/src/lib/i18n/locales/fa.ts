@@ -958,6 +958,8 @@ export const fa: Messages = {
       lastCheckedPrefix: 'بررسی:',
       retryFeedBtn: 'تلاش مجدد',
       catalogScopeTemplate: '({llms} مدل زبانی، {media} چندرسانه‌ای و تصمیم‌گیری)',
+      routePrivacyNoTrain: 'بدون آموزش',
+      routePrivacyTrains: 'با آموزش',
     },
     misc: {
       cacheHit: 'پاسخ از کش',

@@ -2,18 +2,28 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:3000';
+const isCI = Boolean(process.env.CI);
 
 export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
-  forbidOnly: Boolean(process.env.CI),
-  retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  forbidOnly: isCI,
+  retries: isCI ? 1 : 0,
+  workers: isCI ? 2 : undefined,
   timeout: 30_000,
   expect: {
     timeout: 10_000,
   },
-  reporter: process.env.CI ? [['github'], ['list']] : 'list',
+  reporter: [
+    ...(isCI ? ([['github'], ['list']] as const) : ([['list']] as const)),
+    [
+      '@argos-ci/playwright/reporter',
+      {
+        // Upload in CI via GitHub Actions OIDC (id-token: write) / Tokenless — never requires ARGOS_TOKEN.
+        uploadToArgos: isCI,
+      },
+    ],
+  ],
   use: {
     baseURL,
     trace: 'on-first-retry',
@@ -22,7 +32,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
-      use: { ...devices['Desktop Chrome'] },
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: ['--disable-lcd-text', '--font-render-hinting=none'],
+        },
+      },
     },
   ],
   webServer: process.env.E2E_SKIP_WEBSERVER
@@ -30,7 +45,7 @@ export default defineConfig({
     : {
         command: 'pnpm --filter @wireseal/web exec next start -H 127.0.0.1 -p 3000',
         url: baseURL,
-        reuseExistingServer: !process.env.CI,
+        reuseExistingServer: !isCI,
         timeout: 120_000,
       },
 });

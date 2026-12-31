@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 /**
  * Minimal ambient module declarations so `apps/web` TypeScript typechecking passes cleanly
- * when `@playwright/test` and `@axe-core/playwright` are provisioned ephemerally in CI.
+ * when `@playwright/test`, `@axe-core/playwright`, and `@argos-ci/playwright` are provisioned
+ * ephemerally in CI.
  */
 declare module '@playwright/test' {
   export interface Locator {
@@ -47,7 +48,10 @@ declare module '@playwright/test' {
   export interface Page {
     keyboard: { press(key: string): Promise<void> };
     setViewportSize(size: { width: number; height: number }): Promise<void>;
-    emulateMedia(options: { reducedMotion: 'no-preference' | 'reduce' }): Promise<void>;
+    emulateMedia(options: {
+      colorScheme?: 'dark' | 'light' | 'no-preference' | null;
+      reducedMotion?: 'no-preference' | 'reduce' | null;
+    }): Promise<void>;
     addInitScript(fn: () => void): Promise<void>;
     route(pattern: string, handler: (route: Route) => Promise<void>): Promise<void>;
     goto(
@@ -117,4 +121,24 @@ declare module '@axe-core/playwright' {
     withTags(tags: string[]): this;
     analyze(): Promise<{ violations: AxeViolation[] }>;
   }
+}
+
+declare module '@argos-ci/playwright' {
+  import type { Locator, Page } from '@playwright/test';
+
+  export interface ArgosScreenshotOptions {
+    fullPage?: boolean;
+    stabilize?: boolean;
+    argosCSS?: string;
+    disableHover?: boolean;
+    hide?: Array<string | Locator>;
+    mask?: Array<string | Locator>;
+    remove?: Array<string | Locator>;
+  }
+
+  export function argosScreenshot(
+    page: Page,
+    name: string,
+    options?: ArgosScreenshotOptions,
+  ): Promise<unknown>;
 }

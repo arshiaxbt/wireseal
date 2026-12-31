@@ -990,6 +990,8 @@ export interface MessagesExtras {
     readonly lastCheckedPrefix: string;
     readonly retryFeedBtn: string;
     readonly catalogScopeTemplate: string;
+    readonly routePrivacyNoTrain: string;
+    readonly routePrivacyTrains: string;
   };
   readonly misc: {
     readonly cacheHit: string;

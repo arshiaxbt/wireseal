@@ -951,6 +951,8 @@ export const ar: Messages = {
       lastCheckedPrefix: 'آخر فحص',
       retryFeedBtn: 'إعادة المحاولة',
       catalogScopeTemplate: '({llms} نموذجاً لغوياً، {media} للوسائط المتعددة والقرار)',
+      routePrivacyNoTrain: 'دون تدريب',
+      routePrivacyTrains: 'يدرّب',
     },
     misc: {
       cacheHit: 'إصابة التخزين المؤقت',

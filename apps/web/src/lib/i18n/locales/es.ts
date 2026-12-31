@@ -959,6 +959,8 @@ export const es: Messages = {
       lastCheckedPrefix: 'Comprobado',
       retryFeedBtn: 'Reintentar',
       catalogScopeTemplate: '({llms} LLMs, {media} Multimodal y Decisión)',
+      routePrivacyNoTrain: 'Sin entreno',
+      routePrivacyTrains: 'Entrena',
     },
     misc: {
       cacheHit: 'ACIERTO CACHÉ',

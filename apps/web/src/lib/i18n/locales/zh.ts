@@ -937,6 +937,8 @@ export const zh: Messages = {
       lastCheckedPrefix: '检查时间',
       retryFeedBtn: '重试',
       catalogScopeTemplate: '（{llms} 个语言模型，{media} 个多模态与决策）',
+      routePrivacyNoTrain: '不训练',
+      routePrivacyTrains: '用于训练',
     },
     misc: {
       cacheHit: '缓存命中',

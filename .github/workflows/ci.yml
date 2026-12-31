@@ -163,6 +163,9 @@ jobs:
     timeout-minutes: 15
     runs-on: ubuntu-latest
     needs: verify
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -199,13 +202,14 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-${{ hashFiles('.github/ci-e2e/package-lock.json') }}
 
-      - name: Install lockfile-pinned Playwright & axe runner
+      - name: Install lockfile-pinned Playwright, axe & Argos runner
         run: |
           npm --prefix .github/ci-e2e ci --no-audit --no-fund
           .github/ci-e2e/node_modules/.bin/playwright install --with-deps chromium
-          # Node native ESM ignores NODE_PATH; symlink into apps/web/node_modules so dynamic import('@axe-core/playwright') resolves cleanly
+          # Node native ESM ignores NODE_PATH; symlink into apps/web/node_modules so @playwright, @axe-core, and @argos-ci resolve cleanly
           ln -sfn "$(pwd)/.github/ci-e2e/node_modules/@playwright" apps/web/node_modules/@playwright
           ln -sfn "$(pwd)/.github/ci-e2e/node_modules/@axe-core" apps/web/node_modules/@axe-core
+          ln -sfn "$(pwd)/.github/ci-e2e/node_modules/@argos-ci" apps/web/node_modules/@argos-ci
 
       - name: Run Playwright & axe E2E smoke tests
         env:

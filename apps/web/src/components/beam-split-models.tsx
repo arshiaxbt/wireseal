@@ -32,7 +32,6 @@ import {
   type UpstreamProviderId,
   type WiresealModel,
 } from '@wireseal/shared/models';
-import { ARENA_BENCHMARK_META } from '@wireseal/shared/arena-benchmarks';
 import {
   MEDIA_MODELS,
   type MediaTabGroup,
@@ -43,8 +42,6 @@ import type { EnrichedModelEntry } from '@/lib/wireseal-data';
 import {
   evaluateMediaModelAvailability,
   getLiveModelRoutes,
-  summarizeRoutePrivacy,
-  type EvaluableRoute,
 } from '@/lib/live-availability';
 import { getModelPageHref } from '@/lib/model-slugs';
 import { verifyReceiptInBrowser } from '@/lib/verify-client';
@@ -113,8 +110,6 @@ import {
   buildMediaSnippet,
   buildUniversalSnippet,
   countUniquePools,
-  formatArenaDetailSummary,
-  formatArenaRowBadge,
   getTrendingRank,
   groupMediaByBrand,
   groupModelsByBrand,
@@ -292,10 +287,31 @@ export function BeamSplitModels() {
               : route.unit === 'req' && route.limit !== null
                 ? `${route.remaining}/${route.limit}`
                 : `${formatCompactCount(route.remaining)} ${route.unit}`;
+    const providerName = formatProviderShort(route.provider);
+    const privacyPill =
+      route.privacyPolicy === 'zdr'
+        ? {
+            label: 'ZDR',
+            title: t.proofDrawer.zdr,
+            className: 'border-verified-border bg-verified-bg font-medium text-verified',
+          }
+        : route.privacyPolicy === 'upstream-logs-no-train'
+          ? {
+              label: ui.routePrivacyNoTrain,
+              title: t.proofDrawer.logs,
+              className: 'border-border bg-surface text-secondary-foreground',
+            }
+          : {
+              label: ui.routePrivacyTrains,
+              title: t.proofDrawer.trains,
+              className: 'border-border bg-surface text-muted-foreground',
+            };
+
     return (
       <div
         key={`${route.provider}:${route.upstreamModelId}`}
-        className="flex items-center justify-between gap-2 text-[11px]"
+        data-route-row={route.provider}
+        className="flex items-center justify-between gap-3 py-0.5 text-[11.5px]"
       >
         <div className="flex min-w-0 items-center gap-1.5">
           <span
@@ -311,60 +327,53 @@ export function BeamSplitModels() {
                     : 'bg-border-strong',
             )}
           />
-          <span dir="ltr" className="truncate font-medium text-foreground">
-            {formatProviderShort(route.provider)}
-          </span>
-          {route.privacyPolicy === 'zdr' ? (
-            <span
-              data-route-privacy="zdr"
-              className="shrink-0 rounded border border-verified-border bg-verified-bg px-1 py-px font-mono text-[9.5px] font-medium text-verified"
+          {route.accessMethod === 'unconnected' ? (
+            <Link
+              href={localizePath(`/keys?provider=${encodeURIComponent(route.provider)}`, locale)}
+              rel="nofollow"
+              title={`${t.common.getKey} · ${providerName}`}
+              className="truncate font-medium text-foreground underline-offset-4 transition-colors hover:text-verified hover:underline"
             >
-              ZDR
-            </span>
-          ) : route.privacyPolicy === 'upstream-logs-no-train' ? (
-            <span
-              data-route-privacy="upstream-logs-no-train"
-              className="shrink-0 rounded border border-border bg-surface px-1 py-px font-mono text-[9.5px] text-secondary-foreground"
-            >
-              {t.proofDrawer.logs}
-            </span>
+              <bdi dir="ltr">{providerName}</bdi>
+            </Link>
           ) : (
-            <span
-              data-route-privacy="upstream-trains"
-              className="shrink-0 rounded border border-degraded/45 bg-degraded/10 px-1 py-px font-mono text-[9.5px] text-degraded"
-            >
-              {t.proofDrawer.trains}
+            <span dir="ltr" className="truncate font-medium text-foreground">
+              {providerName}
             </span>
           )}
           {methodLabel && (
-            <span className="shrink-0 rounded border border-border px-1 py-px font-mono text-[9.5px] text-muted-foreground">
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
               {methodLabel}
             </span>
           )}
         </div>
-        {route.accessMethod === 'unconnected' ? (
-          <Link
-            href={localizePath(`/keys?provider=${encodeURIComponent(route.provider)}`, locale)}
-            rel="nofollow"
-            className="shrink-0 font-mono text-[10.5px] text-muted-foreground underline-offset-4 hover:text-verified hover:underline"
-          >
-            {t.common.getKey}
-          </Link>
-        ) : (
+        <div className="flex shrink-0 items-center gap-2">
+          {route.accessMethod !== 'unconnected' && (
+            <span
+              dir="auto"
+              className={cn(
+                'shrink-0 font-mono text-[10.5px] tabular-nums',
+                route.state === 'exhausted'
+                  ? 'text-failed'
+                  : route.state === 'cooldown' || route.state === 'low'
+                    ? 'text-degraded'
+                    : 'text-verified',
+              )}
+            >
+              {quotaText}
+            </span>
+          )}
           <span
-            dir="auto"
+            data-route-privacy={route.privacyPolicy}
+            title={privacyPill.title}
             className={cn(
-              'shrink-0 font-mono text-[10.5px] tabular-nums',
-              route.state === 'exhausted'
-                ? 'text-failed'
-                : route.state === 'cooldown' || route.state === 'low'
-                  ? 'text-degraded'
-                  : 'text-verified',
+              'inline-flex min-w-[4.75rem] shrink-0 items-center justify-center whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] leading-none',
+              privacyPill.className,
             )}
           >
-            {quotaText}
+            {privacyPill.label}
           </span>
-        )}
+        </div>
       </div>
     );
   };
@@ -1538,68 +1547,6 @@ export function BeamSplitModels() {
     );
   };
 
-  const renderPrivacy = (catalog: readonly EvaluableRoute[], live: readonly EvaluableRoute[]) => {
-    const policy = summarizeRoutePrivacy(catalog, live);
-    if (!policy) return null;
-    const zdrProviders =
-      policy === 'zdr-optional'
-        ? Array.from(
-            new Set(
-              live
-                .filter((r) => r.privacyPolicy === 'zdr')
-                .map((r) => formatProviderShort(r.provider)),
-            ),
-          )
-        : [];
-    const label = policy === 'zdr' ? `ZDR · ${t.observatory.modelOnly}`
-      : policy === 'zdr-optional'
-        ? zdrProviders.length > 0
-          ? `ZDR via ${zdrProviders.join(', ')}`
-          : ':zdr'
-      : policy === 'upstream-logs-no-train' ? t.proofDrawer.logs : t.proofDrawer.trains;
-    return (
-      <span
-        dir="auto"
-        title={
-          policy === 'zdr-optional' && zdrProviders.length > 0
-            ? `:zdr locks strictly to ZDR routes (${zdrProviders.join(', ')})`
-            : undefined
-        }
-        className={cn(
-          'rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-medium',
-          policy === 'zdr' ? 'border-verified-border bg-verified-bg text-verified'
-            : policy === 'zdr-optional' ? 'border-verified-border/75 bg-verified-bg/60 text-verified'
-            : policy === 'upstream-logs-no-train' ? 'border-border bg-surface text-secondary-foreground'
-            : 'border-degraded/45 bg-degraded/10 text-degraded',
-        )}
-      >
-        {label}
-      </span>
-    );
-  };
-
-  const renderMixedZdrHint = (catalog: readonly EvaluableRoute[], live: readonly EvaluableRoute[]) => {
-    if (summarizeRoutePrivacy(catalog, live) !== 'zdr-optional') return null;
-    const zdrProviders = Array.from(
-      new Set(
-        live
-          .filter((r) => r.privacyPolicy === 'zdr')
-          .map((r) => formatProviderShort(r.provider)),
-      ),
-    );
-    if (zdrProviders.length === 0) return null;
-    return (
-      <p
-        data-mixed-zdr-hint="true"
-        className="text-[11px] leading-snug text-muted-foreground"
-      >
-        <code dir="ltr" className="font-mono font-medium text-verified">:zdr</code>{' '}
-        locks strictly to{' '}
-        <bdi dir="ltr" className="font-medium text-foreground">{zdrProviders.join(', ')}</bdi>.
-      </p>
-    );
-  };
-
   const renderModelRow = (entry: EnrichedModelEntry, showBrandIcon: boolean) => {
     const { model } = entry;
     const isOpen = expandedId === model.id;
@@ -1695,24 +1642,6 @@ export function BeamSplitModels() {
                   >
                     {displayName}
                   </span>
-                  {(() => {
-                    const arenaBadge = formatArenaRowBadge(model.benchmark);
-                    return (
-                      <span
-                        dir="ltr"
-                        data-arena-badge={arenaBadge.ranked ? 'ranked' : 'unranked'}
-                        title={arenaBadge.title}
-                        className={cn(
-                          'hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums md:inline',
-                          arenaBadge.ranked
-                            ? 'text-secondary-foreground'
-                            : 'text-muted-foreground',
-                        )}
-                      >
-                        {arenaBadge.label}
-                      </span>
-                    );
-                  })()}
                 </div>
                 {model.complianceGate === 'data-sale-optin' && (
                   <span
@@ -1869,13 +1798,6 @@ export function BeamSplitModels() {
                       <span dir="ltr" className="text-[11px] text-muted-foreground">
                         · {model.bestFor}
                       </span>
-                      <span
-                        dir="ltr"
-                        data-arena-detail={model.benchmark?.status ?? 'unranked'}
-                        className="font-mono text-[10.5px] tabular-nums text-secondary-foreground"
-                      >
-                        · {formatArenaDetailSummary(model.benchmark)}
-                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       {checkState?.status === 'checking' ? (
@@ -1968,13 +1890,9 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="space-y-1.5 md:col-span-3 md:border-s md:border-border md:ps-5"
+                    className="space-y-1.5 md:col-span-4 md:border-s md:border-border md:ps-5"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-muted-foreground">{t.home.autoFailoverPools}</span>
-                      {renderPrivacy(model.routes, liveRoutes)}
-                    </div>
-                    {renderMixedZdrHint(model.routes, liveRoutes)}
+                    <div className="text-muted-foreground">{t.home.autoFailoverPools}</div>
                     {modelQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={model.id} className="space-y-1 pt-0.5">
                         {modelQuota.routes.map((route) => renderRouteQuotaLine(route))}
@@ -2016,7 +1934,7 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 md:col-span-5 md:flex-nowrap md:justify-end"
+                    className="flex flex-wrap items-center gap-x-3.5 gap-y-2 md:col-span-4 md:justify-end xl:flex-nowrap"
                   >
                     <button
                       type="button"
@@ -2302,16 +2220,6 @@ export function BeamSplitModels() {
                 >
                   {displayName}
                 </span>
-                {media.benchmark?.status === 'ranked' && (
-                  <span
-                    dir="ltr"
-                    data-arena-badge="ranked"
-                    title={formatArenaRowBadge(media.benchmark).title}
-                    className="hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums text-secondary-foreground md:inline"
-                  >
-                    {formatArenaRowBadge(media.benchmark).label}
-                  </span>
-                )}
                 {showCategoryTag && (
                   <span className="hidden shrink-0 rounded-full border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline">
                     {getCategoryLabel(media.tabGroup)}
@@ -2434,15 +2342,11 @@ export function BeamSplitModels() {
                         ease: EASE_OUT,
                       },
                     }}
-                    className="min-w-0 space-y-1.5 lg:border-s lg:border-border/70 lg:ps-6"
+                    className="min-w-0 space-y-1.5 lg:min-w-[240px] lg:border-s lg:border-border/70 lg:ps-6"
                   >
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-muted-foreground">
-                      <span>
-                        {t.home.zeroCardPools} · {media.releasedAt}
-                      </span>
-                      {renderPrivacy(media.routes, liveMediaRoutes)}
+                    <div className="text-[11px] font-medium text-muted-foreground">
+                      {t.home.zeroCardPools} · {media.releasedAt}
                     </div>
-                    {renderMixedZdrHint(media.routes, liveMediaRoutes)}
                     {mediaQuota.routes.length > 0 ? (
                       <div data-model-route-quotas={media.id} className="space-y-1 pt-0.5">
                         {mediaQuota.routes.map((route) => renderRouteQuotaLine(route))}
@@ -3992,31 +3896,6 @@ export function BeamSplitModels() {
             )}
           </motion.div>
         </AnimatePresence>
-
-        <p
-          data-arena-attribution="true"
-          className="pt-5 text-center font-mono text-[11px] text-muted-foreground"
-        >
-          Ranked by{' '}
-          <a
-            href={ARENA_BENCHMARK_META.attributionUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
-          >
-            Arena
-          </a>{' '}
-          (
-          <a
-            href={ARENA_BENCHMARK_META.datasetUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-secondary-foreground underline decoration-border-strong underline-offset-4 transition-colors hover:text-foreground"
-          >
-            CC BY 4.0
-          </a>
-          ) · Snapshot <span dir="ltr">{ARENA_BENCHMARK_META.publishedAt}</span>
-        </p>
       </div>
 
       {/* Floating Bottom Compare & Auto-Switch Chain Dock */}

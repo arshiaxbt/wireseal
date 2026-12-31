@@ -70,6 +70,7 @@ jobs:
           git checkout -B "${BRANCH}"
           git add packages/shared/src/arena-benchmarks.json
           git commit -m "chore(shared): sync official Arena benchmarks (${PUBLISHED_AT})"
+          git fetch origin "${BRANCH}" || true
           git push --force-with-lease origin "${BRANCH}"
 
           EXISTING_PR=$(gh pr list --repo "${{ github.repository }}" --head "${BRANCH}" --state open --json number --jq '.[0].number // empty')

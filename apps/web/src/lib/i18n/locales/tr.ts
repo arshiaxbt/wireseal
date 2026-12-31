@@ -956,6 +956,8 @@ export const tr: Messages = {
       lastCheckedPrefix: 'Kontrol',
       retryFeedBtn: 'Tekrar Dene',
       catalogScopeTemplate: '({llms} LLM, {media} Çok Modlu ve Karar)',
+      routePrivacyNoTrain: 'Eğitim yok',
+      routePrivacyTrains: 'Eğitir',
     },
     misc: {
       cacheHit: 'ÖNBELLEK İSABETİ',

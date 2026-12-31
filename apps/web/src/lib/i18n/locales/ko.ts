@@ -956,6 +956,8 @@ export const ko: Messages = {
       lastCheckedPrefix: '확인 시각',
       retryFeedBtn: '다시 시도',
       catalogScopeTemplate: '(LLM {llms}개, 멀티모달·의사결정 {media}개)',
+      routePrivacyNoTrain: '학습 없음',
+      routePrivacyTrains: '학습 가능',
     },
     misc: {
       cacheHit: 'CACHE HIT',

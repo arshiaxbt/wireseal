@@ -1503,21 +1503,24 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
       WIRESEAL_ED25519_KEY_ID: keyId,
     });
 
-    // 1. OpenRouter attaches HTTP-Referer and X-Title
-    const orRes = await app.request(
+    // 1. Retired OpenRouter :free embed route is rejected (no silent fallback to paid OpenRouter)
+    const orRetiredRes = await app.request(
       'http://api.wireseal.dev/v1/embeddings',
       {
         method: 'POST',
-        headers: { Authorization: `Bearer ${rawKey}`, 'Content-Type': 'application/json' },
+        headers: {
+          Authorization: `Bearer ${rawKey}`,
+          'Content-Type': 'application/json',
+          'X-Wireseal-Provider': 'openrouter',
+        },
         body: JSON.stringify({ model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'hello openrouter' }),
       },
       env,
     );
-    expect(orRes.status).toBe(200);
-    expect(captured[0]?.headers.referer).toBe('https://wireseal.dev');
-    expect(captured[0]?.headers.xTitle).toBe('Wireseal Gateway');
+    expect(orRetiredRes.ok).toBe(false);
+    expect(captured).toHaveLength(0);
 
-    // 2. OpenRouter 408 failover -> NVIDIA NIM defaults input_type: 'query' when omitted
+    // 2. NVIDIA NIM is now priority 1 and defaults input_type: 'query' when omitted
     failOpenRouter = true;
     const nimDefaultRes = await app.request(
       'http://api.wireseal.dev/v1/embeddings',
@@ -1530,9 +1533,8 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     );
     expect(nimDefaultRes.status).toBe(200);
     expect(nimDefaultRes.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
-    expect(nimDefaultRes.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
-    expect(captured[2]?.url).toBe('https://integrate.api.nvidia.com/v1/embeddings');
-    expect(captured[2]?.body.input_type).toBe('query');
+    expect(captured[0]?.url).toBe('https://integrate.api.nvidia.com/v1/embeddings');
+    expect(captured[0]?.body.input_type).toBe('query');
 
     // 3. Explicit input_type: 'passage' is preserved on NVIDIA NIM
     const nimPassageRes = await app.request(
@@ -1553,7 +1555,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
       env,
     );
     expect(nimPassageRes.status).toBe(200);
-    expect(captured[3]?.body.input_type).toBe('passage');
+    expect(captured[1]?.body.input_type).toBe('passage');
 
     // 4. Cloudflare normalizes batch string[] accurately (never String(array)) and rejects unsupported token-int arrays
     const cfBatchRes = await app.request(
@@ -1569,7 +1571,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
       env,
     );
     expect(cfBatchRes.status).toBe(200);
-    expect(captured[4]?.body.text).toEqual(['first sentence', 'second sentence']);
+    expect(captured[2]?.body.text).toEqual(['first sentence', 'second sentence']);
     const cfBatchJson = (await cfBatchRes.json()) as { data: Array<{ index: number; embedding: number[] }> };
     expect(cfBatchJson.data).toHaveLength(2);
 

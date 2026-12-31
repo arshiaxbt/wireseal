@@ -906,8 +906,8 @@ describe('Audit 6A media execution and receipt ownership', () => {
     ['cohere', 'cohere/embed-v5.0-pro', { embeddings: { float: [[1]] } }],
     ['cohere', 'cohere/embed-v5.0-pro', { embeddings: [[1], []] }],
     ['cohere', 'cohere/embed-v5.0-pro', { embeddings: [[1], ['2']] }],
-    ['openrouter', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ embedding: [1] }, { embedding: [null] }] }],
-    ['openrouter', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ index: 0, embedding: [1] }, { index: 0, embedding: [2] }] }],
+    ['nvidia-nim', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ embedding: [1] }, { embedding: [null] }] }],
+    ['nvidia-nim', 'nvidia/nemotron-3.5-embed-8b:free', { data: [{ index: 0, embedding: [1] }, { index: 0, embedding: [2] }] }],
   ] as const)('#10 rejects incomplete or malformed %s embedding batches', async (provider, model, body) => {
     const { post, fetchImpl, flush } = await setup({ fetchImpl: async () => Response.json(body) }, [provider]);
     for (let i = 0; i < 2; i++) {
@@ -1273,7 +1273,7 @@ describe('Audit 6A MCP transport and tools', () => {
         const count = Array.isArray(input) ? input.length : 1;
         return Response.json({ data: Array.from({ length: count }, (_, index) => ({ index, embedding: [1] })) });
       },
-    });
+    }, ['openrouter', 'nvidia-nim']);
     const list = await (await post('/mcp', rpc('tools/list'))).json() as {
       result: { tools: { name: string; inputSchema: unknown }[] };
     };
@@ -1750,7 +1750,7 @@ describe('Media evidence and quota reconciliation', () => {
         data: [{ embedding: encoding_format === 'float' ? base64 : [1, -2] }],
         usage: { prompt_tokens: 87, total_tokens: 87 },
       }),
-    });
+    }, ['nvidia-nim']);
     const quota = trackLeases();
     const res = await post('/v1/embeddings', { model, input: 'foo', encoding_format }, persist);
     expect(await res.json()).toMatchObject({ data: [{ embedding: encoding_format === 'float' ? [1, -2] : base64 }] });
@@ -1762,7 +1762,7 @@ describe('Media evidence and quota reconciliation', () => {
     });
   });
   it.each(['%%%=', 'AQI=', 'AADAfw=='])('rejects malformed or nonfinite vector %s', async (embedding) => {
-    const { post } = await setup({ fetchImpl: async () => Response.json({ data: [{ embedding }] }) });
+    const { post } = await setup({ fetchImpl: async () => Response.json({ data: [{ embedding }] }) }, ['nvidia-nim']);
     expect((await post('/v1/embeddings', { model, input: 'foo', encoding_format: 'base64' })).status).toBe(502);
   });
 
@@ -1813,7 +1813,7 @@ describe('Media evidence and quota reconciliation', () => {
         sent = JSON.parse(String(init?.body));
         return Response.json(path.endsWith('decisions') ? answers : { data: [{ embedding: [1] }] });
       },
-    });
+    }, ['openrouter', 'nvidia-nim']);
     const res = await post(path, { ...body, user: 'user107', safety_identifier: 'user107', prompt_cache_key: 'user107' });
     expect(res.status).toBe(200);
     expect(JSON.stringify(sent)).not.toContain('user107');
@@ -1834,7 +1834,7 @@ describe('Media evidence and quota reconciliation', () => {
   it('allows pinned fallback only with opt-in and keeps the modality', async () => {
     const { post, fetchImpl } = await setup({
       fetchImpl: async () => Response.json({ data: [{ embedding: [1] }] }),
-    }, ['openrouter']);
+    }, ['nvidia-nim']);
     const request = { input: 'foo', model: 'cohere/embed-v5.0-pro' };
     expect((await post('/v1/embeddings', request)).status).toBe(401);
     expect((await post('/v1/embeddings', { ...request, model: request.model + ':never-stop' })).status).toBe(200);
@@ -1872,12 +1872,12 @@ describe('Media evidence and quota reconciliation', () => {
           ? new Response('limited', { status: 429 })
           : Response.json({ data: [{ embedding: [1] }] });
       },
-    }, ['cohere', 'openrouter']);
+    }, ['cohere', 'nvidia-nim']);
     const request = { input: 'foo', model: 'cohere/embed-v5.0-pro' };
     expect((await post('/v1/embeddings', request)).status).toBe(429);
     const res = await post('/v1/embeddings', request, { [H.NEVER_STOP]: 'true' });
     expect(res.status).toBe(200);
-    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('openrouter');
+    expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
@@ -1927,13 +1927,13 @@ describe('media alias constraints and cache provenance', () => {
     ['body order first', { [H.PROVIDER_ORDER]: 'openrouter' }, { order: ['nvidia-nim'] }],
   ] as const)('uses the media %s even with an unconstrained cache entry', async (_, headers, provider) => {
     const { post, fetchImpl, flush } = await setup({
-      fetchImpl: async () => Response.json(vector),
+      fetchImpl: async () => Response.json(answers),
     }, ['openrouter', 'nvidia-nim']);
-    const first = await post('/v1/embeddings', embedding, cached);
+    const first = await post('/v1/decisions', decision, cached);
     expect(first.headers.get(H.UPSTREAM_PROVIDER)).toBe('openrouter');
     await flush();
     for (const state of ['MISS', 'HIT']) {
-      const res = await post('/v1/embeddings', { ...embedding, provider }, { ...cached, ...headers });
+      const res = await post('/v1/decisions', { ...decision, provider }, { ...cached, ...headers });
       expect(res.status).toBe(200);
       expect(res.headers.get(H.UPSTREAM_PROVIDER)).toBe('nvidia-nim');
       expect(res.headers.get(H.CACHE)).toBe(state);
@@ -1953,7 +1953,7 @@ describe('media alias constraints and cache provenance', () => {
   ] as const)('stops before media credential resolution for %s', async (_, headers, provider) => {
     const resolveUserCredentials = vi.fn(async () => []);
     const { post, fetchImpl } = await setup({ resolveUserCredentials });
-    const res = await post('/v1/decisions', { ...decision, provider }, headers);
+    const res = await post('/v1/decisions', { ...decision, model: decisionModel, provider }, headers);
     expect(res.status).toBe(400);
     expect((await res.json() as { error: { code: string } }).error.code).toBe('invalid_media_provider');
     expect(resolveUserCredentials).not.toHaveBeenCalled();
@@ -1991,9 +1991,9 @@ describe('media alias constraints and cache provenance', () => {
   ] as const)('respects %s restrictions when the first media route fails', async (_, headers, provider) => {
     const { post, fetchImpl } = await setup({
       fetchImpl: async (url) => new URL(String(url)).hostname.includes('openrouter')
-        ? new Response(null, { status: 502 }) : Response.json(vector),
+        ? new Response(null, { status: 502 }) : Response.json(answers),
     }, ['openrouter', 'nvidia-nim']);
-    const res = await post('/v1/embeddings', { ...embedding, provider }, headers);
+    const res = await post('/v1/decisions', { ...decision, model: decisionModel, provider }, headers);
     expect(res.status).toBe(502);
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
@@ -2060,12 +2060,12 @@ describe('media alias constraints and cache provenance', () => {
   });
 
   it('attributes the stateless authentication mode consistently across media cache entries', async () => {
-    const { post, fetchImpl, flush, store } = await setup({ fetchImpl: async () => Response.json(vector) });
+    const { post, fetchImpl, flush, store } = await setup({ fetchImpl: async () => Response.json(answers) });
     const headers = {
       ...cached, ...sync, 'X-Wireseal-Provider': 'openrouter', [H.PROVIDER_KEY]: crypto.randomUUID(),
     };
     for (const [mode, state] of [['byok', 'MISS'], ['oauth-openrouter', 'MISS'], ['oauth-openrouter', 'HIT']] as const) {
-      const res = await post('/v1/embeddings', embedding, { ...headers, 'X-Wireseal-Provider-Auth': mode });
+      const res = await post('/v1/decisions', decision, { ...headers, 'X-Wireseal-Provider-Auth': mode });
       await flush();
       expect(res.status).toBe(200);
       expect(res.headers.get(H.CACHE)).toBe(state);
@@ -2079,7 +2079,7 @@ describe('media alias constraints and cache provenance', () => {
     ['perplexity/pplx-decider-v1.3:free', 'openrouter'],
     ['nvidia/nemotron-3.5-embed-8b:free', 'elevenlabs'],
   ])('skips stale cache rows outside the current model and provider chain (%s, %s)', async (modelServed, upstreamProvider) => {
-    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) });
+    const { post, fetchImpl } = await setup({ fetchImpl: async () => Response.json(vector) }, ['nvidia-nim']);
     vi.stubGlobal('caches', { default: {
       match: async () => Response.json({
         bodyText: JSON.stringify({ data: [{ embedding: [2] }] }), modelServed, upstreamProvider,

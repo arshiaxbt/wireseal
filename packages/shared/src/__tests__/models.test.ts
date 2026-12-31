@@ -1623,6 +1623,11 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       ['nvidia-nim', 'nvidia/nemotron-3.5-embed-1b', 'upstream-trains'],
     ]);
     expect(getMediaModelById('nvidia/nemotron-3.5-embed-1b:free')?.privacyPolicy).toBe('upstream-trains');
+    expect(getMediaModelById('nvidia/nemotron-3.5-embed-8b:free')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['nvidia-nim', 'nvidia/nemotron-3.5-embed-8b', 'upstream-trains'],
+    ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-embed-8b:free')?.accessMode).toBe('free-byok');
+    expect(getMediaModelById('nvidia/nemotron-3.5-embed-8b:free')?.privacyPolicy).toBe('upstream-trains');
     expect(getMediaModelById('microsoft/trellis')?.routes[0]?.provider).toBe('nvidia-nim');
     expect(getMediaModelById('nvidia/cosmos-3')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'nvidia/cosmos'],

@@ -85,10 +85,13 @@ describe('media input validation and redaction', () => {
     expect(String(init?.body)).not.toContain('privatevalue');
   });
 
-  it('uses the configured OpenRouter endpoint for embeddings', async () => {
+  it('uses the configured NVIDIA NIM endpoint for embeddings and rejects retired OpenRouter route', async () => {
     const { post, fetchImpl } = await mediaFixture();
-    await post('/v1/embeddings', { model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'hi' }, 'openrouter');
-    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://proxy.test/or/v1/embeddings');
+    await post('/v1/embeddings', { model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'hi' }, 'nvidia-nim');
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://proxy.test/nim/v1/embeddings');
+    const retired = await post('/v1/embeddings', { model: 'nvidia/nemotron-3.5-embed-8b:free', input: 'hi' }, 'openrouter');
+    expect(retired.ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it('masks message names and stop strings and restores nested reasoning details', () => {

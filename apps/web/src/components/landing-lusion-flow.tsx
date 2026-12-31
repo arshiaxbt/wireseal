@@ -2204,7 +2204,7 @@ export function LandingLusionFlow() {
                   >
                     {footerCopy.colPlatform}
                   </h3>
-                  <ul className="space-y-1 text-secondary-foreground">
+                  <ul className="flex flex-col items-start space-y-1 text-secondary-foreground">
                     <li><Link href={localizePath('/models', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
                     <li><Link href={localizePath('/chat', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
                     <li><Link href={localizePath('/keys', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
@@ -2223,7 +2223,7 @@ export function LandingLusionFlow() {
                   >
                     {footerCopy.colGuides}
                   </h3>
-                  <ul className="space-y-1 text-secondary-foreground">
+                  <ul className="flex flex-col items-start space-y-1 text-secondary-foreground">
                     {HOME_GUIDE_LINKS.map((item) => (
                       <li key={item.href}>
                         <Link href={localizePath(item.href, locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
@@ -2253,7 +2253,7 @@ export function LandingLusionFlow() {
                   >
                     {footerCopy.colResources}
                   </h3>
-                  <ul className="space-y-1 text-secondary-foreground">
+                  <ul className="flex flex-col items-start space-y-1 text-secondary-foreground">
                     <li>
                       <a
                         href="/openapi.json"

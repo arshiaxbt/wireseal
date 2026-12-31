@@ -2622,7 +2622,7 @@ export function ChatWorkspace() {
                 />
 
                 {/* 4 Quiet Single-Row Hairline Starter Chips */}
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 lg:-mx-10">
                   {starters.map((item, idx) => {
                     const Icon = item.icon;
                     return (

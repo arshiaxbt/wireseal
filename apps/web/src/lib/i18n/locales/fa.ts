@@ -727,7 +727,7 @@ export const fa: Messages = {
       keyReady: 'کلید آماده',
       directSectionTitle: 'اتصال مستقیم API، SDKها و IDEها',
       groupCodeCli: 'SDK، کد و CLI',
-      groupIdesApps: 'IDEها و ابزارها',
+      groupIdesApps: 'ویرایشگرها و ابزارها',
       modelLabel: 'مدل',
       routingOptions: 'پسوندها',
       hideOptions: 'بستن پسوندها',

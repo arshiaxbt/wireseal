@@ -438,7 +438,7 @@ describe('Wireseal V3.2 — A1 MCP, A2 Complexity Router, A3 Combos/Modifiers, A
         resolveUserCombos: async () => userCombos,
         sleepImpl: async () => {},
         fetchImpl: async (url, init) => {
-          if (String(url).includes('generativelanguage.googleapis.com')) {
+          if (new URL(String(url)).hostname === 'generativelanguage.googleapis.com') {
             return new Response(
               JSON.stringify({
                 candidates: [

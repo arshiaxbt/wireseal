@@ -1652,7 +1652,9 @@ export function KeysConsole({
       }
       if (target.start) {
         if (lastMintedKey?.startsWith(target.start)) setLastMintedKey(null);
-        if (readChatTabSessionKey(session?.user?.id ?? null)?.startsWith(target.start)) clearChatTabSessionKey();
+        if ((await readChatTabSessionKey(session?.user?.id ?? null))?.startsWith(target.start)) {
+          clearChatTabSessionKey();
+        }
       }
     } catch {
       if (!signal.aborted) setRevokeNotice('unconfirmed');

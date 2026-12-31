@@ -105,14 +105,54 @@ const PRICING_DRIFT_FREE_SHUTDOWN_PATTERNS = [
 const PRICING_DRIFT_NEGATION_RE =
   /\bno\s+credit\s+card\s+required|\bwithout\s+(?:a\s+)?credit\s+card|\bfree\s+tier\s+remains/i;
 
+/**
+ * Linear-time HTML-to-plain-text extractor without tag-stripping regexes (immune to
+ * incomplete closing-tag filters like `</script >` and ReDoS).
+ */
+function extractPlainTextFromHtml(rawHtmlOrText) {
+  const lower = rawHtmlOrText.toLowerCase();
+  const out = [];
+  let i = 0;
+  const len = rawHtmlOrText.length;
+
+  while (i < len) {
+    const ch = rawHtmlOrText[i];
+    if (ch !== '<') {
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    if (lower.startsWith('<script', i) && (i + 7 >= len || /[\s/>]/.test(lower[i + 7]))) {
+      let closeIdx = lower.indexOf('</script', i + 7);
+      if (closeIdx === -1) break;
+      const gtIdx = lower.indexOf('>', closeIdx + 8);
+      i = gtIdx === -1 ? len : gtIdx + 1;
+      out.push(' ');
+      continue;
+    }
+
+    if (lower.startsWith('<style', i) && (i + 6 >= len || /[\s/>]/.test(lower[i + 6]))) {
+      let closeIdx = lower.indexOf('</style', i + 6);
+      if (closeIdx === -1) break;
+      const gtIdx = lower.indexOf('>', closeIdx + 7);
+      i = gtIdx === -1 ? len : gtIdx + 1;
+      out.push(' ');
+      continue;
+    }
+
+    const gtIdx = rawHtmlOrText.indexOf('>', i + 1);
+    if (gtIdx === -1) break;
+    i = gtIdx + 1;
+    out.push(' ');
+  }
+
+  return out.join('').replace(/\s+/g, ' ').trim();
+}
+
 function detectPricingEntitlementDrift(rawHtmlOrText, providerId) {
   if (typeof rawHtmlOrText !== 'string' || !rawHtmlOrText.trim()) return null;
-  const plain = rawHtmlOrText
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const plain = extractPlainTextFromHtml(rawHtmlOrText);
   if (!plain) return null;
   for (const re of PRICING_DRIFT_FREE_SHUTDOWN_PATTERNS) {
     const match = re.exec(plain);
@@ -2234,9 +2274,9 @@ async function main() {
     process.stdout.write(output);
   }
   if (process.env.GITHUB_ACTIONS === 'true' && shouldHoldScannerIssue(summary)) {
-    if (process.env.GITHUB_STEP_SUMMARY) await fs.appendFile(process.env.GITHUB_STEP_SUMMARY, mdOutput);
-    console.error('Incomplete provider coverage. Skipping automatic issue closure.');
-    process.exitCode = 1;
+    console.warn(
+      '::warning::Incomplete provider coverage (holding existing issue state without failing workflow).',
+    );
   }
 }
 

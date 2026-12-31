@@ -88,11 +88,11 @@ import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
 import { useWireseal } from './app-providers';
 import {
-  CHAT_SESSION_KEY_STORAGE,
   clearChatTabSessionKey,
   readChatTabSessionKey,
   readRoutingPrefs,
   ROUTING_PREFS_CHANGE_EVENT,
+  writeChatTabSessionKey,
   type WiresealRoutingPreferences,
 } from '@/lib/routing-prefs';
 import { WiresealLogo } from './wireseal-logo';
@@ -100,7 +100,6 @@ import { blobToDataUrl, ChatComposer, type PendingImageAttachment } from './chat
 import { ChatThreadRail } from './chat/chat-thread-rail';
 import { ChatTurn, fetchReceiptWithRetry, isCooldownExhaustedEntry } from './chat/chat-turn';
 
-const SESSION_KEY_STORAGE = CHAT_SESSION_KEY_STORAGE;
 const DEFAULT_CHAT_MODEL = 'wireseal/never-stop';
 const MODEL_LISTBOX_ID = 'chat-model-listbox';
 export const SHOW_LOCKED_SENTINEL = '__wireseal_show_locked__';
@@ -603,20 +602,20 @@ export function ChatWorkspace() {
   }, []);
 
   // A tab can outlive a session change on another page. Wait for Better Auth
-  // before adopting the opt-in key, then migrate legacy plain values in place.
+  // before adopting the opt-in key, then migrate legacy plain values into AES-GCM.
   React.useEffect(() => {
     if (sessionPending || keyOwner !== undefined) return;
     let cancelled = false;
-    queueMicrotask(() => {
+    void (async () => {
+      const saved = await readChatTabSessionKey(owner);
       if (cancelled) return;
       setKeyOwner(owner);
       if (keyEdited.current) return;
-      const saved = readChatTabSessionKey(owner);
       if (saved) {
         setLocalApiKey(saved);
         setRememberInTab(true);
       }
-    });
+    })();
     return () => { cancelled = true; };
   }, [keyOwner, owner, sessionPending]);
 
@@ -641,18 +640,20 @@ export function ChatWorkspace() {
     };
   }, [lastMintedKey]);
 
-  // Persist tab-only key when opt-in toggle is enabled (wait until initial hydration completes)
+  // Persist encrypted tab-only key when opt-in toggle is enabled (wait until initial hydration completes)
   React.useEffect(() => {
     if (sessionPending || keyOwner !== owner) return;
-    try {
-      if (rememberInTab && effectiveApiKey) {
-        window.sessionStorage.setItem(SESSION_KEY_STORAGE, JSON.stringify({ owner, key: effectiveApiKey }));
-      } else {
-        window.sessionStorage.removeItem(SESSION_KEY_STORAGE);
-      }
-    } catch {
-      // Ignore storage errors
+    let cancelled = false;
+    if (rememberInTab && effectiveApiKey) {
+      void writeChatTabSessionKey(owner, effectiveApiKey).then(() => {
+        if (cancelled) clearChatTabSessionKey();
+      });
+    } else {
+      clearChatTabSessionKey();
     }
+    return () => {
+      cancelled = true;
+    };
   }, [rememberInTab, effectiveApiKey, owner, keyOwner, sessionPending]);
 
   const [telemetryRevision, refreshTelemetry] = React.useReducer((value: number) => value + 1, 0);

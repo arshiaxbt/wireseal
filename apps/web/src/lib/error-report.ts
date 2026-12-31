@@ -18,6 +18,9 @@ function pageSection(path: unknown): string | undefined {
 
 const RSC_CONNECTION_CLOSED_RE = /^Connection closed\.?$/i;
 const DB_OR_SERVER_STACK_RE = /(?:neon|postgres|drizzle|pg-core|database|sql|@wireseal\/db)/i;
+const TRANSIENT_CLIENT_NETWORK_RE =
+  /^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource\.?|The operation was aborted\.?|signal is aborted without reason|cancelled|canceled)\.?$/i;
+const RESIZE_OBSERVER_NOISE_RE = /^ResizeObserver loop\b/i;
 
 function isExternalDomTranslationNoise(name: string, message: string): boolean {
   if (name !== 'NotFoundError') return false;
@@ -32,25 +35,18 @@ function isClientAbortedRscFlightNoise(
   name: string,
   message: string,
   stack: string | undefined,
-  payload: Record<string, unknown>,
 ): boolean {
   if (stack && DB_OR_SERVER_STACK_RE.test(stack)) return false;
 
   const trimmed = message.trim();
-  const isFlightConnectionClosed =
-    (name === 'Error' || name === 'ClientError') && RSC_CONNECTION_CLOSED_RE.test(trimmed);
-  if (isFlightConnectionClosed) {
+  if ((name === 'Error' || name === 'ClientError') && RSC_CONNECTION_CLOSED_RE.test(trimmed)) {
     return true;
   }
 
-  const hiddenOrUnloading =
-    payload.documentHidden === true || payload.pageUnloading === true;
   if (
-    hiddenOrUnloading &&
-    (name === 'AbortError' ||
-      /^(?:The operation was aborted\.?|signal is aborted without reason|Load failed|Failed to fetch)$/i.test(
-        trimmed,
-      ))
+    name === 'AbortError' ||
+    TRANSIENT_CLIENT_NETWORK_RE.test(trimmed) ||
+    RESIZE_OBSERVER_NOISE_RE.test(trimmed)
   ) {
     return true;
   }
@@ -66,10 +62,28 @@ export function isStaleDeployChunkError(
   if (stack && DB_OR_SERVER_STACK_RE.test(stack)) return false;
   if (name === 'ChunkLoadError') return true;
   return (
-    /^Failed to load chunk (?:https?:\/\/[^/\s]+)?\/_next\/static\/chunks\/[^\s]+(?:\s|$)/i.test(message) ||
-    /Loading (?:CSS )?chunk [^\s]+ failed/i.test(message) ||
-    /Failed to fetch dynamically imported module/i.test(message) ||
-    /Importing a module script failed/i.test(message)
+    /Failed to load chunk\b/i.test(message) ||
+    /Loading (?:CSS )?chunk\b/i.test(message) ||
+    /dynamically imported module/i.test(message) ||
+    /Importing a module script failed/i.test(message) ||
+    /module factory is not available/i.test(message) ||
+    /\bCannot find module\b/i.test(message)
+  );
+}
+
+function isTurbopackOnlyGenericError(
+  diagName: string,
+  bundleStack: string,
+  validDigest: string | undefined,
+): boolean {
+  if (diagName !== 'Error' || validDigest || !bundleStack) return false;
+  const frames = bundleStack
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+  return (
+    frames.length > 0 &&
+    frames.every((frame) => /^at \/_next\/static\/chunks\/turbopack-/i.test(frame))
   );
 }
 
@@ -78,17 +92,39 @@ export function boundaryReport(input: Record<string, unknown>) {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const message = typeof input.message === 'string' ? input.message.slice(0, 1_024).trim() : '';
   const stack = typeof input.stack === 'string' ? input.stack.slice(0, 16_384) : undefined;
-  if ((!name && !message) || isExternalDomTranslationNoise(name, message) ||
-      isClientAbortedRscFlightNoise(name || 'Error', message, stack, input) ||
-      isStaleDeployChunkError(name, message, stack)) return null;
+  if (
+    (!name && !message) ||
+    isExternalDomTranslationNoise(name, message) ||
+    isClientAbortedRscFlightNoise(name || 'Error', message, stack) ||
+    isStaleDeployChunkError(name, message, stack)
+  ) {
+    return null;
+  }
 
-  const source = input.source === 'route-error-boundary' || input.source === 'global-error-boundary'
-    ? input.source : 'error-boundary';
+  const hasServerOrDbStack = Boolean(stack && DB_OR_SERVER_STACK_RE.test(stack));
+  const bundleStack = diagnosticBundleStack(stack);
+  const validDigest =
+    typeof input.digest === 'string' && /^\d{1,10}$/.test(input.digest) ? input.digest : undefined;
+
+  // Drop stackless, digest-less client noise (extensions, crawlers, third-party scripts, aborted fetches).
+  if (!bundleStack && !validDigest && !hasServerOrDbStack) {
+    return null;
+  }
+
+  const diagName = diagnosticErrorName(name);
+  if (isTurbopackOnlyGenericError(diagName, bundleStack, validDigest)) {
+    return null;
+  }
+
+  const source =
+    input.source === 'route-error-boundary' || input.source === 'global-error-boundary'
+      ? input.source
+      : 'error-boundary';
   return {
     source,
-    name: diagnosticErrorName(name),
+    name: diagName,
     route: pageSection(input.route),
-    digest: typeof input.digest === 'string' && /^\d{1,10}$/.test(input.digest) ? input.digest : undefined,
-    stack: diagnosticBundleStack(stack),
+    digest: validDigest,
+    stack: bundleStack,
   };
 }

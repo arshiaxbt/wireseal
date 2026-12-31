@@ -28,7 +28,10 @@ it.each(['included', 'unavailable'])('keeps signature evidence visible as the lo
   const next = Promise.withResolvers<Response>();
   const pending = Promise.withResolvers<Response>();
   vi.stubGlobal('fetch', async (url: string) => {
-    if (url.endsWith('/checkpoint')) return url.startsWith('https://other.test') ? next.promise : pending.promise;
+    const parsed = new URL(url, 'https://gateway.test');
+    if (parsed.pathname.endsWith('/checkpoint')) {
+      return parsed.origin === 'https://other.test' ? next.promise : pending.promise;
+    }
     if (url === '/api/jwks') return Response.json(jwks);
     return new Response(leaf);
   });

@@ -49,20 +49,41 @@ describe('POST /api/telemetry/error external translation DOM noise filter', () =
     expect(mockCaptureSentryException).not.toHaveBeenCalled();
   });
 
+  const REAL_BUNDLE_STACK = 'at render (https://wireseal.dev/_next/static/chunks/app-123456ab.js:12:4)';
+
   it.each([
     { name: 'NotFoundError', message: 'API route not found' },
     { name: 'TypeError', message: "Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node." },
     { name: 'ReferenceError', message: 'foo is not defined' },
     { name: 'Error', message: 'The object can not be found here.' },
-  ])('forwards real errors to Sentry: $name / $message', async ({ name, message }) => {
-    const res = await report({ name, message, route: '/models' }, '198.51.100.2');
+  ])('forwards real Wireseal bundle errors to Sentry: $name / $message', async ({ name, message }) => {
+    const res = await report({ name, message, route: '/models', stack: REAL_BUNDLE_STACK }, '198.51.100.2');
     expect(res.status).toBe(204);
     expect(mockCaptureSentryException).toHaveBeenCalledTimes(1);
     expect(mockCaptureSentryException).toHaveBeenCalledWith(
       'https://public@o1.ingest.sentry.io/1',
-      expect.objectContaining({ name, message: '' }),
+      expect.objectContaining({ name, message: '', stack: 'at /_next/static/chunks/app-123456ab.js:12:4' }),
       expect.objectContaining({ service: 'wireseal-web', route: '/models', omitExceptionDetails: true }),
     );
+  });
+
+  it.each([
+    { label: 'WIRESEAL-K stackless TypeError without digest', body: { name: 'TypeError', message: 'Cannot read properties of null', route: '/models', source: 'route-error-boundary' } },
+    { label: 'third-party browser extension stack without Wireseal chunks', body: { name: 'TypeError', message: 'boom', route: '/models', stack: 'at inject (chrome-extension://abcdef/content.js:10:2)' } },
+    { label: 'transient Failed to fetch (visible tab)', body: { name: 'TypeError', message: 'Failed to fetch', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'transient Load failed (visible tab)', body: { name: 'TypeError', message: 'Load failed', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'transient Firefox NetworkError', body: { name: 'TypeError', message: 'NetworkError when attempting to fetch resource.', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'transient AbortError (visible tab)', body: { name: 'AbortError', message: 'The user aborted a request.', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'transient cancelled message', body: { name: 'Error', message: 'cancelled', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'ResizeObserver loop browser noise', body: { name: 'Error', message: 'ResizeObserver loop completed with undelivered notifications.', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'WIRESEAL-J Turbopack-only generic Error without digest', body: { name: 'Error', message: 'Runtime chunk mismatch', route: '/models', source: 'route-error-boundary', stack: 'at t (https://wireseal.dev/_next/static/chunks/turbopack-a1b2c3d4.js:1:420)\nat n (https://wireseal.dev/_next/static/chunks/turbopack-e5f6g7h8.js:1:99)' } },
+    { label: 'Turbopack stale deploy module factory error', body: { name: 'Error', message: 'Module 42 was instantiated because it was required from module 11, but the module factory is not available.', route: '/models', stack: REAL_BUNDLE_STACK } },
+    { label: 'Turbopack stale deploy Cannot find module error', body: { name: 'Error', message: "Cannot find module './9876.js'", route: '/models', stack: REAL_BUNDLE_STACK } },
+  ])('drops non-actionable client noise ($label)', async ({ body }) => {
+    const res = await report(body, '198.51.100.11');
+    expect(res.status).toBe(204);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(mockCaptureSentryException).not.toHaveBeenCalled();
   });
 });
 

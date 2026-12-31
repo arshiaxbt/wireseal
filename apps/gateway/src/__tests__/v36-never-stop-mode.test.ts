@@ -551,10 +551,11 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input, init) => {
         const url = String(input);
         urls1.push(url);
-        if (url.includes('generativelanguage.googleapis.com')) {
+        const host = new URL(url).hostname;
+        if (host === 'generativelanguage.googleapis.com') {
           throw new Error('SECURITY VIOLATION: non-ZDR Google AI Studio was called under :zdr!');
         }
-        if (url.includes('api.cloudflare.com') && ++cfCalls === 1) {
+        if (host === 'api.cloudflare.com' && ++cfCalls === 1) {
           return new Response(JSON.stringify({ error: { message: 'Primary slot exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },
@@ -606,7 +607,12 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
     expect(res1.headers.get(WIRESEAL_HEADERS.NEVER_STOP_ACTIVE)).toBe('true');
     expect(res1.headers.get(WIRESEAL_HEADERS.UPSTREAM_PROVIDER)).toBe('cloudflare-workers-ai');
     expect(res1.headers.get(WIRESEAL_HEADERS.FAILOVER_COUNT)).toBe('1');
-    expect(urls1.some((u) => u.includes('googleapis.com'))).toBe(false);
+    expect(
+      urls1.some((u) => {
+        const host = new URL(u).hostname;
+        return host === 'googleapis.com' || host.endsWith('.googleapis.com');
+      }),
+    ).toBe(false);
 
     // 2. User has ONLY Cloudflare Workers AI (402, ZDR) + Google AI Studio (NON-ZDR):
     //    MUST fail closed without EVER touching Google AI Studio!
@@ -617,7 +623,7 @@ describe('V3.6 Never-Stop Mode, Trivial Single-Pool Offloading & Prefix-Cache Pr
       fetchImpl: async (input) => {
         const url = String(input);
         urls2.push(url);
-        if (url.includes('api.cloudflare.com')) {
+        if (new URL(url).hostname === 'api.cloudflare.com') {
           return new Response(JSON.stringify({ error: { message: 'Cloudflare quota exhausted' } }), {
             status: 402,
             headers: { 'Content-Type': 'application/json' },

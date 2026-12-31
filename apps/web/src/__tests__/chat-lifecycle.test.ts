@@ -280,7 +280,12 @@ it.each(['a', 'b', null])('binds a remembered key to its account across a chat r
   await probe.render();
   const toggle = probe.find('type', 'checkbox')!;
   await act(async () => { (toggle.props.onChange as (e: unknown) => void)({ target: { checked: true } }); });
+  await vi.waitFor(() => {
+    expect(storage.setItem).toHaveBeenCalled();
+  });
   const saved = new Map(storage.setItem.mock.calls.map(([k, v]) => [k, v]));
+  // Verify stored sessionStorage envelope is AES-GCM encrypted (never cleartext API key)
+  expect([...saved.values()].every((v) => !v.includes(chat.initial))).toBe(true);
   await probe.unmount();
   chat.initial = '';
   chat.owner = owner;
@@ -289,6 +294,14 @@ it.each(['a', 'b', null])('binds a remembered key to its account across a chat r
   probe = componentProbe(ChatWorkspace);
   Object.assign(window, { sessionStorage: storage, requestAnimationFrame, cancelAnimationFrame });
   await probe.render();
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    if (owner === 'a') {
+      expect(Boolean(probe.find('type', 'password')?.props.value)).toBe(true);
+    } else {
+      expect(storage.removeItem).toHaveBeenCalled();
+    }
+  });
   await setInput('next');
   await send();
   expect(chat.stream.mock.calls.length).toBe(owner === 'a' ? 1 : 0);

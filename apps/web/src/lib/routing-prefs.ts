@@ -229,14 +229,153 @@ export function writeRoutingPrefs(
   }
 }
 
-/** Read keys scoped to this session, including the legacy plain tab value. */
-export function readChatTabSessionKey(owner: string | null): string | null {
+const TAB_SESSION_KEY_DB = 'wireseal-tab-session-key-v1';
+const TAB_SESSION_KEY_STORE = 'keys';
+const TAB_SESSION_KEY_ID = 'aes-gcm-v1';
+
+let fallbackTabCryptoKeyPromise: Promise<CryptoKey | null> | null = null;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(encoded);
+  const out = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+async function generateTabCryptoKey(): Promise<CryptoKey | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  return subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+
+function openTabKeyDb(): Promise<IDBDatabase | null> {
+  if (typeof globalThis.indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = globalThis.indexedDB.open(TAB_SESSION_KEY_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(TAB_SESSION_KEY_STORE)) {
+          db.createObjectStore(TAB_SESSION_KEY_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function getOrCreateTabSessionCryptoKey(createIfMissing: boolean): Promise<CryptoKey | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+
+  const db = await openTabKeyDb();
+  if (!db) {
+    if (!fallbackTabCryptoKeyPromise) {
+      if (!createIfMissing) return null;
+      fallbackTabCryptoKeyPromise = generateTabCryptoKey().catch(() => null);
+    }
+    return fallbackTabCryptoKeyPromise;
+  }
+
+  try {
+    const existing = await new Promise<CryptoKey | null>((resolve) => {
+      try {
+        const tx = db.transaction(TAB_SESSION_KEY_STORE, 'readonly');
+        const req = tx.objectStore(TAB_SESSION_KEY_STORE).get(TAB_SESSION_KEY_ID);
+        req.onsuccess = () => resolve((req.result as CryptoKey | undefined) ?? null);
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+    if (existing) return existing;
+    if (!createIfMissing) return null;
+
+    const created = await generateTabCryptoKey();
+    if (!created) return null;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(TAB_SESSION_KEY_STORE, 'readwrite');
+        tx.objectStore(TAB_SESSION_KEY_STORE).put(created, TAB_SESSION_KEY_ID);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      } catch {
+        resolve();
+      }
+    });
+    return created;
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // Ignore IndexedDB close errors
+    }
+  }
+}
+
+/**
+ * Encrypts and stores the opt-in tab-scoped Chat API key in `sessionStorage` using WebCrypto
+ * AES-256-GCM backed by a non-extractable `CryptoKey` (never writes clear-text credentials).
+ */
+export async function writeChatTabSessionKey(
+  owner: string | null,
+  apiKey: string,
+  storageOverride?: Storage | null,
+): Promise<boolean> {
+  const storage = getSafeSessionStorage(storageOverride);
+  const subtle = globalThis.crypto?.subtle;
+  if (!storage || !subtle || !apiKey) return false;
+  try {
+    const cryptoKey = await getOrCreateTabSessionCryptoKey(true);
+    if (!cryptoKey) return false;
+    const iv = new Uint8Array(new ArrayBuffer(12));
+    globalThis.crypto.getRandomValues(iv);
+    const plaintext = new TextEncoder().encode(apiKey);
+    const ciphertext = await subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, plaintext);
+    const envelope = JSON.stringify({
+      v: 2,
+      owner,
+      iv: bytesToBase64(iv),
+      ct: bytesToBase64(new Uint8Array(ciphertext)),
+    });
+    storage.setItem(CHAT_SESSION_KEY_STORAGE, envelope);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Read and decrypt opt-in tab-scoped keys (also tolerates legacy plain/v1 tab values). */
+export async function readChatTabSessionKey(owner: string | null): Promise<string | null> {
   try {
     const raw = getSafeSessionStorage()?.getItem(CHAT_SESSION_KEY_STORAGE)?.trim();
     if (!raw) return null;
     if (!raw.startsWith('{')) return raw;
     const saved = parseStoredObject(raw);
-    return saved?.owner === owner && typeof saved.key === 'string' ? saved.key.trim() || null : null;
+    if (!saved || saved.owner !== owner) return null;
+    if (saved.v === 2 && typeof saved.iv === 'string' && typeof saved.ct === 'string') {
+      const subtle = globalThis.crypto?.subtle;
+      const cryptoKey = await getOrCreateTabSessionCryptoKey(false);
+      if (!subtle || !cryptoKey) return null;
+      const iv = base64ToBytes(saved.iv);
+      const ct = base64ToBytes(saved.ct);
+      const plaintext = await subtle.decrypt({ name: 'AES-GCM', iv }, cryptoKey, ct);
+      return new TextDecoder().decode(plaintext).trim() || null;
+    }
+    return typeof saved.key === 'string' ? saved.key.trim() || null : null;
   } catch {
     return null;
   }

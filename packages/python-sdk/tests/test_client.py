@@ -926,7 +926,7 @@ class TestWiresealV2EndpointsAndAsync(unittest.TestCase):
         cls.server.server_close()
 
     def test_version_and_py_typed_marker_present(self) -> None:
-        self.assertEqual(wireseal.__version__, "2.5.0")
+        self.assertEqual(wireseal.__version__, "2.5.1")
         py_typed = Path(__file__).resolve().parent.parent / "wireseal" / "py.typed"
         self.assertTrue(py_typed.is_file(), "wireseal/py.typed PEP 561 marker must exist")
 

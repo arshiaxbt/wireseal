@@ -1042,7 +1042,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       }
     });
 
-    it('aligns README wireseal-verify version, llms-full.txt 5.5.0, and OG_IMAGE_URL /og-image.png?v=53', async () => {
+    it('aligns README wireseal-verify version, llms-full.txt 8.0.0, and OG_IMAGE_URL /og-image.png?v=53', async () => {
       const verifyCliPkg = JSON.parse(
         readFileSync(resolve(REPO_ROOT, 'packages/verify-cli/package.json'), 'utf8'),
       ) as { version: string };
@@ -1061,7 +1061,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       const llmsFullRes = await getLlmsFullTxt();
       expect(llmsFullRes.status).toBe(200);
       const llmsFull = await llmsFullRes.text();
-      expect(llmsFull).toContain('v5.5.0');
+      expect(llmsFull).toContain('v8.0.0');
 
       expect(OG_IMAGE_URL).toBe('/og-image.png?v=53');
 
@@ -1404,7 +1404,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       expect(snippetsSrc).toContain('zdrOnly');
     });
 
-    it('keeps README.md free of pricing forever claims outside the OSS pledge and aligns llms.txt & layout.tsx at 5.5.0', async () => {
+    it('keeps README.md free of pricing forever claims outside the OSS pledge and aligns llms.txt & layout.tsx at 8.0.0', async () => {
       const readme = readFileSync(resolve(REPO_ROOT, 'README.md'), 'utf8');
       const foreverLines = readme
         .split(/\r?\n/)
@@ -1415,11 +1415,11 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
       }
 
       const llmsText = await (await getLlmsTxt()).text();
-      expect(llmsText).toContain('5.5.0');
+      expect(llmsText).toContain('8.0.0');
 
       const layoutSrc = readFileSync(resolve(WEB_ROOT, 'src/app/layout.tsx'), 'utf8');
-      expect(layoutSrc).toContain("version: '5.5.0'");
-      expect(layoutSrc).toContain("softwareVersion: '5.5.0'");
+      expect(layoutSrc).toContain("version: '8.0.0'");
+      expect(layoutSrc).toContain("softwareVersion: '8.0.0'");
       expect(layoutSrc).not.toContain("version: '5.0.0'");
       expect(layoutSrc).not.toContain("softwareVersion: '5.0.0'");
     });

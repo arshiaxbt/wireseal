@@ -2,6 +2,20 @@
 
 All notable changes to Wireseal are documented in this file.
 
+## [v8.0.0] - 2026-12-31
+
+*Versioning note: `v8.0.0` unifies gateway, portal, and discovery SemVer monotonically above earlier `v7.x` milestone tags.*
+
+### Added
+- **Official Arena (`CC BY 4.0`) Benchmark Engine:** Replaced hand-typed model scores with calibrated rankings derived from HuggingFace's `lmarena-ai/leaderboard-dataset` Parquet snapshots (`scripts/sync-benchmarks.mjs`, daily `.github/workflows/sync-benchmarks.yml`, `@wireseal/shared@4.1.0` `ARENA_BENCHMARK_META` / `getModelBenchmark()`). Ranks all 34 matched LLMs by empirical OLS `compositeElo` (`Google` -> `DeepSeek` -> `Z.ai GLM` -> ... -> `Meta`), caps unbenchmarked models at `<= 70` below all ranked models, attaches Arena Image Elo to FLUX.2 models, and surfaces official Arena Elo badges and `CC BY 4.0` attribution across `/v1/models`, `/models`, `/models/[...slug]`, `/llms.txt`, and `/openapi.json`.
+- **Transparency Publication Status & Offline Diagnostics:** Added `GET /v1/transparency/publication` with cross-isolate storage-RTT/clock-skew protection (`P1-1`) and client clock-skew tolerance (`P2-1`) in `/status`, plus private offline `wireseal doctor --report` diagnostics (`wireseal.doctor/v1`) across `@wireseal/cli@4.8.0` and `wireseal-verify@4.8.0`.
+- **Expanded Zero-Card Catalog, ZDR & Runtime Quarantine:** Added Cloudflare Workers AI ZDR models, restored documented ZDR on `munito` and `moondream` (`STRICT_ZDR_PROVIDER_ALLOWLIST`), expanded `GPT-OSS 120B/20B` across Cloudflare ZDR + Groq + Vaaya and `perplexity/pplx-decider-v1.3:free` across Munito `/systemone` EU ZDR, added `OCR.space`, `OpenAlex`, and `Tavily` BYOK support (`wireseal_web_search` MCP tool), pruned paid-gated `inferaft` and Malibu's paid-gated DeepSeek route, and added automated `paid_flip` runtime quarantine.
+
+### Fixed & Improved
+- **Portal UI, RTL & Accessibility Polish:** Refined workspace header banners, single-row desktop chat chips, Persian `/connect` headings, RTL footer list alignment, `/models` ZDR toggle OFF state, `meta-llama/*` brand grouping under Meta, and WCAG AA contrast on `/status` idle sparklines and filter tabs (211/211 Playwright & Axe checks green).
+- **Security, Telemetry & CI Hygiene:** Upgraded opt-in `/chat` tab session key storage to WebCrypto AES-256-GCM backed by a non-extractable `CryptoKey` with monotonic sequence guards, resolved all open CodeQL High alerts (`#128`–`#134`) and Dependabot advisories (`ws@8.23.4`, `glob@15.0.20`), filtered non-actionable client Sentry noise (`WIRESEAL-K`/`WIRESEAL-J`), fixed daily free-model scanner hold exits, and added `/funding.json` + `.well-known/funding-manifest-urls` for `FLOSS/fund` alongside `/robots.txt` and canonical SEO fixes.
+- **Coordinated Package Releases:** Published `@wireseal/shared@4.1.0`, `@wireseal/cli@4.8.0`, `wireseal-verify@4.8.0`, `@wireseal/sdk@2.5.1`, `@wireseal/ai-sdk-provider@2.1.1`, and PyPI `wireseal==2.5.1`.
+
 ## [v5.5.0] - 2026-12-30
 
 ### Added

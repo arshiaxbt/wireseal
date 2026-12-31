@@ -3,7 +3,7 @@ import { EXHAUSTED_PROVIDER_KINDS } from './header-constants.js';
 import { MEDIA_MODELS, DECISION_MODELS } from './media-models.js';
 import { ALL_MODELS, MAX_ACTIVE_KEYS_PER_USER, MAX_KEYS_MINTED_PER_HOUR, PROVIDER_LIST } from './models.js';
 
-export const GATEWAY_VERSION = '5.5.0';
+export const GATEWAY_VERSION = '8.0.0';
 export const MCP_PROTOCOL = '2025-03-26';
 export const MCP_STATELESS_PROTOCOL = '2026-07-28';
 export const MCP_SUPPORTED_PROTOCOLS = [

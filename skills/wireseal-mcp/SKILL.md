@@ -2,7 +2,7 @@
 name: wireseal-mcp
 description: Connect coding agents, IDEs, and MCP hosts to Wireseal Streamable HTTP Product MCP (/mcp), Zero-Auth Docs MCP (/docs/mcp), OAuth 2.1 PKCE/CIMD flows, MCP resources, and the zero-spend sandbox (/v1/sandbox).
 metadata:
-  version: "5.5.0"
+  version: "8.0.0"
   homepage: "https://wireseal.dev/connect"
 ---
 

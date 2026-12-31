@@ -276,20 +276,20 @@ flowchart LR
 
 ## Packages, Releases & Licensing
 
-Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**. Published client packages version independently on npm/PyPI, whereas internal monorepo workspaces (`apps/*` and `packages/db`) keep `"private": true` (`0.1.0` package manifests) and ship together under the `v5.5.x` product release:
+Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, providers, and cryptographic verification anywhere under **Apache-2.0**, while the hosted gateway and portal remain transparent **AGPL-3.0-only**. Published client packages version independently on npm/PyPI, whereas internal monorepo workspaces (`apps/*` and `packages/db`) keep `"private": true` (`0.1.0` package manifests) and ship together under the `v8.0.x` product release:
 
 | Workspace / Package | Distribution / Release | License | Role |
 | :--- | :---: | :---: | :--- |
-| [`@wireseal/shared`](packages/shared) | npm `4.0.0` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
-| [`@wireseal/sdk`](packages/sdk) | npm `2.5.0` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
-| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.1.0` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
-| [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.5.0` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
-| [`@wireseal/cli`](packages/cli) | npm `4.7.0` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `audit`, `migrate`, `keys`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
-| [`wireseal-verify`](packages/verify-cli) | npm `4.7.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier, gateway auditor + local stdio MCP bridge |
-| [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v5.5.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
-| [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v5.5.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
-| [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v5.5.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
-| [`@wireseal/web`](apps/web) | Private (`0.1.0` manifest · `v5.5.x` release) | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, `/kyoto`, WebMCP (12 languages incl. FA/AR RTL) |
+| [`@wireseal/shared`](packages/shared) | npm `4.1.0` | [Apache-2.0](packages/shared/LICENSE) | Model catalogs, modifiers, Ed25519 receipts, RFC 6962 Merkle, AES-256-GCM |
+| [`@wireseal/sdk`](packages/sdk) | npm `2.5.1` | [Apache-2.0](packages/sdk/LICENSE) | Zero-dependency TypeScript/JS SDK with local Ed25519 verification |
+| [`@wireseal/ai-sdk-provider`](packages/ai-sdk-provider) | npm `2.1.1` | [Apache-2.0](packages/ai-sdk-provider/LICENSE) | Native Vercel AI SDK v6 (`ProviderV3` / `LanguageModelV3` / `EmbeddingModelV3` / `ImageModelV3`) |
+| [`wireseal`](packages/python-sdk) *(PyPI)* | PyPI `2.5.1` | [Apache-2.0](packages/python-sdk/LICENSE) | Sync + `AsyncWireseal` Python 3.10+ SDK (`py.typed`, all 17 endpoints) |
+| [`@wireseal/cli`](packages/cli) | npm `4.8.0` | [Apache-2.0](packages/cli/LICENSE) | Official developer CLI (`init`, `login`, `run`, `audit`, `migrate`, `keys`, `doctor`, `completion`, `models`, `usage`, `chat`, `mcp`) |
+| [`wireseal-verify`](packages/verify-cli) | npm `4.8.0` | [Apache-2.0](packages/verify-cli/LICENSE) | Standalone zero-dep Ed25519 & C2SP Merkle verifier, gateway auditor + local stdio MCP bridge |
+| [`@wireseal/db`](packages/db) | Private (`0.1.0` manifest · `v8.0.x` release) | [AGPL-3.0-only](packages/db/LICENSE) | Drizzle schemas for Neon Postgres, D1 receipt store & R2 NDJSON shards |
+| [`@wireseal/gateway`](apps/gateway) | Private (`0.1.0` manifest · `v8.0.x` release) | [AGPL-3.0-only](apps/gateway/LICENSE) | Cloudflare Worker OpenAI/Anthropic/MCP/Decision/Multimodal gateway |
+| [`@wireseal/verifier`](apps/verifier) | Private (`0.1.0` manifest · `v8.0.x` release) | [AGPL-3.0-only](apps/verifier/LICENSE) | C2SP Merkle compactor & opt-in BYOK TrustScore probe verifier |
+| [`@wireseal/web`](apps/web) | Private (`0.1.0` manifest · `v8.0.x` release) | [AGPL-3.0-only](apps/web/LICENSE) | Next.js 16 portal, `/observatory`, `/keys`, `/verify`, `/kyoto`, WebMCP (12 languages incl. FA/AR RTL) |
 
 - **No-Core-Gutting Pledge:** Core gateway routing, Ed25519 signing, C2SP Merkle logging, `0%`-markup BYOK vault, all 8 modifiers, Anti-StealC firewall, and portal features remain open source forever ([CONTRIBUTING.md](CONTRIBUTING.md#no-core-gutting-pledge)).
 - **Commercial License & Enterprise SLA:** Need to embed Wireseal Gateway (`apps/*`) inside closed-source software without `AGPL-3.0-only` copyleft obligations, or want a commercial support SLA? Contact [`support@wireseal.dev`](mailto:support@wireseal.dev).

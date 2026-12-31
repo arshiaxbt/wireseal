@@ -341,7 +341,7 @@ jobs:
       - name: Verify live C2SP Merkle transparency log (6h cadence or manual)
         id: log_verify
         if: steps.log_verify_gate.outputs.run == 'true'
-        run: timeout 120s npx --yes wireseal-verify@4.7.0 log-verify --api https://api.wireseal.dev
+        run: timeout 120s npx --yes wireseal-verify@4.8.0 log-verify --api https://api.wireseal.dev
 
       - name: Manage uptime alert issue on failure or recovery
         if: always()

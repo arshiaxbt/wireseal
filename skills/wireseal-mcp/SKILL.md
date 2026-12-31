@@ -20,7 +20,7 @@ Use this skill when connecting Claude Desktop, Claude Code, Cursor, Windsurf, VS
 ## Discover and authenticate
 
 Start with `initialize`, then send `notifications/initialized` and `tools/list`. Use [auth.md](https://wireseal.dev/auth.md) for authorization code exchange with S256 PKCE. Request only the necessary scopes (`mcp:read`, `mcp:inference`).
-Sign in with GitHub, Google, or X OAuth. Email magic links are also available. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai).
+Sign in with GitHub, Google, or Email (magic links). X can be linked as a secondary method inside /account. The limits are 10 active keys per account, up to 5 new keys per hour. BYOK options include llm-kiwi and z-ai (regional opt-in for z-ai).
 - Anonymous tools include `wireseal_list_live_models`, `wireseal_verify_receipt`, `wireseal_get_live_observatory`, `wireseal_can_run`.
 - Authenticated tools include `wireseal_check_pool_health`, `wireseal_list_recent_receipts`, `wireseal_delegate_subtask`, `wireseal_score_decision`, `wireseal_extract_ocr`, `wireseal_create_embeddings`, `wireseal_generate_image`, `wireseal_transcribe_audio`, `wireseal_web_search`.
 

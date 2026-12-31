@@ -936,7 +936,7 @@ export const zh: Messages = {
       showingOfflineNotice: '当前包含离线模型',
       lastCheckedPrefix: '检查时间',
       retryFeedBtn: '重试',
-      catalogScopeTemplate: '共 {total} 个模型（{llms} 个语言模型 + {media} 个多模态与决策）',
+      catalogScopeTemplate: '（{llms} 个语言模型，{media} 个多模态与决策）',
     },
     misc: {
       cacheHit: '缓存命中',

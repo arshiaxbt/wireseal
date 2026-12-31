@@ -955,7 +955,7 @@ export const en: Messages = {
       showingOfflineNotice: 'Showing offline/pruned models',
       lastCheckedPrefix: 'Checked',
       retryFeedBtn: 'Retry',
-      catalogScopeTemplate: '{total} total ({llms} LLMs + {media} Multimodal & Decision)',
+      catalogScopeTemplate: '({llms} LLMs, {media} Multimodal & Decision)',
     },
     misc: {
       cacheHit: 'CACHE HIT',

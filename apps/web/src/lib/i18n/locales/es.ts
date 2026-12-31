@@ -958,7 +958,7 @@ export const es: Messages = {
       showingOfflineNotice: 'Mostrando modelos offline',
       lastCheckedPrefix: 'Comprobado',
       retryFeedBtn: 'Reintentar',
-      catalogScopeTemplate: '{total} en total ({llms} LLMs + {media} Multimodal y Decisión)',
+      catalogScopeTemplate: '({llms} LLMs, {media} Multimodal y Decisión)',
     },
     misc: {
       cacheHit: 'ACIERTO CACHÉ',

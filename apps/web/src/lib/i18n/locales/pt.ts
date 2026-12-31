@@ -955,7 +955,7 @@ export const pt: Messages = {
       showingOfflineNotice: 'Exibindo modelos offline/removidos',
       lastCheckedPrefix: 'Verificado',
       retryFeedBtn: 'Tentar novamente',
-      catalogScopeTemplate: '{total} no total ({llms} LLMs + {media} Multimodal e Decisão)',
+      catalogScopeTemplate: '({llms} LLMs, {media} Multimodal e Decisão)',
     },
     misc: {
       cacheHit: 'CACHE HIT',

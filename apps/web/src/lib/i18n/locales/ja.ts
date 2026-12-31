@@ -955,7 +955,7 @@ export const ja: Messages = {
       showingOfflineNotice: 'オフライン／除外モデルを表示中',
       lastCheckedPrefix: '最終確認',
       retryFeedBtn: '再試行',
-      catalogScopeTemplate: '合計{total}件（LLM {llms}件 + マルチモーダル＆意思決定 {media}件）',
+      catalogScopeTemplate: '（LLM {llms}件、マルチモーダル・意思決定 {media}件）',
     },
     misc: {
       cacheHit: 'CACHE HIT',

@@ -957,7 +957,7 @@ export const fa: Messages = {
       showingOfflineNotice: 'در حال نمایش مدل‌های آفلاین',
       lastCheckedPrefix: 'بررسی:',
       retryFeedBtn: 'تلاش مجدد',
-      catalogScopeTemplate: '{total} مدل کل ({llms} مدل زبانی + {media} چندرسانه‌ای و تصمیم‌گیری)',
+      catalogScopeTemplate: '({llms} مدل زبانی، {media} چندرسانه‌ای و تصمیم‌گیری)',
     },
     misc: {
       cacheHit: 'پاسخ از کش',

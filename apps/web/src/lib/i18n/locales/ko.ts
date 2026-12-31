@@ -955,7 +955,7 @@ export const ko: Messages = {
       showingOfflineNotice: '오프라인/제외 모델 표시 중',
       lastCheckedPrefix: '확인 시각',
       retryFeedBtn: '다시 시도',
-      catalogScopeTemplate: '총 {total}개 (LLM {llms}개 + 멀티모달 및 의사결정 {media}개)',
+      catalogScopeTemplate: '(LLM {llms}개, 멀티모달·의사결정 {media}개)',
     },
     misc: {
       cacheHit: 'CACHE HIT',

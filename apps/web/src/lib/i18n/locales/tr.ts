@@ -955,7 +955,7 @@ export const tr: Messages = {
       showingOfflineNotice: 'Çevrimdışı/kaldırılmış modeller gösteriliyor',
       lastCheckedPrefix: 'Kontrol',
       retryFeedBtn: 'Tekrar Dene',
-      catalogScopeTemplate: 'Toplam {total} ({llms} LLM + {media} Çok Modlu ve Karar)',
+      catalogScopeTemplate: '({llms} LLM, {media} Çok Modlu ve Karar)',
     },
     misc: {
       cacheHit: 'ÖNBELLEK İSABETİ',

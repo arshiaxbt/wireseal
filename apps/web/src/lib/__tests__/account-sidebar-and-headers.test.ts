@@ -11,6 +11,8 @@ import { GET as getLlmsTxt } from '@/app/llms.txt/route';
 import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
 import { GET as getPricingMd } from '@/app/pricing.md/route';
 import { GET as getOpenApi } from '@/app/openapi.json/route';
+import { MODEL_FAMILY_HUBS } from '@/app/free/family-catalog';
+import { MULTIMODAL_HUB_LIST } from '@/app/free/modality-hub';
 import { AppProviders } from '@/components/app-providers';
 import { AppShellFrame } from '@/components/app-shell-frame';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -175,5 +177,22 @@ describe('Account SSR noindex headers & localized error copy', () => {
     const layoutSrc = readFileSync(resolve(webRoot, 'src/app/layout.tsx'), 'utf8');
     expect(layoutSrc).not.toMatch(/composable v5\.0/i);
     expect(openApiText).not.toMatch(/composable v5\.0/i);
+  });
+
+  it('keeps /status scope breakdown non-redundant across all 12 locales and removes em-dashes from /free/* headlines', () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const scope = getServerMessages(locale).extras.modelsUi.catalogScopeTemplate;
+      expect(scope, locale).not.toContain('{total}');
+      expect(scope, locale).toContain('{llms}');
+      expect(scope, locale).toContain('{media}');
+    }
+    for (const hub of MODEL_FAMILY_HUBS) {
+      expect(hub.headline, hub.family).not.toContain('—');
+      expect(hub.headline, hub.family).toContain(':');
+    }
+    for (const hub of MULTIMODAL_HUB_LIST) {
+      expect(hub.headline, hub.slug).not.toContain('—');
+      expect(hub.headline, hub.slug).toContain(':');
+    }
   });
 });

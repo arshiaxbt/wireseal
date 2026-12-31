@@ -34,10 +34,10 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'gpt-6-api',
     shortTitle: 'Free GPT-6 API',
     familyLabel: 'OpenAI GPT-6',
-    title: 'Free GPT-6 API — Zero-Card Access & Failover',
+    title: 'Free GPT-6 API: Zero-Card Access & Failover',
     metaDescription:
       'Access GPT-6 Luna free with zero credit card via Wireseal: 1M context, :never-stop failover & Ed25519 receipts.',
-    headline: 'Free GPT-6 API — Verified Zero-Card Routes & Failover',
+    headline: 'Free GPT-6 API: Verified Zero-Card Routes & Failover',
     keywords: [
       'free GPT-6 API',
       'GPT-6 Luna free API',
@@ -69,7 +69,7 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     title: 'Free DeepSeek API: V4.1 Flash & V4 Pro (No Card)',
     metaDescription:
       'Call DeepSeek V4.1 Flash (1M ctx) & V4 Pro free without a credit card. OpenAI & Anthropic compatible, ZDR routing, 429 failover & 0% BYOK markup.',
-    headline: 'Free DeepSeek API — Multi-Pool ZDR & 1M-Context Routes',
+    headline: 'Free DeepSeek API: Multi-Pool ZDR & 1M-Context Routes',
     keywords: [
       'free DeepSeek API',
       'DeepSeek V4.1 Flash free API',
@@ -99,10 +99,10 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'qwen-api',
     shortTitle: 'Free Qwen API',
     familyLabel: 'Alibaba Qwen',
-    title: 'Free Qwen API — Qwen4 & Qwen3.8 Zero-Card',
+    title: 'Free Qwen API: Qwen4 & Qwen3.8 Zero-Card',
     metaDescription:
       'Call Qwen4 35B-A3B, Qwen3.8 27B and Qwen3 Embeddings with a free API key. Check compatible providers and enforce ZDR with a model suffix.',
-    headline: 'Free Qwen API — Fast ZDR & 1M-Context Zero-Card Pools',
+    headline: 'Free Qwen API: Fast ZDR & 1M-Context Zero-Card Pools',
     keywords: [
       'free Qwen API',
       'Qwen4 free API no credit card',
@@ -133,10 +133,10 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'gemini-api',
     shortTitle: 'Free Gemini API',
     familyLabel: 'Google Gemini',
-    title: 'Free Gemini API — 1M Context, TTS, STT & Decisions',
+    title: 'Free Gemini API: 1M Context, TTS, STT & Decisions',
     metaDescription:
       'Route Gemini Helium, 4 Hydrogen, 3.8 Flash, TTS/STT, Embeddings & Decision models via Wireseal with :never-stop failover & Ed25519 receipts.',
-    headline: 'Free Gemini API — OpenAI & Anthropic Compatible Zero-Card Access',
+    headline: 'Free Gemini API: OpenAI & Anthropic Compatible Zero-Card Access',
     keywords: [
       'free Gemini API',
       'Gemini 4 Hydrogen free API',
@@ -167,10 +167,10 @@ export const MODEL_FAMILY_HUBS: readonly ModelFamilyHub[] = [
     family: 'glm-api',
     shortTitle: 'Free GLM API',
     familyLabel: 'Z.ai GLM-5',
-    title: 'Free GLM-5 API — GLM-5.3 (753B MoE) & Flash Zero-Card',
+    title: 'Free GLM-5 API: GLM-5.3 (753B MoE) & Flash Zero-Card',
     metaDescription:
       'Compare free GLM-5.3 and GLM-5.3 Flash routes, enforce strict retention on Flash and configure Never-Stop failover with 0% BYOK markup.',
-    headline: 'Free GLM-5 API — 753B MoE & Flash Zero-Card Routes',
+    headline: 'Free GLM-5 API: 753B MoE & Flash Zero-Card Routes',
     keywords: [
       'free GLM API',
       'GLM-5.3 free API no credit card',

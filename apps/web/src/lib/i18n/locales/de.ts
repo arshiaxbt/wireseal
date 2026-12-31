@@ -955,7 +955,7 @@ export const de: Messages = {
       showingOfflineNotice: 'Offline-/entfernte Modelle werden angezeigt',
       lastCheckedPrefix: 'Geprüft',
       retryFeedBtn: 'Erneut versuchen',
-      catalogScopeTemplate: '{total} gesamt ({llms} LLMs + {media} Multimodal & Decision)',
+      catalogScopeTemplate: '({llms} LLMs, {media} Multimodal & Decision)',
     },
     misc: {
       cacheHit: 'CACHE-HIT',

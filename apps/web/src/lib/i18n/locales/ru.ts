@@ -955,7 +955,7 @@ export const ru: Messages = {
       showingOfflineNotice: 'Показаны офлайн/архивные модели',
       lastCheckedPrefix: 'Проверено',
       retryFeedBtn: 'Повторить',
-      catalogScopeTemplate: 'Всего {total} ({llms} LLM + {media} мультимодальных и решений)',
+      catalogScopeTemplate: '({llms} LLM, {media} мультимодальных и решений)',
     },
     misc: {
       cacheHit: 'CACHE HIT',

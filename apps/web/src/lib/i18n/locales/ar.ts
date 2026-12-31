@@ -950,7 +950,7 @@ export const ar: Messages = {
       showingOfflineNotice: 'يتم عرض النماذج غير المتصلة/المُستبعدة',
       lastCheckedPrefix: 'آخر فحص',
       retryFeedBtn: 'إعادة المحاولة',
-      catalogScopeTemplate: 'الإجمالي {total} ({llms} LLM + {media} وسائط متعددة وقرار)',
+      catalogScopeTemplate: '({llms} نموذجاً لغوياً، {media} للوسائط المتعددة والقرار)',
     },
     misc: {
       cacheHit: 'إصابة التخزين المؤقت',

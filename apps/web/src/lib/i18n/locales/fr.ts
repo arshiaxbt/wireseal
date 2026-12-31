@@ -955,7 +955,7 @@ export const fr: Messages = {
       showingOfflineNotice: 'Modèles hors ligne/retirés affichés',
       lastCheckedPrefix: 'Vérifié',
       retryFeedBtn: 'Réessayer',
-      catalogScopeTemplate: '{total} au total ({llms} LLM + {media} Multimodal & Décision)',
+      catalogScopeTemplate: '({llms} LLM, {media} Multimodal et Décision)',
     },
     misc: {
       cacheHit: 'CACHE HIT',

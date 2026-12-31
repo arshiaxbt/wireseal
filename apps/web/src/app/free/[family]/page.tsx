@@ -77,7 +77,7 @@ export async function generateMetadata({ params }: ModelFamilyPageProps): Promis
     title: hub.title,
     description: hub.metaDescription,
     canonicalPath: `/free/${hub.family}`,
-    ogImageAlt: `${hub.shortTitle} — Verified Zero-Card Routes on Wireseal`,
+    ogImageAlt: `${hub.shortTitle}: Verified Zero-Card Routes on Wireseal`,
     keywords: hub.keywords,
   });
 
@@ -90,7 +90,7 @@ export async function generateMetadata({ params }: ModelFamilyPageProps): Promis
           url: OG_IMAGE_URL,
           width: 1200,
           height: 630,
-          alt: `${hub.shortTitle} — Verified Zero-Card Routes on Wireseal`,
+          alt: `${hub.shortTitle}: Verified Zero-Card Routes on Wireseal`,
         },
       ],
     },
@@ -305,48 +305,64 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
             <p className={pageSubtitle}>{hub.metaDescription}</p>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            <Link
-              prefetch={false}
-              href={`/keys${modelQuery}`}
-              className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
-            >
-              <KeyRound className="size-3.5" aria-hidden="true" />
-              <span>Get Free Key</span>
-            </Link>
-            <Link
-              prefetch={false}
-              href={`/connect${modelQuery}`}
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>Connect</span>
-            </Link>
-            <Link
-              prefetch={false}
-              href={`/chat${modelQuery}`}
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>Try Chat</span>
-            </Link>
-            <Link
-              prefetch={false}
-              href="/models"
-              className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-foreground hover:border-border-strong hover:bg-surface"
-            >
-              <span>All Models</span>
-              <ArrowUpRight className="size-3.5" aria-hidden="true" />
-            </Link>
-            {hub.family === 'deepseek-api' && (
-              <a
-                href={WIRESEAL_GITHUB_URL}
-                target="_blank"
-                rel="noopener"
-                className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border px-3.5 text-xs font-medium text-muted-foreground hover:border-border-strong hover:bg-surface hover:text-foreground"
+          <div className="flex shrink-0 flex-col gap-2.5 sm:items-end">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                prefetch={false}
+                href={`/keys${modelQuery}`}
+                className="cta-glint instrument-press inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-95"
               >
-                <span>Star on GitHub</span>
-                <ArrowUpRight className="size-3.5" aria-hidden="true" />
-              </a>
-            )}
+                <KeyRound className="size-3.5" aria-hidden="true" />
+                <span>Get Free Key</span>
+              </Link>
+              <Link
+                prefetch={false}
+                href={`/connect${modelQuery}`}
+                className="instrument-press inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong px-3.5 text-xs font-medium text-foreground hover:bg-surface"
+              >
+                <span>Connect</span>
+              </Link>
+            </div>
+
+            <nav
+              aria-label="Additional actions"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground sm:justify-end"
+            >
+              <Link
+                prefetch={false}
+                href={`/chat${modelQuery}`}
+                className="transition-colors hover:text-foreground hover:underline underline-offset-4"
+              >
+                Try Chat
+              </Link>
+              <span aria-hidden="true" className="opacity-35">
+                ·
+              </span>
+              <Link
+                prefetch={false}
+                href="/models"
+                className="inline-flex items-center gap-0.5 transition-colors hover:text-foreground hover:underline underline-offset-4"
+              >
+                <span>All Models</span>
+                <ArrowUpRight className="size-3" aria-hidden="true" />
+              </Link>
+              {hub.family === 'deepseek-api' && (
+                <>
+                  <span aria-hidden="true" className="opacity-35">
+                    ·
+                  </span>
+                  <a
+                    href={WIRESEAL_GITHUB_URL}
+                    target="_blank"
+                    rel="noopener"
+                    className="inline-flex items-center gap-0.5 transition-colors hover:text-foreground hover:underline underline-offset-4"
+                  >
+                    <span>Star on GitHub</span>
+                    <ArrowUpRight className="size-3" aria-hidden="true" />
+                  </a>
+                </>
+              )}
+            </nav>
           </div>
         </div>
 
@@ -407,7 +423,7 @@ print(res.data["choices"][0]["message"]["content"], res.meta.receipt_id)`;
           <h2 id="family-models-heading" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {familyModels.length > 0
               ? `Live ${hub.familyLabel} Models (${familyModels.length})`
-              : `${hub.familyLabel} Models — Currently Offline (0/${staticFamilyModels.length} live)`}
+              : `${hub.familyLabel} Models: Currently Offline (0/${staticFamilyModels.length} live)`}
           </h2>
           <Link prefetch={false} href="/models" className="text-xs text-verified hover:underline">
             Open catalog →

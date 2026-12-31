@@ -295,18 +295,32 @@ export function StatusRegistry() {
         ]}
       />
       <p className={pageSubtitle}>
-        {formatMessage(t.status.subtitleTemplate, {
-          models: catalogCounts.totalCatalog,
-          llms: totalLlmDenominator,
-          providers: directory.providers.length,
-        })}{' '}
-        <span dir="ltr" className="font-mono text-[11px] text-secondary-foreground">
-          {formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
+        {(() => {
+          const rawSubtitle = formatMessage(t.status.subtitleTemplate, {
+            models: catalogCounts.totalCatalog,
+            llms: totalLlmDenominator,
+            providers: directory.providers.length,
+          }).trim();
+          const trailingPunctuation = rawSubtitle.endsWith('。')
+            ? '。'
+            : rawSubtitle.endsWith('.')
+              ? '.'
+              : '';
+          const baseSubtitle = trailingPunctuation ? rawSubtitle.slice(0, -1) : rawSubtitle;
+          const scopeBreakdown = formatMessage(t.extras.modelsUi.catalogScopeTemplate, {
             total: catalogCounts.totalCatalog,
             llms: totalLlmDenominator,
             media: MEDIA_MODELS.length,
-          })}
-        </span>
+          });
+          return (
+            <>
+              {baseSubtitle}
+              {trailingPunctuation === '。' ? '' : ' '}
+              <span className="tabular-nums text-secondary-foreground">{scopeBreakdown}</span>
+              {trailingPunctuation}
+            </>
+          );
+        })()}
       </p>
 
       {/* Keep status figures readable even before hydration. */}

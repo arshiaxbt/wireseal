@@ -4,7 +4,7 @@ Self-host the Wireseal AI Gateway in **one command with Docker / Node / Bun**, o
 
 > **Cost Framing (`0%` BYOK Markup vs. Infrastructure Hosting):**
 > - **AI Token Spend (`$0.00`):** Wireseal enforces **Zero-Operator-AI-Spend** and **`0%` BYOK markup** — you never fund operator upstream AI pools, and all inference uses caller-owned 1-Click OAuth / BYOK credentials or third-party zero-signup pools.
-> - **Hosting Infrastructure:** Cloud/VPS hosting costs depend on your workload and plan. Low-volume personal deployments can start on **Cloudflare Workers Free + Neon Free** (within daily request, 10ms CPU-time, KV-write, D1, and Neon compute-hour limits). Sustained production deployments, Cloudflare **Hyperdrive** (`NEON_HD`), or extended Worker CPU caps (`limits.cpu_ms`: `500ms` on Gateway, `1000ms` on Verifier and Web) require **Cloudflare Workers Paid** (`$5/mo` base) plus your chosen Neon or container host tier.
+> - **Hosting Infrastructure:** Cloud/VPS hosting costs depend on your workload and plan. Low-volume personal deployments can start on **Cloudflare Workers Free + Neon Free** (within daily request, 10ms CPU-time, KV-write, D1, and Neon compute-hour limits). Sustained production deployments, Cloudflare **Hyperdrive** (`NEON_HD`), or extended Worker CPU caps (`limits.cpu_ms`: `1000ms` on Gateway, Verifier, and Web) require **Cloudflare Workers Paid** (`$5/mo` base) plus your chosen Neon or container host tier.
 
 ---
 

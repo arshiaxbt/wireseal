@@ -892,11 +892,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(getModelById('recursive/flint-v1.1:free')?.routes).toHaveLength(3);
     expect(getModelById('scaledown/toolcall:free')?.routes).toHaveLength(3);
     expect(getModelById('particle-ai/particle-1:free')?.routes).toHaveLength(3);
-    expect(getModelById('liquid/lfm-3-1.7b:free')?.routes).toHaveLength(4);
-    expect(getModelById('liquid/lfm-3-1.7b:free')?.routes[3]).toMatchObject({
-      provider: 'llmtr',
-      upstreamModelId: 'liquid/lfm3-1.7b-free',
-    });
+    expect(getModelById('liquid/lfm-3-1.7b:free')?.routes).toHaveLength(3);
+    expect(getModelById('liquid/lfm-3-1.7b:free')?.routes.map((r) => r.provider)).toEqual([
+      'openrouter',
+      'kilo-gateway',
+      'waterfall',
+    ]);
     expect(getModelById('minimax/minimax-m3')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['modelscope', 'MiniMax/MiniMax-M3'],
       ['llm-kiwi', 'minimax-m3'],
@@ -1049,7 +1050,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listPublicModels({ provider: 'tokenharbor' })).toHaveLength(2);
     expect(listPublicModels({ provider: 'zro' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'waterfall' })).toHaveLength(12);
-    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(6);
+    expect(listPublicModels({ provider: 'llmtr' })).toHaveLength(5);
     expect(listPublicModels({ provider: 'gonka' })).toHaveLength(1);
     expect(listPublicModels({ provider: 'runcrate' })).toHaveLength(0);
     expect(listPublicModels({ provider: 'inpherio' })).toHaveLength(2);

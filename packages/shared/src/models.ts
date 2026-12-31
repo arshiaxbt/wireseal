@@ -2609,17 +2609,6 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           complianceGate: 'upstream-free-non-zdr',
           priority: 3,
         },
-        {
-          provider: 'llmtr',
-          upstreamModelId: 'liquid/lfm3-1.7b-free',
-          zeroKyc: false,
-          requiresUserCredential: true,
-          supportsLogprobs: false,
-          probeTrack: 'track-b-behavioral',
-          privacyPolicy: 'upstream-trains',
-          complianceGate: 'upstream-free-non-zdr',
-          priority: 4,
-        },
       ],
     },
   ];

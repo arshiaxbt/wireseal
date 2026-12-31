@@ -381,8 +381,9 @@ export const SECONDARY_MODEL_IDS: ReadonlySet<string> = new Set([
   'nvidia/nemotron-3.5-lightning:free',
   'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   'nvidia/nemotron-3.5-bolt-e4b',
-  // OpenAI — community pool variant
+  // OpenAI — community pool & smaller 20B variant (+2 more)
   'openai/gpt-6-luna',
+  'openai/gpt-oss-20b',
   // Z.ai — older GLM-4.x Flash variants superseded by GLM 5.3 (+2 more)
   'z-ai/glm-4.7-flash',
   'z-ai/glm-4.6v-flash',

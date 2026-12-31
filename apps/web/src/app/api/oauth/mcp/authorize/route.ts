@@ -5,6 +5,10 @@ import { headers } from 'next/headers';
 import { z } from 'zod';
 import { resolveCredentialActor } from '@/lib/credentials-store';
 import {
+  emailVerificationRequiredResponse,
+  requiresEmailVerification,
+} from '@/lib/email-verification-guard';
+import {
   buildVerifiedOAuthRedirectUrl,
   consumeMcpAuthorizeRequest,
   isMcpOAuthDemoFallbackAllowed,
@@ -72,6 +76,9 @@ export async function POST(request: Request) {
       },
       { status: 401, headers: { 'Cache-Control': 'no-store' } },
     );
+  }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
   }
 
   const MAX_AUTHORIZE_BODY_BYTES = 16 * 1024;

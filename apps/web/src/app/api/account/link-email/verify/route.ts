@@ -7,6 +7,7 @@ import { mutateForUser } from '@/lib/user-mutation';
 import { pendingEmailLinks } from '@/lib/link-email';
 import { getAuth, resolveBaseUrl } from '@/lib/auth';
 import { readRuntimeEnvVar } from '@/lib/credentials-store';
+import { syncVerifiedUserToLoops } from '@/lib/loops-contacts';
 
 interface ClearCookieAttributes {
   readonly domain?: string;
@@ -167,19 +168,22 @@ async function handleGet(request: Request) {
     userId?: unknown;
     email?: unknown;
     originalEmail?: unknown;
+    returnTo?: unknown;
   };
   const { userId, email, originalEmail } = payload;
+  const returnPath = payload.returnTo === '/account' ? '/account' : '/keys';
   if (
     typeof userId !== 'string' || !userId ||
     typeof email !== 'string' || !email ||
     typeof originalEmail !== 'string' || !originalEmail
   ) {
     // Outstanding pre-upgrade tokens have no account binding and cannot be trusted.
-    return redirect303(`${baseUrl}/keys?link_error=invalid_or_expired`);
+    return redirect303(`${baseUrl}${returnPath}?link_error=invalid_or_expired`);
   }
 
+  let updatedName: string | null = null;
   try {
-    const [result] = await mutateForUser<{ linked: boolean; taken: boolean }>(db, userId, sql`
+    const [result] = await mutateForUser<{ linked: boolean; taken: boolean; name: string | null }>(db, userId, sql`
       WITH claimed AS (
         DELETE FROM ${verification}
         WHERE id = ${row.id} AND identifier = ${identifier} AND value = ${row.value}
@@ -195,20 +199,30 @@ async function handleGet(request: Request) {
         UPDATE ${user} SET email = ${email}, email_verified = true, updated_at = statement_timestamp()
         WHERE id = ${userId} AND email = ${originalEmail}
           AND EXISTS (SELECT 1 FROM claimed) AND NOT EXISTS (SELECT 1 FROM taken)
-        RETURNING id
+        RETURNING id, name
       )
       SELECT EXISTS (SELECT 1 FROM changed) AS linked,
-             EXISTS (SELECT 1 FROM claimed) AND EXISTS (SELECT 1 FROM taken) AS taken
+             EXISTS (SELECT 1 FROM claimed) AND EXISTS (SELECT 1 FROM taken) AS taken,
+             (SELECT name FROM changed LIMIT 1) AS name
     `);
     if (!result?.linked) {
       const error = result?.taken ? 'email_already_in_use' : 'invalid_or_expired';
-      return redirect303(`${baseUrl}/keys?link_error=${error}`);
+      return redirect303(`${baseUrl}${returnPath}?link_error=${error}`);
     }
+    updatedName = typeof result.name === 'string' ? result.name : null;
   } catch (error) {
     // A competing account can also win the unique email constraint during the UPDATE.
     if ((error as { code?: string })?.code !== '23505') throw error;
-    return redirect303(`${baseUrl}/keys?link_error=email_already_in_use`);
+    return redirect303(`${baseUrl}${returnPath}?link_error=email_already_in_use`);
   }
+
+  // Raw SQL bypasses Better Auth databaseHooks.user.update.after — sync verified email to Loops explicitly.
+  const loopsApiKey = await readRuntimeEnvVar('LOOPS_API_KEY');
+  await syncVerifiedUserToLoops(loopsApiKey, {
+    email,
+    emailVerified: true,
+    name: updatedName,
+  });
 
   // Clear Better Auth's 5-min cookie cache so the next request reads the updated verified email immediately.
   let clearSessionDataCookie: string | undefined;
@@ -221,5 +235,5 @@ async function handleGet(request: Request) {
     console.warn('[wireseal-link-email] Failed to construct sessionData clear cookie:', err);
   }
 
-  return redirect303(`${baseUrl}/keys?linked=email`, clearSessionDataCookie);
+  return redirect303(`${baseUrl}${returnPath}?linked=email`, clearSessionDataCookie);
 }

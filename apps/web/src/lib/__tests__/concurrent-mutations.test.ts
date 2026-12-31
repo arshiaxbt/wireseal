@@ -265,12 +265,21 @@ describe('API key quotas', () => {
 });
 
 describe('OAuth identity ownership', () => {
-  it('keeps the OAuth login and omits the database error if auto-mint fails', async () => {
+  it('blocks anonymous OAuth signup without legacyRecovery and rejects unknown legacy accounts', async () => {
+    expect(await oauth()).toMatchObject({ ok: false, errorCode: 'auth_required' });
+    expect(await oauth({ legacyRecovery: true })).toMatchObject({
+      ok: false,
+      errorCode: 'legacy_account_not_found',
+    });
+    expect(createSession).not.toHaveBeenCalled();
+    expect(await store.db.select().from(account)).toHaveLength(0);
+  });
+
+  it('keeps the signed-in link and omits the database error if auto-mint fails', async () => {
     const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
     await store.pg.exec(`ALTER TABLE apikey ADD CONSTRAINT block_mint CHECK (false)`);
     try {
-      expect(await oauth()).toMatchObject({ ok: true, autoKeyMinted: false });
-      expect(createSession).toHaveBeenCalledOnce();
+      expect(await link()).toMatchObject({ ok: true, autoKeyMinted: false });
       expect(await store.db.select().from(apikey)).toHaveLength(0);
       expect(logError).toHaveBeenCalledWith(expect.stringContaining('Auto-mint first key failed'), 'Error');
     } finally {
@@ -289,25 +298,30 @@ describe('OAuth identity ownership', () => {
     expect(await store.db.select({ id: apikey.id }).from(apikey)).toHaveLength(1);
   });
 
-  it('serializes competing login callbacks and issues at most one default key for the persisted owner', async () => {
-    const results = await Promise.all([oauth(), oauth(), oauth()]);
-    expect(results.every((result) => result.ok)).toBe(true);
-    const links = await store.db.select().from(account);
-    expect(links).toHaveLength(1);
-    expect(await store.db.select().from(user)).toHaveLength(3);
-    expect(createSession).toHaveBeenCalledTimes(3);
-    for (const [id] of createSession.mock.calls) expect(id).toBe(links[0]?.userId);
-    expect(results.filter((r) => r.ok && r.autoKeyMinted)).toHaveLength(1);
-    expect(await store.db.select().from(apikey)).toHaveLength(1);
-    const logins = store.batches.filter((queries) => queries[1]?.includes('pg_advisory_xact_lock'));
-    expect(logins.length).toBeGreaterThanOrEqual(3);
-    for (const batch of logins) {
-      expect(batch[3]).toMatch(/INSERT INTO "user".*INSERT INTO "account".*INSERT INTO "user_provider_credentials"/s);
-    }
-    expectUserLocks(logins.length + 3);
+  it('recovers a pre-existing legacy account, skips auto-mint for synthetic emails, and flags email verification', async () => {
+    await store.db.insert(user).values({
+      id: 'usr_legacy',
+      email: 'or_legacy@oauth.wireseal.dev',
+      name: 'Legacy User',
+      emailVerified: false,
+    });
+    await store.db.insert(account).values({
+      id: 'acc_legacy',
+      userId: 'usr_legacy',
+      providerId: identity.providerId,
+      accountId: identity.accountId,
+    });
+    const results = await Promise.all([
+      oauth({ legacyRecovery: true }),
+      oauth({ legacyRecovery: true }),
+    ]);
+    expect(results.every((r) => r.ok && r.requiresEmailVerification && !r.autoKeyMinted)).toBe(true);
+    expect(await store.db.select().from(apikey)).toHaveLength(0);
+    expect(createSession).toHaveBeenCalledTimes(2);
+    for (const [id] of createSession.mock.calls) expect(id).toBe('usr_legacy');
   });
 
-  it('revalidates login ownership after choosing the user ID for encryption', async () => {
+  it('revalidates legacy login ownership after choosing the user ID for encryption', async () => {
     await store.db.insert(account).values({
       id: 'existing', userId, providerId: identity.providerId, accountId: identity.accountId,
     });
@@ -318,7 +332,7 @@ describe('OAuth identity ownership', () => {
       });
       return batch(queries);
     });
-    expect(await oauth()).toMatchObject({ ok: false, errorCode: 'session_failed' });
+    expect(await oauth({ legacyRecovery: true })).toMatchObject({ ok: false, errorCode: 'session_failed' });
     expect(createSession).not.toHaveBeenCalled();
     expect(await store.db.select().from(userProviderCredentials)).toHaveLength(0);
   });
@@ -333,12 +347,12 @@ describe('OAuth identity ownership', () => {
       id: 'conflict', userId: winner!.userId === userId ? 'other' : userId,
       providerId: identity.providerId, accountId: identity.accountId,
     });
-    expect(await oauth()).toMatchObject({ ok: false, errorCode: 'session_failed' });
+    expect(await oauth({ legacyRecovery: true })).toMatchObject({ ok: false, errorCode: 'session_failed' });
     expect(await link()).toMatchObject({ ok: false, errorCode: 'account_already_linked' });
     expect(createSession).not.toHaveBeenCalled();
   });
 
-  it.each(['error', 'missing', 'wrong owner'])('rejects an account insert with %s before starting a session', async (failure) => {
+  it.each(['error', 'missing', 'wrong owner'])('rejects an account insert with %s before saving credentials', async (failure) => {
     const logError = vi.spyOn(console, 'error').mockImplementation(() => {});
     const action = failure === 'error'
       ? "RAISE EXCEPTION 'unexpected account write failure';"
@@ -348,7 +362,11 @@ describe('OAuth identity ownership', () => {
       CREATE TRIGGER simulate BEFORE INSERT ON account FOR EACH ROW EXECUTE FUNCTION intercept();
     `);
     try {
-      expect(await oauth()).toMatchObject({ ok: false, errorCode: 'session_failed' });
+      const res = await link();
+      expect(res.ok).toBe(false);
+      expect(res.ok ? '' : res.errorCode).toBe(
+        failure === 'error' ? 'session_failed' : 'account_already_linked',
+      );
       expect(createSession).not.toHaveBeenCalled();
       expect(await store.db.select().from(userProviderCredentials)).toHaveLength(0);
       expect(await store.db.select().from(apikey)).toHaveLength(0);
@@ -359,16 +377,6 @@ describe('OAuth identity ownership', () => {
     } finally {
       await store.pg.exec('DROP TRIGGER simulate ON account; DROP FUNCTION intercept();');
     }
-  });
-
-  it.each([true, false])('uses an existing verified email only if the external identity is verified (%s)', async (emailVerified) => {
-    const result = await oauth({
-      resolveIdentity: async () => ({ ...identity, email: 'test@example.com', emailVerified }),
-    });
-    expect(result.ok).toBe(true);
-    const [owner] = await store.db.select().from(account);
-    expect(owner?.userId === userId).toBe(emailVerified);
-    expect(createSession).toHaveBeenCalledWith(owner?.userId, false, expect.anything());
   });
 });
 
@@ -463,7 +471,7 @@ describe('Account resource limits', () => {
     await store.db.insert(account).values({
       id: 'existing', userId, providerId: identity.providerId, accountId: identity.accountId,
     });
-    expect(await oauth()).toMatchObject({ ok: false, errorCode: 'credential_limit_reached' });
+    expect(await oauth({ legacyRecovery: true })).toMatchObject({ ok: false, errorCode: 'credential_limit_reached' });
     expect(createSession).not.toHaveBeenCalled();
     expect(purge).not.toHaveBeenCalled();
     expect(await store.db.select().from(apikey)).toHaveLength(0);

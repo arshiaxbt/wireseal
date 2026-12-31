@@ -207,6 +207,7 @@ export async function GET(request: Request) {
     complianceGate: null,
     expiresAt: refreshToken ? null : new Date(expiresAtMs),
     cookieUserId: verified.cookieUserId,
+    legacyRecovery: verified.legacyRecovery,
     currentActor,
     returnModel: verified.returnModel,
     returnTo: verified.returnTo,

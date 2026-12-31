@@ -84,9 +84,11 @@ import {
 import { formatChatSubtitle, formatMessage, type Locale } from '@/lib/i18n';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
+import { isSyntheticAccountEmail } from '@/lib/synthetic-email';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { cn, formatContextLength, truncateMiddle } from '@/lib/utils';
 import { useWireseal } from './app-providers';
+import { LegacyEmailGate } from './legacy-email-gate';
 import {
   clearChatTabSessionKey,
   readChatTabSessionKey,
@@ -1794,6 +1796,14 @@ export function ChatWorkspace() {
   ] as const;
 
   if (switchingAccount) return <div aria-busy="true" className="flex-1" />;
+
+  if (session?.user?.id && session.user.email && isSyntheticAccountEmail(session.user.email)) {
+    return (
+      <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-10">
+        <LegacyEmailGate returnTo="/account" />
+      </div>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">

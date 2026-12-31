@@ -22,8 +22,10 @@ import { useKeyPing } from '@/hooks/use-key-ping';
 import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { formatMessage } from '@/lib/i18n';
+import { getAccountCopy } from '@/lib/i18n/account-copy';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath } from '@/lib/i18n/routing';
+import { isSyntheticAccountEmail } from '@/lib/synthetic-email';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { isKeyCreationReply } from '@/lib/key-mint-reply';
 import { getLiveModelRoutes, toOfflineProviderSet } from '@/lib/live-availability';
@@ -115,6 +117,10 @@ function GetKeyModalDialog({
   const owner = session?.user?.id ?? null;
   const previousOwner = React.useRef(owner);
   const isSignedIn = Boolean(owner);
+  const needsEmailVerification = Boolean(
+    isSignedIn && session?.user?.email && isSyntheticAccountEmail(session.user.email),
+  );
+  const accountCopy = getAccountCopy(locale);
   const baseUrl = `${apiBaseUrl}/v1`;
   const hasTurnstileSiteKey = Boolean(
     (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
@@ -469,9 +475,9 @@ function GetKeyModalDialog({
           </button>
         </div>
 
-        {/* BLOCK 2: Primary CTA (1-Click OAuth or Create Key / Revealed Key) */}
+        {/* BLOCK 2: Primary CTA (Sign In, Verify Email, or Create Key / Revealed Key) */}
         <div className="space-y-3 border-y border-border py-4 text-xs">
-          <Accordion open={isSignedIn && !loadingKeys && !zdrBlockedOnModel}>
+          <Accordion open={isSignedIn && !needsEmailVerification && !loadingKeys && !zdrBlockedOnModel}>
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               {connectedModelRoutes.length > 0 ? (
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-verified">
@@ -492,7 +498,7 @@ function GetKeyModalDialog({
                 <span className="font-medium text-degraded">{copy.connectFreeRoutePrompt}</span>
               )}
 
-              {unlinkedServingOAuth[0] ? (
+              {isSignedIn && !needsEmailVerification && unlinkedServingOAuth[0] ? (
                 <a
                   href={unlinkedServingOAuth[0].startPath}
                   rel="nofollow"
@@ -522,7 +528,29 @@ function GetKeyModalDialog({
           </Accordion>
 
           <AnimatePresence initial={false} mode="wait">
-            {isSignedIn ? (
+            {isSignedIn && needsEmailVerification ? (
+              <motion.div
+                key="verify-email"
+                {...fadeMotion(reduceMotion)}
+                className="flex flex-col gap-2.5 rounded-xl border border-degraded/35 bg-degraded/10 px-3.5 py-3"
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-foreground">
+                    {accountCopy.verifyGateTitle}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    {accountCopy.verifyGateSubtitle}
+                  </p>
+                </div>
+                <Link
+                  href={localizePath('/account', locale)}
+                  onClick={onClose}
+                  className="inline-flex min-h-9 w-full items-center justify-center rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                >
+                  {accountCopy.navVerifyPending}
+                </Link>
+              </motion.div>
+            ) : isSignedIn ? (
               <motion.div key="account" {...fadeMotion(reduceMotion)} className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-foreground">{copy.apiKeyLabel}</span>
@@ -655,49 +683,23 @@ function GetKeyModalDialog({
                   )}
                 </motion.div>
               </motion.div>
-            ) : servingOAuthProviders.length > 0 && !zdrBlockedOnModel ? (
-              <motion.div key="oauth" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
-                {servingOAuthProviders.map((opt, idx) => (
-                  <a
-                    key={opt.provider}
-                    href={opt.startPath}
-                    rel="nofollow"
-                    className={
-                      idx === 0
-                        ? 'inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press'
-                        : 'inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-full border border-border-strong bg-surface px-4 py-1.5 text-center text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press'
-                    }
-                  >
-                    <Zap className="size-3.5 shrink-0" />
-                    <span className="break-words">{opt.label}</span>
-                  </a>
-                ))}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
-                  <span>{copy.oneClickExplanation}</span>
-                  <Link
-                    href={keysHref}
-                    onClick={onClose}
-                    className="shrink-0 font-medium text-foreground underline underline-offset-4 hover:opacity-85"
-                  >
-                    {copy.signInWithEmail}
-                  </Link>
-                </div>
-              </motion.div>
             ) : !zdrBlockedOnModel ? (
-              <motion.div key="byok" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
+              <motion.div key="signin" {...fadeMotion(reduceMotion)} className="flex flex-col gap-2">
                 <Link
-                  href={providerSetupHref}
+                  href={servingOAuthProviders.length > 0 ? keysHref : providerSetupHref}
                   rel="nofollow"
                   onClick={onClose}
-                  className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
+                  className="cta-glint inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-center text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
                 >
                   <KeyRound className="size-3.5 shrink-0" />
-                  <span className="break-words">
-                    {formatMessage(copy.addFreeProviderKeyCta, { provider: primaryProviderName })}
-                  </span>
+                  <span className="break-words">{accountCopy.signInTitle}</span>
                 </Link>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span>{formatMessage(copy.byokHint, { provider: primaryProviderName })}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] text-muted-foreground">
+                  <span>
+                    {servingOAuthProviders.length > 0
+                      ? accountCopy.authRequiredForOAuth
+                      : formatMessage(copy.byokHint, { provider: primaryProviderName })}
+                  </span>
                   <Link
                     href={keysHref}
                     onClick={onClose}

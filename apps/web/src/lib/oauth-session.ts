@@ -25,6 +25,7 @@ import {
   recordDemoKeyMint,
 } from './api-key-limits';
 import { getAuth } from './auth';
+import { isSyntheticAccountEmail } from './synthetic-email';
 import {
   DEMO_SESSION_COOKIE_NAME,
   getDemoKeysStore,
@@ -552,36 +553,40 @@ async function synthesizeScopedCollisionEmail(
   return `${prefix}_${hash}@oauth.wireseal.dev`;
 }
 
-// AES-GCM binds the credential to the user ID. This is only a prediction for
-// encryption. The write transaction rechecks it after taking both locks.
-async function predictLoginOwner(
-  databaseUrl: string, identity: ExternalOAuthIdentity, requestUrl: URL,
+// Look up an EXISTING legacy provider-linked account only. Never synthesizes or creates new users.
+async function findExistingLegacyOwner(
+  databaseUrl: string,
+  identity: ExternalOAuthIdentity,
 ) {
   const db = createNeonHttpDb(databaseUrl);
-  const authCtx = await (await getAuth(requestUrl)).$context;
-  const email = identity.email.toLowerCase();
-  const result = await db.execute<{ id: string; linked: boolean }>(sql`
-    WITH linked AS (
-      SELECT DISTINCT user_id FROM ${account}
-      WHERE provider_id = ${identity.providerId} AND account_id = ${identity.accountId} LIMIT 2
-    )
-    SELECT user_id AS id, true AS linked FROM linked
-    UNION ALL SELECT id, false FROM ${userTable}
-    WHERE email = ${email} AND email_verified AND ${identity.emailVerified}
-      AND NOT EXISTS (SELECT 1 FROM linked)
+  const result = await db.execute<{ id: string; email: string | null }>(sql`
+    SELECT DISTINCT u.id AS id, u.email AS email
+    FROM ${account} a
+    INNER JOIN ${userTable} u ON u.id = a.user_id
+    WHERE a.provider_id = ${identity.providerId} AND a.account_id = ${identity.accountId}
+    LIMIT 2
   `);
-  if (result.rows.length > 1) return null;
-  const owner = result.rows[0];
-  const userId = owner?.id ?? (authCtx.generateId({ model: 'user' }) || randomId('usr_'));
+  if (result.rows.length === 0) return { status: 'not_found' as const };
+  if (result.rows.length > 1) return { status: 'ambiguous' as const };
+  const owner = result.rows[0]!;
   return {
-    actor: { userId, isDemo: false },
+    status: 'found' as const,
+    actor: {
+      userId: owner.id,
+      isDemo: false,
+      email: owner.email ?? null,
+    },
+    needsEmailVerification: isSyntheticAccountEmail(owner.email),
     accountLink: {
-      newLinkId: owner?.linked ? null : authCtx.generateId({ model: 'account' }) || randomId('acc_'),
+      newLinkId: null,
       accountId: identity.accountId,
       scope: identity.scope,
       login: {
-        create: !owner, email, emailVerified: identity.emailVerified,
-        name: identity.name, image: identity.image,
+        create: false,
+        email: identity.email.toLowerCase(),
+        emailVerified: false,
+        name: identity.name,
+        image: identity.image,
         collisionEmail: await synthesizeScopedCollisionEmail(identity),
       },
     },
@@ -704,11 +709,14 @@ export interface CompleteOAuthLoginInput {
   readonly returnModel: string | null;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
+  readonly legacyRecovery?: boolean;
   readonly resolveIdentity: () => Promise<ExternalOAuthIdentity>;
 }
 
 export type CompleteOAuthLoginErrorCode =
   | 'auth_required'
+  | 'email_verification_required'
+  | 'legacy_account_not_found'
   | 'account_paused'
   | 'session_failed'
   | 'vault_unavailable'
@@ -721,6 +729,7 @@ export type CompleteOAuthLoginResult =
       readonly actor: CredentialActor;
       readonly setCookies: readonly string[];
       readonly autoKeyMinted: boolean;
+      readonly requiresEmailVerification?: boolean;
     }
   | {
       readonly ok: false;
@@ -746,7 +755,7 @@ export async function completeOAuthLoginAndProvision(
   const setCookies: string[] = [];
   let actor: CredentialActor;
   let accountLink: UpsertCredentialInput['accountLink'];
-  let loginIdentity: ExternalOAuthIdentity | undefined;
+  let needsEmailVerification = false;
 
   try {
     if (input.cookieUserId !== null) {
@@ -756,6 +765,9 @@ export async function completeOAuthLoginAndProvision(
       actor = input.currentActor;
       if (actor.isDemo && !demoAllowed) return oauthFailure('auth_required');
       if (!actor.isDemo) {
+        if (actor.email !== undefined && isSyntheticAccountEmail(actor.email)) {
+          return oauthFailure('email_verification_required');
+        }
         if ((await readAdminPausedUsers()).has(actor.userId)) {
           return oauthFailure('account_paused');
         }
@@ -770,13 +782,18 @@ export async function completeOAuthLoginAndProvision(
           scope: identity.scope,
         };
       }
+    } else if (!input.legacyRecovery) {
+      // Anonymous new-account creation via upstream provider OAuth is permanently disabled.
+      return oauthFailure('auth_required');
     } else if (databaseUrl) {
       const identity = await input.resolveIdentity();
       if (identity.providerId !== input.provider) return oauthFailure('session_failed');
-      loginIdentity = identity;
-      const prediction = await predictLoginOwner(databaseUrl, identity, input.requestUrl);
-      if (!prediction) return oauthFailure('session_failed');
-      ({ actor, accountLink } = prediction);
+      const existing = await findExistingLegacyOwner(databaseUrl, identity);
+      if (existing.status === 'not_found') return oauthFailure('legacy_account_not_found');
+      if (existing.status === 'ambiguous') return oauthFailure('session_failed');
+      actor = existing.actor;
+      accountLink = existing.accountLink;
+      needsEmailVerification = existing.needsEmailVerification;
     } else if (demoAllowed) {
       actor = { userId: 'demo-user-local', isDemo: true };
       setCookies.push(buildDemoSessionSetCookie(input.requestUrl));
@@ -788,7 +805,7 @@ export async function completeOAuthLoginAndProvision(
       return oauthFailure('account_paused');
     }
 
-    const save = () => upsertEncryptedCredential({
+    const saved = await upsertEncryptedCredential({
       actor,
       accountLink,
       provider: input.provider,
@@ -798,17 +815,6 @@ export async function completeOAuthLoginAndProvision(
       complianceGate: input.complianceGate,
       expiresAt: input.expiresAt ?? null,
     });
-    let saved = await save();
-    if (!saved.ok && saved.status === 409 && accountLink?.login?.create && loginIdentity && databaseUrl) {
-      // Another login may have provisioned the identity while we were encrypting.
-      const prediction = await predictLoginOwner(databaseUrl, loginIdentity, input.requestUrl);
-      if (!prediction || prediction.actor.userId === actor.userId) return oauthFailure('session_failed');
-      ({ actor, accountLink } = prediction);
-      if (!actor.isDemo && (await readAdminPausedUsers()).has(actor.userId)) {
-        return oauthFailure('account_paused');
-      }
-      saved = await save();
-    }
     if (!saved.ok) {
       if (saved.status === 409) {
         return oauthFailure(input.cookieUserId === null ? 'session_failed' : 'account_already_linked');
@@ -831,10 +837,11 @@ export async function completeOAuthLoginAndProvision(
 
   let autoKeyMinted = false;
   try {
-    // MCP consent resumes away from /keys and mints a scoped key on exchange.
-    const newPlaintextKey = input.returnTo
-      ? null
-      : await maybeAutoMintFirstApiKey(actor, databaseUrl, Boolean(input.zdrOnly));
+    // Do not auto-mint keys for unverified legacy accounts or MCP consent redirects.
+    const newPlaintextKey =
+      input.returnTo || needsEmailVerification
+        ? null
+        : await maybeAutoMintFirstApiKey(actor, databaseUrl, Boolean(input.zdrOnly));
     if (newPlaintextKey) {
       const sealedReveal = await sealNewKeyRevealCookie({
         userId: actor.userId,
@@ -859,5 +866,6 @@ export async function completeOAuthLoginAndProvision(
     actor,
     setCookies,
     autoKeyMinted,
+    ...(needsEmailVerification ? { requiresEmailVerification: true } : {}),
   };
 }

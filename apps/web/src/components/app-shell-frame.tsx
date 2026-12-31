@@ -21,16 +21,20 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  User,
 } from 'lucide-react';
 import { useWiresealCore, type ThemePreference } from './app-providers';
 import { WiresealLogo } from './wireseal-logo';
+import { useSession } from '@/lib/auth-client';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { getAccountCopy } from '@/lib/i18n/account-copy';
 import { useI18n } from '@/lib/i18n/context';
 import { localizePath, stripLocalePrefix } from '@/lib/i18n/routing';
+import { isSyntheticAccountEmail } from '@/lib/synthetic-email';
 import { trackFunnelEvent } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 
-const PRIVATE_REFERRER_RE = /^\/(?:keys|chat|admin|oauth)(?:\/|$)|^\/verify\/rcpt_/i;
+const PRIVATE_REFERRER_RE = /^\/(?:keys|chat|account|admin|oauth)(?:\/|$)|^\/verify\/rcpt_/i;
 
 function isPrivateReferrerPath(pathname: string): boolean {
   return PRIVATE_REFERRER_RE.test(stripLocalePrefix(pathname));
@@ -74,6 +78,8 @@ export function AppShellFrame({
 }) {
   const { githubRepoUrl, themePreference, cycleTheme, setPaletteOpen } = useWiresealCore();
   const { locale, setLocale, t } = useI18n();
+  const { data: authSession } = useSession();
+  const accountCopy = React.useMemo(() => getAccountCopy(locale), [locale]);
 
   const [langMenuOpen, setLangMenuOpen] = React.useState(false);
   const [mobileLangOpen, setMobileLangOpen] = React.useState(false);
@@ -283,7 +289,21 @@ export function AppShellFrame({
     basePath.startsWith('/status/') ||
     basePath === '/observatory' ||
     basePath.startsWith('/observatory/');
+  const isAccountActive = basePath === '/account' || basePath.startsWith('/account/');
   const isChatRoute = basePath === '/chat' || basePath.startsWith('/chat/');
+
+  const signedInUser = authSession?.user ?? null;
+  const accountNeedsEmail = Boolean(
+    signedInUser && isSyntheticAccountEmail(signedInUser.email),
+  );
+  const accountDisplayLabel = signedInUser
+    ? accountNeedsEmail
+      ? accountCopy.navVerifyPending
+      : signedInUser.name?.trim() || signedInUser.email || accountCopy.navAccount
+    : accountCopy.navSignIn;
+  const accountInitials = signedInUser
+    ? (signedInUser.name?.trim() || signedInUser.email || 'W').slice(0, 2).toUpperCase()
+    : null;
 
   const handleThemeClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -662,6 +682,73 @@ export function AppShellFrame({
               </span>
             )}
           </div>
+
+          {/* Account Entry (Fixed h-9 geometry for 0px hydration shift) */}
+          <div className="rail-item relative mt-1 flex items-center border-t border-border/70 pt-2">
+            {isAccountActive && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -start-[10px] top-4 bottom-2 w-[2.5px] rounded-e-full bg-verified"
+              />
+            )}
+            <Link
+              href={localizePath('/account', locale)}
+              prefetch={false}
+              data-nav-account="true"
+              aria-current={isAccountActive ? 'page' : undefined}
+              aria-label={accountDisplayLabel}
+              className={cn(
+                'relative flex h-9 w-full items-center gap-3 overflow-hidden rounded-xl px-[13px] text-[12.5px] font-medium instrument-press',
+                isAccountActive
+                  ? 'bg-surface font-semibold text-foreground'
+                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+              )}
+            >
+              <span className="relative inline-flex size-4 shrink-0 items-center justify-center">
+                {accountInitials ? (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex size-5 items-center justify-center rounded-full border border-border-strong bg-surface font-mono text-[9.5px] font-semibold text-foreground"
+                  >
+                    {accountInitials}
+                  </span>
+                ) : (
+                  <User className="size-4 shrink-0" aria-hidden="true" />
+                )}
+                {accountNeedsEmail && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-degraded ring-2 ring-rail"
+                  />
+                )}
+              </span>
+              <span
+                className={cn(
+                  'min-w-0 flex-1 truncate transition-opacity duration-150',
+                  sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                )}
+              >
+                {accountDisplayLabel}
+              </span>
+              {accountNeedsEmail && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full bg-degraded transition-opacity duration-150',
+                    sidebarExpanded ? 'opacity-100' : 'pointer-events-none opacity-0',
+                  )}
+                />
+              )}
+            </Link>
+            {!sidebarExpanded && (
+              <span
+                aria-hidden="true"
+                className="rail-tip absolute start-12 z-40 whitespace-nowrap rounded-lg border border-border-strong bg-tooltip px-2.5 py-1 text-[11px] font-medium text-foreground shadow-lg"
+              >
+                {accountDisplayLabel}
+              </span>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -706,6 +793,29 @@ export function AppShellFrame({
                 aria-label={t.nav.more}
                 className="ws-popover-in absolute end-0 top-full z-50 mt-1.5 w-48 overflow-hidden rounded-xl border border-border-strong bg-surface-solid p-1.5 shadow-2xl"
               >
+                <Link
+                  href={localizePath('/account', locale)}
+                  prefetch={false}
+                  role="menuitem"
+                  data-mobile-nav-account="true"
+                  onClick={() => setMobileMoreOpen(false)}
+                  className={cn(
+                    'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs transition-colors',
+                    isAccountActive
+                      ? 'bg-surface font-semibold text-verified'
+                      : 'text-foreground hover:bg-surface-hover',
+                  )}
+                >
+                  <User className="size-3.5 shrink-0 opacity-80" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate">{accountDisplayLabel}</span>
+                  {accountNeedsEmail && (
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 shrink-0 rounded-full bg-degraded"
+                    />
+                  )}
+                </Link>
+                <div className="my-1 border-t border-border/70" />
                 {moreItems.map((item) => {
                   const Icon = item.icon;
                   const active = basePath === item.href || basePath.startsWith(`${item.href}/`);

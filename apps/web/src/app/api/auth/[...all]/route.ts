@@ -73,14 +73,14 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       const controlsResult = await readAdminRuntimeControlsWithStatus();
       if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
         const msg =
-          'Email sign-in verification is temporarily unavailable. Please sign in with GitHub, Google, or X.';
+          'Email sign-in verification is temporarily unavailable. Please sign in with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json({ code: 'magic_link_controls_unavailable', error: msg, message: msg }, { status: 503 }),
         );
       }
       if (controlsResult.controls.magicLinkDisabled) {
         const msg =
-          'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.';
+          'Email sign-in is temporarily paused. Please sign in instantly with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json({ code: 'magic_link_disabled', error: msg, message: msg }, { status: 503 }),
         );
@@ -116,7 +116,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
               isDisposableEmailDomain(pendingEmail, controlsResult.controls.extraBlockedEmailDomains)
             ) {
               const msg =
-                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
+                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub or Google.';
               return withPrivateCacheHeaders(
                 NextResponse.json(
                   { code: 'disposable_email_blocked', error: msg, message: msg },
@@ -189,7 +189,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       const controlsResult = await readAdminRuntimeControlsWithStatus();
       if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
         const msg =
-          'Email sign-in is temporarily unavailable. Please sign in instantly with GitHub, Google, or X.';
+          'Email sign-in is temporarily unavailable. Please sign in instantly with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json(
             { code: 'magic_link_controls_unavailable', error: msg, message: msg },
@@ -200,7 +200,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       const controls = controlsResult.controls;
       if (controls.magicLinkDisabled) {
         const msg =
-          'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.';
+          'Email sign-in is temporarily paused. Please sign in instantly with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json(
             { code: 'magic_link_disabled', error: msg, message: msg },
@@ -212,7 +212,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       // Fast-reject known disposable/burner email domains BEFORE external Turnstile subrequest
       if (isDisposableEmailDomain(emailFromBody, controls.extraBlockedEmailDomains)) {
         const msg =
-          'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.';
+          'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json(
             { code: 'disposable_email_blocked', error: msg, message: msg },
@@ -243,7 +243,7 @@ async function handleAuthRequest(request: Request): Promise<Response> {
       if (!guard.ok) {
         const msg =
           guard.error ??
-          'Unable to send sign-in link right now. Please sign in with GitHub, Google, or X.';
+          'Unable to send sign-in link right now. Please sign in with GitHub or Google.';
         return withPrivateCacheHeaders(
           NextResponse.json(
             { code: guard.code ?? 'magic_link_blocked', error: msg, message: msg },

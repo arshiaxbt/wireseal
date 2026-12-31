@@ -9,6 +9,8 @@ import { createEmptyAccountQuotaSnapshot } from '@/lib/model-quota';
 import { invalidateAccountQuotas, resetAccountQuotasStoreForTests } from '@/hooks/use-account-quotas';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KeysConsole } from '@/components/keys-console';
+import { LegacyEmailGate } from '@/components/legacy-email-gate';
+import { SignInCard } from '@/components/sign-in-card';
 import { loadKeysUiStrings } from '@/components/keys-console-locales/server';
 import { EN_KEYS_UI as ui } from '@/components/keys-console-locales/en';
 import { componentProbe } from './component-probe';
@@ -36,7 +38,9 @@ vi.mock('@/components/app-providers', () => ({ useWireseal: () => state.context 
 vi.mock('@/lib/auth-client', () => ({
   authClient: { signIn: { magicLink: state.magic }, linkSocial: state.link },
   useSession: () => ({ data: state.session, isPending: false }),
+  signIn: { social: vi.fn() },
   signOut: state.signOut,
+  linkSocial: state.link,
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: vi.fn() }));
 
@@ -115,80 +119,42 @@ function submitQuick() {
   return form!.props.onSubmit!({ preventDefault() {} });
 }
 
-it('keeps social account linking and its error callback in the selected language', async () => {
+it('enforces the unskippable legacy email verification gate for synthetic accounts and keeps linking localized', async () => {
   const mock = vi.spyOn(i18n, 'useI18n').mockReturnValue({
     locale: 'ar', t: getServerMessages('ar'), dir: 'rtl', isRtl: true,
     setLocale() {}, syncRouteLocale() {}, syncNavigator() {},
   });
   fetcher.mockImplementation((url, init) => url === '/api/account/identities'
-    ? Promise.resolve(Response.json({ userId: 'a', githubLinked: false }))
+    ? Promise.resolve(Response.json({
+        userId: 'a',
+        email: 'or_legacy@oauth.wireseal.dev',
+        isSyntheticEmail: true,
+        emailVerified: false,
+        githubLinked: false,
+        googleLinked: false,
+        twitterLinked: false,
+        oauthProviders: ['openrouter'],
+      }))
     : respond(url, init));
+  const gateProbe = componentProbe(() => LegacyEmailGate({ returnTo: '/keys', isGithubOAuthConfigured: true, isGoogleOAuthConfigured: true }));
   try {
     await mount();
-    await act(async () => { probe.button(ui.linkGithubBtn)!.props.onClick!(); });
+    const gateEl = probe.all().find((el) => el.type === LegacyEmailGate);
+    expect(gateEl).toBeDefined();
+    expect(gateEl?.props.returnTo).toBe('/keys');
+    expect(probe.find('role', 'tablist')).toBeUndefined();
+    await gateProbe.render();
+    await act(async () => { gateProbe.find('data-gate-verify-github', 'true')!.props.onClick!(); });
     expect(state.link).toHaveBeenCalledWith({
       provider: 'github', callbackURL: '/ar/keys?linked=github', errorCallbackURL: '/ar/keys?link_error=github',
     });
   } finally {
+    await gateProbe.unmount();
     mock.mockRestore();
   }
 });
 
-describe('account linking responses', () => {
-  const email = 'link@example.test';
-  const event = { preventDefault() {} };
-  const draft = () => probe.find('placeholder', ui.linkEmailPlaceholder)!.props;
-  async function prepare(reply: () => Promise<Response>) {
-    const calls: RequestInit[] = [];
-    fetcher.mockImplementation((url, init) => {
-      if (url === '/api/account/identities') {
-        return Promise.resolve(Response.json({ userId: state.session?.user.id, githubLinked: false }));
-      }
-      if (url === '/api/account/link-email') {
-        calls.push(init!);
-        return reply();
-      }
-      return respond(url, init);
-    });
-    await mount();
-    await act(async () => { draft().onChange!({ target: { value: email.toUpperCase() } }); });
-    const submit = probe.all().find(el => el.props.onSubmit?.name === 'handleLinkEmailSubmit')!.props.onSubmit!;
-    return { calls, submit: () => submit(event) };
-  }
-
-  it.each([
-    ['empty', () => new Response(null, { status: 204 })],
-    ['declined', () => Response.json({ ok: false, email })],
-    ['wrong address', () => Response.json({ ok: true, sent: true, email: 'other@example.test' })],
-    ['not sent', () => Response.json({ ok: true, email })],
-    ['changed', () => Response.json({ error: 'email_changed' }, { status: 409 })],
-    ['unexpected type', () => Response.json({ ok: true, alreadyLinked: 'no', email })],
-    ['conflicting', () => Response.json({ ok: true, alreadyLinked: true, sent: true, email })],
-  ] as const)('does not confirm a %s response or discard the draft', async (_, reply) => {
-    const { submit } = await prepare(async () => reply());
-    await act(async () => { await submit(); });
-    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
-    expect(probe.find('children', ui.linkEmailAlreadyLinked)).toBeUndefined();
-    expect(probe.find('children', ui.linkErrorEmailInUse)).toBeUndefined();
-    expect(probe.find('role', 'alert')).toBeDefined();
-    expect(Boolean(draft().value)).toBe(true);
-  });
-
-  it.each([
-    [{ sent: true }, 'linkEmailSentNotice'],
-    [{ alreadyLinked: true }, 'linkEmailAlreadyLinked'],
-    [{ demo: true }, 'linkEmailPreview'],
-    [{ sent: true, previewUrl: 'local-preview' }, 'linkEmailPreview'],
-  ] as const)('submits once and shows the right result for %o', async (outcome, field) => {
-    const { calls, submit } = await prepare(async () => Response.json({ ok: true, email, ...outcome }));
-    await act(async () => { await Promise.all([submit(), submit()]); });
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.redirect).toBe('manual');
-    expect(probe.find('children', ui[field])).toBeDefined();
-    expect(ui[field]).toBeTruthy();
-    expect(probe.find('role', 'status')).toBeDefined();
-  });
-
+describe('legacy email gate validation', () => {
   it('keeps preview delivery distinct in all locales', async () => {
     for (const locale of SUPPORTED_LOCALES) {
       const copy = await loadKeysUiStrings(locale);
@@ -198,47 +164,26 @@ describe('account linking responses', () => {
     }
   });
 
-  it('identifies a genuine address conflict without clearing the input', async () => {
-    const { submit } = await prepare(async () => Response.json({ error: 'email_already_in_use' }, { status: 409 }));
-    await act(async () => { await submit(); });
-    expect(probe.find('children', ui.linkErrorEmailInUse)).toBeDefined();
-    expect(Boolean(draft().value)).toBe(true);
-  });
-
-  it('preserves edits made while waiting for the response', async () => {
-    const pending = Promise.withResolvers<Response>();
-    const { submit } = await prepare(() => pending.promise);
-    await act(async () => { void submit(); });
-    const replacement = 'replacement@example.test';
-    await act(async () => { draft().onChange!({ target: { value: replacement } }); });
-    await act(async () => pending.resolve(Response.json({ ok: true, email, sent: true })));
-    expect(draft().value === replacement).toBe(true);
-    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
-  });
-
-  it('cancels the old request and suppresses a late result on account change', async () => {
-    const pending = Promise.withResolvers<Response>();
-    const { calls, submit } = await prepare(() => pending.promise);
-    await act(async () => { void submit(); });
-    state.session = { user: { id: 'b' } };
-    await probe.render();
-    await act(async () => pending.resolve(Response.json({ ok: true, email, sent: true })));
-    expect(probe.find('children', ui.linkEmailSentNotice)).toBeUndefined();
-    expect(calls[0]?.signal?.aborted).toBe(true);
-    expect(Boolean(draft().value)).toBe(false);
-  });
-
-  it('ignores a late social error and suppresses same-turn duplicate redirects', async () => {
-    const pending = Promise.withResolvers<{ error: { message: string } }>();
-    state.link.mockReturnValueOnce(pending.promise);
-    await prepare(async () => new Response());
-    const link = probe.button(ui.linkGithubBtn)!.props.onClick!;
-    await act(async () => { link(); link(); });
-    state.session = { user: { id: 'b' } };
-    await probe.render();
-    await act(async () => pending.resolve({ error: { message: 'Previous operation' } }));
-    expect(probe.find('children', 'Previous operation')).toBeUndefined();
-    expect(state.link).toHaveBeenCalledTimes(1);
+  it('shows honest collision guidance when legacy gate email is already linked elsewhere', async () => {
+    fetcher.mockImplementation((url, init) => {
+      if (url === '/api/account/link-email') {
+        return Promise.resolve(Response.json({ error: 'email_already_in_use' }, { status: 409 }));
+      }
+      return respond(url, init);
+    });
+    const gateProbe = componentProbe(() => LegacyEmailGate({ returnTo: '/keys' }));
+    try {
+      await gateProbe.render();
+      await act(async () => {
+        gateProbe.find('type', 'email')!.props.onChange!({ target: { value: 'taken@example.test' } });
+      });
+      const form = gateProbe.all().find((el) => el.type === 'form')!;
+      await act(async () => { await form.props.onSubmit!({ preventDefault() {} }); });
+      expect(gateProbe.find('role', 'alert')).toBeDefined();
+      expect(gateProbe.find('type', 'email')?.props.value).toBe('taken@example.test');
+    } finally {
+      await gateProbe.unmount();
+    }
   });
 });
 
@@ -851,18 +796,25 @@ describe('First key and test request', () => {
     state.session = null;
     state.magic.mockResolvedValue({ error: null });
     await mount('zdr=1');
-    await act(async () => { probe.button('More sign-in options')!.props.onClick!(); });
-    await act(async () => { probe.find('type', 'email')!.props.onChange!({ target: { value: 'sample@example.test' } }); });
-    const form = () => probe.all().find(el => el.key === 'magic-link-form')!;
-    const event = { preventDefault() {} };
-    await act(async () => { await form().props.onSubmit!(event); });
-    expect(state.magic.mock.calls.length).toBe(0);
-    const callback = probe.all().find(el => typeof el.props.onToken === 'function')!.props.onToken;
-    await act(async () => { (callback as (answer: string) => void)(crypto.randomUUID()); });
-    const submit = form().props.onSubmit!;
-    await act(async () => { await Promise.all([submit(event), submit(event)]); });
-    expect(state.magic.mock.calls.length).toBe(1);
-    expect(String(state.magic.mock.calls[0]?.[0].callbackURL)).toContain('zdr=1');
+    const signInEl = probe.all().find((el) => el.type === SignInCard)!;
+    expect(String(signInEl.props.callbackURL)).toContain('zdr=1');
+    const cardProbe = componentProbe(() => SignInCard(signInEl.props as unknown as Parameters<typeof SignInCard>[0]));
+    try {
+      await cardProbe.render();
+      await act(async () => { cardProbe.find('type', 'email')!.props.onChange!({ target: { value: 'sample@example.test' } }); });
+      const form = () => cardProbe.all().find(el => el.type === 'form')!;
+      const event = { preventDefault() {} };
+      await act(async () => { await form().props.onSubmit!(event); });
+      expect(state.magic.mock.calls.length).toBe(0);
+      const callback = cardProbe.all().find(el => typeof el.props.onToken === 'function')!.props.onToken;
+      await act(async () => { (callback as (answer: string) => void)(crypto.randomUUID()); });
+      const submit = form().props.onSubmit!;
+      await act(async () => { await Promise.all([submit(event), submit(event)]); });
+      expect(state.magic.mock.calls.length).toBe(1);
+      expect(String(state.magic.mock.calls[0]?.[0].callbackURL)).toContain('zdr=1');
+    } finally {
+      await cardProbe.unmount();
+    }
   });
 
   it.each(['missing', 'blank', 'wrong scope', 'wrong label'])('rejects invalid mint replies (%s)', async mode => {
@@ -952,13 +904,27 @@ describe('First key and test request', () => {
     expect(probe.find('children', 'prior account')).toBeUndefined();
   });
 
-  it.each(['zdr=1', 'model=wireseal%2Fauto%3AZDR%3Afast', 'stored'])('preserves %s for provider signup', async (query) => {
+  it.each(['zdr=1', 'model=wireseal%2Fauto%3AZDR%3Afast', 'stored'])('hides anonymous provider OAuth by default and preserves %s + legacy_recovery inside recovery disclosure', async (query) => {
     state.session = null;
     state.context.zdrOnly = query === 'stored';
     await mount(query);
-    const links = probe.all().map((el) => String(el.props.href)).filter((href) => href.startsWith('/api/oauth/'));
-    expect(links.length).toBeGreaterThan(0);
-    for (const href of links) expect(new URL(href, window.location.href).searchParams.get('zdr')).toBe('1');
+    expect(probe.all().some((el) => String(el.props.href).startsWith('/api/oauth/'))).toBe(false);
+    const signInEl = probe.all().find((el) => el.type === SignInCard)!;
+    const cardProbe = componentProbe(() => SignInCard(signInEl.props as unknown as Parameters<typeof SignInCard>[0]));
+    try {
+      await cardProbe.render();
+      expect(cardProbe.all().some((el) => String(el.props.href).startsWith('/api/oauth/'))).toBe(false);
+      await act(async () => { cardProbe.find('data-legacy-recovery-toggle', 'true')!.props.onClick!(); });
+      const links = cardProbe.all().map((el) => String(el.props.href)).filter((href) => href.startsWith('/api/oauth/'));
+      expect(links.length).toBeGreaterThan(0);
+      for (const href of links) {
+        const params = new URL(href, window.location.href).searchParams;
+        expect(params.get('mode')).toBe('legacy_recovery');
+        expect(params.get('zdr')).toBe('1');
+      }
+    } finally {
+      await cardProbe.unmount();
+    }
   });
 
   it.each(['zdr=true', 'model=wireseal%2Fauto%3AZDR%3Afast', 'stored'])('defaults manual mints to %s on every creation', async (query) => {
@@ -1415,32 +1381,6 @@ describe('First key and test request', () => {
     const event = { preventDefault() {} };
     await act(async () => { await Promise.all([submit(event), submit(event)]); });
     expect(requests.map(({ action }) => action)).toEqual(['create']);
-  });
-
-  it('does not clear a newly active account when a previous tab sign-out resolves late', async () => {
-    const pending = Promise.withResolvers<{ error: null }>();
-    state.signOut.mockReturnValueOnce(pending.promise);
-    await mount();
-    await act(async () => { probe.button('Sign out')!.props.onClick!(); });
-    state.session = { user: { id: 'b' } };
-    await probe.render();
-    await submitKey();
-    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
-    await act(async () => pending.resolve({ error: null }));
-    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
-  });
-
-  it('coalesces repeated sign-out clicks and allows retry after an unconfirmed response', async () => {
-    state.signOut.mockResolvedValue({ error: { status: 503 } });
-    await mount();
-    const click = probe.button('Sign out')!.props.onClick!;
-    await act(async () => { click(); click(); });
-    expect(state.signOut).toHaveBeenCalledTimes(1);
-    expect(probe.find('role', 'alert')).toBeDefined();
-    await submitKey();
-    expect(probe.find('children', ui.createdKeyHeadline)).toBeDefined();
-    await act(async () => { probe.button('Sign out')!.props.onClick!(); });
-    expect(state.signOut).toHaveBeenCalledTimes(2);
   });
 
   it('does not repopulate the in-memory key from a previous session after sign-out', async () => {

@@ -16,6 +16,7 @@ import {
 } from '@wireseal/shared';
 import {
   account,
+  apikey,
   createNeonHttpDb,
   user,
   userProviderCredentials,
@@ -596,6 +597,32 @@ export interface StoredCredentialSummary {
 export interface CredentialActor {
   readonly userId: string;
   readonly isDemo: boolean;
+  readonly email?: string | null;
+  readonly emailVerified?: boolean;
+}
+
+/**
+ * Revokes every gateway KV cache entry for a deleted user (all API key hashes + credential vault).
+ */
+export async function revokeAllUserGatewayCaches(
+  db: NeonHttpDb,
+  userId: string,
+): Promise<void> {
+  if (!userId) return;
+  const kv = (await getCloudflareEnv())?.GATEWAY_KV;
+  if (!kv) return;
+  try {
+    const keyRows = await db
+      .select({ key: apikey.key })
+      .from(apikey)
+      .where(eq(apikey.userId, userId));
+    await Promise.all([
+      ...keyRows.map((row) => invalidateGatewayApiKey(kv, row.key, false)),
+      purgeUserCredentialCache(userId, String(Date.now() + 60_000)),
+    ]);
+  } catch {
+    // Best-effort KV purge before DB cascade delete.
+  }
 }
 
 export interface MaskedApiKeyRecord {
@@ -840,7 +867,16 @@ export async function resolveCredentialActor(
       if (pausedUsers.has(session.user.id)) {
         return null;
       }
-      return { userId: session.user.id, isDemo: false };
+      return {
+        userId: session.user.id,
+        isDemo: false,
+        ...(typeof session.user.email === 'string'
+          ? {
+              email: session.user.email,
+              emailVerified: Boolean(session.user.emailVerified),
+            }
+          : {}),
+      };
     }
   } catch {
     // Fall through cleanly

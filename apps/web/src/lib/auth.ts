@@ -1,61 +1,76 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { betterAuth } from 'better-auth';
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { magicLink } from 'better-auth/plugins/magic-link';
-import { createNeonHttpDb, schema } from '@wireseal/db';
+import { account as accountTable, createNeonHttpDb, schema, user as userTable } from '@wireseal/db';
 import { bytesToBase64Url, fetchBoundedText } from '@wireseal/shared';
+import { eq, sql } from 'drizzle-orm';
 import { readAdminRuntimeControlsWithStatus } from './admin-controls';
 import {
   deliverTransactionalEmail,
   hasConfiguredEmailTransport,
 } from './email-delivery';
 import { isDisposableEmailDomain } from './email-guard';
-import { getCloudflareExecutionContext, readRuntimeEnvVar } from './runtime-env';
+import { syncVerifiedUserToLoops } from './loops-contacts';
+import { readRuntimeEnvVar } from './runtime-env';
 import { getPublicAppUrl } from './utils';
 
-const LOOPS_CONTACTS_UPDATE_ENDPOINT = 'https://app.loops.so/api/v1/contacts/update';
-const LOOPS_CONTACT_SYNC_TIMEOUT_MS = 4_000;
+const OAUTH_EMAIL_LOOKUP_TIMEOUT_MS = 5_000;
 
-async function syncVerifiedUserToLoops(
-  loopsApiKey: string | undefined,
-  user: { readonly email?: string | null; readonly emailVerified?: boolean | null; readonly name?: string | null },
-): Promise<void> {
-  const apiKey = loopsApiKey?.trim();
-  const email = user.email?.trim().toLowerCase();
-  if (!apiKey || !email || !user.emailVerified) return;
-  if (isSyntheticOAuthEmail(email) || isDisposableEmailDomain(email)) return;
-
-  const task = (async () => {
-    try {
-      const payload: Record<string, unknown> = {
-        email,
-        userGroup: 'developers',
-        source: 'wireseal_signup',
-        // Omit subscribed so profile updates respect an existing opt-out.
-      };
-      if (user.name?.trim()) {
-        payload.firstName = user.name.trim().split(/\s+/)[0]?.slice(0, 80);
-      }
-      await fetchBoundedText(fetch, LOOPS_CONTACTS_UPDATE_ENDPOINT, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      }, { timeoutMs: LOOPS_CONTACT_SYNC_TIMEOUT_MS, maxBytes: 0 });
-    } catch {
-      // Never block or fail auth on optional CRM/audience sync.
-    }
-  })();
-
-  const execCtx = await getCloudflareExecutionContext().catch(() => null);
+async function fetchVerifiedProviderEmail(
+  providerId: string,
+  accessToken: string,
+): Promise<string | null> {
+  if (!accessToken.trim()) return null;
   try {
-    execCtx?.waitUntil(task);
+    if (providerId === 'google') {
+      const { response, rawResponseBody } = await fetchBoundedText(
+        fetch,
+        'https://www.googleapis.com/oauth2/v3/userinfo',
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${accessToken}` },
+        },
+        { timeoutMs: OAUTH_EMAIL_LOOKUP_TIMEOUT_MS, maxBytes: 16_384 },
+      );
+      if (!response.ok) return null;
+      const data = JSON.parse(rawResponseBody) as { email?: unknown; email_verified?: unknown };
+      if (data.email_verified !== true || typeof data.email !== 'string') return null;
+      return data.email.trim().toLowerCase() || null;
+    }
+
+    if (providerId === 'github') {
+      const { response, rawResponseBody } = await fetchBoundedText(
+        fetch,
+        'https://api.github.com/user/emails',
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'Wireseal-Auth',
+          },
+        },
+        { timeoutMs: OAUTH_EMAIL_LOOKUP_TIMEOUT_MS, maxBytes: 32_768 },
+      );
+      if (!response.ok) return null;
+      const list = JSON.parse(rawResponseBody) as Array<{
+        email?: unknown;
+        primary?: unknown;
+        verified?: unknown;
+      }>;
+      if (!Array.isArray(list)) return null;
+      const preferred =
+        list.find((e) => e.primary === true && e.verified === true && typeof e.email === 'string') ??
+        list.find((e) => e.verified === true && typeof e.email === 'string');
+      if (!preferred || typeof preferred.email !== 'string') return null;
+      return preferred.email.trim().toLowerCase() || null;
+    }
   } catch {
-    // The request may already have ended. The task handles its own errors.
+    return null;
   }
+  return null;
 }
 
 interface RuntimeAuthConfig {
@@ -287,6 +302,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         trustedProviders: ['github', 'google', 'twitter'],
         allowDifferentEmails: true,
         requireLocalEmailVerified: true,
+        updateUserInfoOnLink: true,
       },
     },
     session: {
@@ -299,9 +315,40 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         strategy: 'compact',
       },
     },
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        // Clear Better Auth's 5-min sessionData cookie cache after OAuth link callbacks so
+        // promoted verified emails appear immediately on the next getSession() read.
+        if (ctx.path === '/callback/google' || ctx.path === '/callback/github') {
+          const dataCookie = ctx.context.authCookies.sessionData;
+          ctx.setCookie(dataCookie.name, '', {
+            ...dataCookie.attributes,
+            maxAge: 0,
+          });
+        }
+      }),
+    },
     databaseHooks: {
       user: {
         create: {
+          before: async (newUser, ctx) => {
+            const path = typeof ctx?.path === 'string' ? ctx.path : '';
+            if (path === '/callback/twitter' || isSyntheticOAuthEmail(newUser.email)) {
+              throw new APIError('FORBIDDEN', {
+                code: 'x_signup_disabled',
+                message:
+                  'Sign in with GitHub, Google, or Email to create a new account. X can be linked afterward inside /account.',
+              });
+            }
+            if (isDisposableEmailDomain(newUser.email)) {
+              throw new APIError('FORBIDDEN', {
+                code: 'disposable_email_blocked',
+                message:
+                  'Disposable email addresses are not supported. Use a permanent email, GitHub, or Google account.',
+              });
+            }
+            return { data: newUser };
+          },
           after: async (user) => {
             await syncVerifiedUserToLoops(config.loopsApiKey, user);
           },
@@ -309,6 +356,97 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
         update: {
           after: async (user) => {
             await syncVerifiedUserToLoops(config.loopsApiKey, user);
+          },
+        },
+      },
+      account: {
+        create: {
+          after: async (createdAccount) => {
+            if (!db) return;
+            if (createdAccount.providerId !== 'google' && createdAccount.providerId !== 'github') {
+              return;
+            }
+            const existingRows = await db
+              .select({
+                id: userTable.id,
+                email: userTable.email,
+                name: userTable.name,
+              })
+              .from(userTable)
+              .where(eq(userTable.id, createdAccount.userId))
+              .limit(1);
+            const existingUser = existingRows[0];
+            if (!existingUser || !isSyntheticOAuthEmail(existingUser.email)) {
+              return;
+            }
+            const accessToken =
+              typeof createdAccount.accessToken === 'string' ? createdAccount.accessToken : '';
+            const verifiedEmail = await fetchVerifiedProviderEmail(
+              createdAccount.providerId,
+              accessToken,
+            );
+            if (
+              !verifiedEmail ||
+              isSyntheticOAuthEmail(verifiedEmail) ||
+              isDisposableEmailDomain(verifiedEmail)
+            ) {
+              await db
+                .delete(accountTable)
+                .where(eq(accountTable.id, createdAccount.id))
+                .catch(() => undefined);
+              throw new APIError('BAD_REQUEST', {
+                code: 'verified_email_required',
+                message:
+                  'This social account does not expose a verified permanent email. Use a verified Email magic link instead.',
+              });
+            }
+
+            let promoted = false;
+            try {
+              const res = await db.execute<{ promoted: boolean }>(sql`
+                WITH taken AS (
+                  SELECT 1 FROM ${userTable}
+                  WHERE email = ${verifiedEmail} AND id <> ${existingUser.id}
+                ), updated AS (
+                  UPDATE ${userTable}
+                  SET email = ${verifiedEmail}, email_verified = true, updated_at = statement_timestamp()
+                  WHERE id = ${existingUser.id}
+                    AND email = ${existingUser.email}
+                    AND NOT EXISTS (SELECT 1 FROM taken)
+                  RETURNING id
+                )
+                SELECT EXISTS (SELECT 1 FROM updated) AS promoted
+              `);
+              const row = (
+                Array.isArray(res) ? res[0] : (res as { rows?: Array<{ promoted?: boolean }> }).rows?.[0]
+              ) as { promoted?: boolean } | undefined;
+              promoted = Boolean(row?.promoted);
+            } catch (err) {
+              if ((err as { code?: string })?.code === '23505') {
+                promoted = false;
+              } else {
+                throw err;
+              }
+            }
+
+            if (!promoted) {
+              // Roll back the newly linked OAuth row so the account never stays half-linked on collision.
+              await db
+                .delete(accountTable)
+                .where(eq(accountTable.id, createdAccount.id))
+                .catch(() => undefined);
+              throw new APIError('CONFLICT', {
+                code: 'email_already_in_use',
+                message:
+                  'This email is already linked to another Wireseal account. Use a different email, or sign out and sign in to your existing account.',
+              });
+            }
+
+            await syncVerifiedUserToLoops(config.loopsApiKey, {
+              email: verifiedEmail,
+              emailVerified: true,
+              name: existingUser.name,
+            });
           },
         },
       },
@@ -323,20 +461,20 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
           if (controlsResult.status === 'error' || controlsResult.status === 'invalid') {
             throw new APIError('SERVICE_UNAVAILABLE', {
               message:
-                'Email sign-in is temporarily unavailable. Please sign in instantly with GitHub, Google, or X.',
+                'Email sign-in is temporarily unavailable. Please sign in instantly with GitHub or Google.',
             });
           }
           const controls = controlsResult.controls;
           if (controls.magicLinkDisabled) {
             throw new APIError('SERVICE_UNAVAILABLE', {
               message:
-                'Email sign-in is temporarily paused. Please sign in instantly with GitHub, Google, or X.',
+                'Email sign-in is temporarily paused. Please sign in instantly with GitHub or Google.',
             });
           }
           if (isDisposableEmailDomain(email, controls.extraBlockedEmailDomains)) {
             throw new APIError('FORBIDDEN', {
               message:
-                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.',
+                'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub or Google.',
             });
           }
           const emailConfig = {
@@ -349,7 +487,7 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             if (await isProdOrStagingRuntime()) {
               throw new APIError('SERVICE_UNAVAILABLE', {
                 message:
-                  'Email sign-in is temporarily unavailable. Please sign in with GitHub, Google, or X.',
+                  'Email sign-in is temporarily unavailable. Please sign in with GitHub or Google.',
               });
             }
             throw new APIError('SERVICE_UNAVAILABLE', {
@@ -384,12 +522,12 @@ function buildAuthInstance(config: RuntimeAuthConfig) {
             if (delivery.reason === 'quota_exceeded') {
               throw new APIError('TOO_MANY_REQUESTS', {
                 message:
-                  'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub, Google, or X instead.',
+                  'Email sign-in is temporarily at daily capacity. Please sign in instantly with GitHub or Google instead.',
               });
             }
             throw new APIError('SERVICE_UNAVAILABLE', {
               message:
-                'Could not deliver the sign-in email right now. Please sign in with GitHub, Google, or X or retry shortly.',
+                'Could not deliver the sign-in email right now. Please sign in with GitHub or Google or retry shortly.',
             });
           }
         },

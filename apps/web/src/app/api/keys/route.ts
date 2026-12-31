@@ -20,6 +20,10 @@ import {
   resolveCredentialActor,
   type MaskedApiKeyRecord,
 } from '@/lib/credentials-store';
+import {
+  emailVerificationRequiredResponse,
+  requiresEmailVerification,
+} from '@/lib/email-verification-guard';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { readPoolPreferences } from '@/lib/pool-preferences';
 import {
@@ -466,6 +470,9 @@ async function handlePost(request: Request) {
       { error: 'Authentication required.' },
       { status: 401, headers: await buildKeysUnauthorizedHeaders() },
     );
+  }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
   }
 
   // Freshly-authenticated, CSRF-protected first-key mint triggered explicitly by /keys console
@@ -1120,6 +1127,9 @@ async function handlePatch(request: Request) {
       { status: 401, headers: await buildKeysUnauthorizedHeaders() },
     );
   }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
+  }
 
   let body: unknown;
   try {
@@ -1426,6 +1436,9 @@ async function handleDelete(request: Request) {
       { error: 'Authentication required.' },
       { status: 401, headers: await buildKeysUnauthorizedHeaders() },
     );
+  }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
   }
 
   let body: unknown;

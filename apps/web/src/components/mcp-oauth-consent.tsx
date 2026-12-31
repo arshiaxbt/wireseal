@@ -5,7 +5,6 @@ import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
-  ArrowRight,
   Check,
   CheckCircle2,
   ExternalLink,
@@ -19,14 +18,16 @@ import {
 } from 'lucide-react';
 import { signIn, useSession } from '@/lib/auth-client';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
+import { getAccountCopy } from '@/lib/i18n/account-copy';
 import { useI18n } from '@/lib/i18n/context';
 import type { McpOAuthScope } from '@/lib/mcp-oauth';
 import { EASE_OUT, SPRING_CONTROL } from '@/lib/motion';
+import { isSyntheticAccountEmail } from '@/lib/synthetic-email';
 import { cn } from '@/lib/utils';
-import { BrandIcon } from './brand-icon';
 import { ClientIcon, type ClientIconKey } from './client-icons';
+import { LegacyEmailGate } from './legacy-email-gate';
 import { OpticalSilkCanvas } from './optical-silk-canvas';
-import { GoogleAuthIcon, XAuthIcon } from './social-auth-icons';
+import { GoogleAuthIcon } from './social-auth-icons';
 import { WiresealLogo } from './wireseal-logo';
 
 export interface McpConsentValidatedPayload {
@@ -139,10 +140,10 @@ export function McpOAuthConsent({
   connectedProviderCount,
   isGithubOAuthConfigured,
   isGoogleOAuthConfigured = false,
-  isTwitterOAuthConfigured = false,
   localDemoAllowed,
 }: McpOAuthConsentProps) {
   const { locale, setLocale, t } = useI18n();
+  const accountCopy = React.useMemo(() => getAccountCopy(locale), [locale]);
   const copy = React.useMemo<ConsentCopy>(() => {
     const c = t.extras.mcpConsent;
     return {
@@ -169,9 +170,7 @@ export function McpOAuthConsent({
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialIsDemo);
   const [zdrOnly, setZdrOnly] = React.useState(false);
-  const [authBusyProvider, setAuthBusyProvider] = React.useState<
-    'github' | 'google' | 'twitter' | null
-  >(null);
+  const [authBusyProvider, setAuthBusyProvider] = React.useState<'github' | 'google' | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
   const [submittingDecision, setSubmittingDecision] = React.useState<'approve' | 'deny' | null>(
     null,
@@ -184,38 +183,24 @@ export function McpOAuthConsent({
     sessionData?.user?.email ??
     initialUserEmail ??
     (demoSignedIn ? 'local-preview@wireseal.dev' : null);
-
-  const clientIcon = React.useMemo(() => detectClientIcon(requestData), [requestData]);
-  const encodedReturnTo = React.useMemo(
-    () => encodeURIComponent(currentAuthorizePath),
-    [currentAuthorizePath],
+  const needsEmailVerification = Boolean(
+    isAuthenticated &&
+      !demoSignedIn &&
+      !initialIsDemo &&
+      displayEmail &&
+      isSyntheticAccountEmail(displayEmail),
   );
 
-  const anySocialOAuthConfigured =
-    isGithubOAuthConfigured || isGoogleOAuthConfigured || isTwitterOAuthConfigured;
-  const showPrimaryOnOpenRouter = !anySocialOAuthConfigured;
+  const clientIcon = React.useMemo(() => detectClientIcon(requestData), [requestData]);
   const authBusy = authBusyProvider !== null;
 
-  async function handleSocialSignIn(provider: 'github' | 'google' | 'twitter') {
+  async function handleSocialSignIn(provider: 'github' | 'google') {
     setAuthError(null);
     const isConfigured =
-      provider === 'github'
-        ? isGithubOAuthConfigured
-        : provider === 'google'
-          ? isGoogleOAuthConfigured
-          : isTwitterOAuthConfigured;
+      provider === 'github' ? isGithubOAuthConfigured : isGoogleOAuthConfigured;
     const unavailableMsg =
-      provider === 'github'
-        ? copy.githubUnavailable
-        : provider === 'google'
-          ? copy.googleUnavailable
-          : copy.twitterUnavailable;
-    const failedMsg =
-      provider === 'github'
-        ? copy.githubFailed
-        : provider === 'google'
-          ? copy.googleFailed
-          : copy.twitterFailed;
+      provider === 'github' ? copy.githubUnavailable : copy.googleUnavailable;
+    const failedMsg = provider === 'github' ? copy.githubFailed : copy.googleFailed;
 
     if (!isConfigured) {
       setAuthError(unavailableMsg);
@@ -303,7 +288,9 @@ export function McpOAuthConsent({
         ? 'redirecting'
         : !isAuthenticated
           ? 'signin'
-          : 'consent';
+          : needsEmailVerification
+            ? 'verify-email'
+            : 'consent';
 
   return (
     <main
@@ -474,7 +461,7 @@ export function McpOAuthConsent({
                   </span>
                 </div>
 
-                {/* 1-Click Sign-In Stack */}
+                {/* Primary Real-Email Sign-In Stack (GitHub, Google, Email via /account) */}
                 <div className="space-y-2.5">
                   {isGithubOAuthConfigured && (
                     <button
@@ -492,87 +479,34 @@ export function McpOAuthConsent({
                     </button>
                   )}
 
-                  {(isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
-                    <div
+                  {isGoogleOAuthConfigured && (
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      aria-label={copy.continueWithGoogle}
+                      onClick={() => void handleSocialSignIn('google')}
                       className={cn(
-                        'grid gap-2.5',
-                        isGoogleOAuthConfigured && isTwitterOAuthConfigured
-                          ? 'grid-cols-2'
-                          : 'grid-cols-1',
+                        'inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-xs transition-colors disabled:opacity-50 instrument-press',
+                        !isGithubOAuthConfigured
+                          ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
+                          : 'border border-border-strong bg-transparent font-medium text-foreground hover:border-foreground/30 hover:bg-surface-hover',
                       )}
                     >
-                      {isGoogleOAuthConfigured && (
-                        <button
-                          type="button"
-                          disabled={authBusy}
-                          aria-label={copy.continueWithGoogle}
-                          onClick={() => void handleSocialSignIn('google')}
-                          className={cn(
-                            'inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-xs transition-colors disabled:opacity-50 instrument-press',
-                            !isGithubOAuthConfigured && !isTwitterOAuthConfigured
-                              ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
-                              : 'border border-border-strong bg-transparent font-medium text-foreground hover:border-foreground/30 hover:bg-surface-hover',
-                          )}
-                        >
-                          {authBusyProvider === 'google' ? (
-                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <GoogleAuthIcon className="size-4 shrink-0" />
-                          )}
-                          <span>
-                            {isTwitterOAuthConfigured ? 'Google' : copy.continueWithGoogle}
-                          </span>
-                        </button>
+                      {authBusyProvider === 'google' ? (
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <GoogleAuthIcon className="size-4 shrink-0" />
                       )}
-
-                      {isTwitterOAuthConfigured && (
-                        <button
-                          type="button"
-                          disabled={authBusy}
-                          aria-label={copy.continueWithTwitter}
-                          onClick={() => void handleSocialSignIn('twitter')}
-                          className={cn(
-                            'inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full px-4 text-xs transition-colors disabled:opacity-50 instrument-press',
-                            !isGithubOAuthConfigured && !isGoogleOAuthConfigured
-                              ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
-                              : 'border border-border-strong bg-transparent font-medium text-foreground hover:border-foreground/30 hover:bg-surface-hover',
-                          )}
-                        >
-                          {authBusyProvider === 'twitter' ? (
-                            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <XAuthIcon className="size-3.5 shrink-0" />
-                          )}
-                          <span>
-                            {isGoogleOAuthConfigured ? 'X' : copy.continueWithTwitter}
-                          </span>
-                        </button>
-                      )}
-                    </div>
+                      <span>{copy.continueWithGoogle}</span>
+                    </button>
                   )}
 
-                  <a
-                    href={`/api/oauth/openrouter/start?return_to=${encodedReturnTo}`}
-                    className={cn(
-                      'group flex h-10 w-full items-center justify-between gap-3 rounded-full px-4 text-xs font-medium transition-colors instrument-press',
-                      showPrimaryOnOpenRouter
-                        ? 'cta-glint bg-primary font-semibold text-primary-foreground hover:opacity-92'
-                        : 'border border-border-strong bg-transparent text-foreground hover:border-foreground/30 hover:bg-surface-hover',
-                    )}
+                  <Link
+                    href="/account"
+                    className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover instrument-press"
                   >
-                    <span className="inline-flex items-center gap-2.5">
-                      <BrandIcon
-                        brandKey="openrouter"
-                        size={15}
-                        className={showPrimaryOnOpenRouter ? undefined : 'text-verified'}
-                      />
-                      <span>{copy.continueWithOpenRouter}</span>
-                    </span>
-                    <ArrowRight
-                      className="size-3.5 opacity-70 rtl:-scale-x-100 motion-safe:transition-transform duration-150 motion-safe:group-hover:translate-x-0.5 motion-safe:rtl:group-hover:-translate-x-0.5"
-                      aria-hidden="true"
-                    />
-                  </a>
+                    <span>{accountCopy.orEmail}</span>
+                  </Link>
                 </div>
 
                 <AnimatePresence initial={false}>
@@ -628,6 +562,14 @@ export function McpOAuthConsent({
                   )}
                 </div>
               </div>
+            ) : needsEmailVerification ? (
+              /* Case 3.5: Authenticated Legacy Synthetic-Email Account — Must Verify Real Email First */
+              <LegacyEmailGate
+                returnTo="/account"
+                isGithubOAuthConfigured={isGithubOAuthConfigured}
+                isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+                className="border-0 bg-transparent p-0"
+              />
             ) : (
               /* Case 4: Valid Request + Authenticated User Consent Screen */
               <div className="space-y-5">

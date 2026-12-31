@@ -223,8 +223,7 @@ describe('Provider login', () => {
     ['wireseal/auto', '&zdr=1&client=unknown', true, null],
     ['wireseal/auto:fast', '', false, null],
     ['wireseal/auto-code:ZDR,wireseal/fast:redact', '&client=open-code', true, 'opencode'],
-  ] as const)('carries routing intent through signup and back to Keys for %s%s', async (model, query, strict, client) => {
-    getSession.mockResolvedValue(null);
+  ] as const)('carries routing intent through signed-in provider linking and back to Keys for %s%s', async (model, query, strict, client) => {
     const { state, cookie } = await beginFlow('', 'model=' + encodeURIComponent(model) + query);
     vi.stubGlobal('fetch', async () => Response.json({ key: crypto.randomUUID(), user_id: 8675 }));
     const response = await callback(new Request(`${origin}/api/oauth/openrouter/callback?state=${state}&code=ok`, {
@@ -238,6 +237,23 @@ describe('Provider login', () => {
     const [row] = await store.db.select({ metadata: apikey.metadata }).from(apikey);
     expect(Boolean(JSON.parse(row?.metadata ?? '{}').zdrOnly)).toBe(strict);
     expect(target.searchParams.get('zdr')).toBe(strict ? '1' : null);
+  });
+
+  it('blocks anonymous provider signup unless explicitly recovering an existing legacy account', async () => {
+    getSession.mockResolvedValue(null);
+    const blocked = await start(new Request(`${origin}/api/oauth/openrouter/start`));
+    expect(blocked.status).toBe(303);
+    const blockedLoc = new URL(blocked.headers.get('location')!);
+    expect(blockedLoc.pathname).toBe('/keys');
+    expect(blockedLoc.searchParams.get('oauth_error')).toBe('auth_required');
+
+    const { state, cookie } = await beginFlow('', 'mode=legacy_recovery');
+    vi.stubGlobal('fetch', async () => Response.json({ key: crypto.randomUUID(), user_id: 99999 }));
+    const missing = await callback(new Request(`${origin}/api/oauth/openrouter/callback?state=${state}&code=ok`, {
+      headers: { cookie },
+    }));
+    const missingLoc = new URL(missing.headers.get('location')!);
+    expect(missingLoc.searchParams.get('oauth_error')).toBe('legacy_account_not_found');
   });
 
   it('#23 keeps simultaneous PKCE flows independent and never clears an unrelated cookie', async () => {
@@ -261,8 +277,7 @@ describe('Provider login', () => {
     expect(excess.status).toBe(429);
   });
 
-  it('#24 resumes a large consent request after login through a short single-use handle', async () => {
-    getSession.mockResolvedValue(null);
+  it('#24 resumes a large consent request after provider linking through a short single-use handle', async () => {
     const params = await authorizeParams(`https://client.example/${'a'.repeat(570)}`);
     const path = `/oauth/authorize?${new URLSearchParams(params)}`;
     expect(path.length).toBeGreaterThan(2048);
@@ -299,18 +314,19 @@ describe('Provider login', () => {
       requestUrl: new URL('/api/oauth/openrouter/callback', origin), requestHeaders: new Headers(),
       provider: 'openrouter', credentialType: 'oauth-openrouter', upstreamSecret: crypto.randomUUID(),
       complianceGate: null, returnModel: null, cookieUserId: null, currentActor: null,
+      legacyRecovery: true,
       resolveIdentity: async () => { throw new TypeError('example identity lookup failure'); },
     });
-    expect(result).toMatchObject({ ok: false, error: 'session_failed' });
+    expect(result).toMatchObject({ ok: false, errorCode: 'session_failed' });
     expect(log).toHaveBeenCalledWith(expect.stringContaining('Failed to provision'), 'TypeError');
   });
 
-  it('#5 rolls back the user and account on vault failure and allows a later signed-in link', async () => {
-    const login = (link: boolean) => completeOAuthLoginAndProvision({
+  it('#5 rolls back the account link on vault failure and allows a later signed-in retry', async () => {
+    const login = () => completeOAuthLoginAndProvision({
       requestUrl: new URL('/api/oauth/openrouter/callback', origin), requestHeaders: new Headers(),
       provider: 'openrouter', credentialType: 'oauth-openrouter', upstreamSecret: 'test-key',
-      complianceGate: null, returnModel: null, cookieUserId: link ? actor.userId : null,
-      currentActor: link ? actor : null,
+      complianceGate: null, returnModel: null, cookieUserId: actor.userId,
+      currentActor: actor,
       resolveIdentity: async () => ({
         providerId: 'openrouter', accountId: 'external', email: 'ext@example.test',
         emailVerified: false, name: 'External', image: null, scope: null,
@@ -324,14 +340,14 @@ describe('Provider login', () => {
         FOR EACH ROW EXECUTE FUNCTION fail_save();
     `);
     try {
-      expect((await login(false)).ok).toBe(false);
+      expect((await login()).ok).toBe(false);
       expect(await store.db.select().from(user)).toHaveLength(1);
       expect(await store.db.select().from(account)).toHaveLength(0);
       expect(createSession).not.toHaveBeenCalled();
     } finally {
       await store.pg.exec('DROP TRIGGER fail_save ON user_provider_credentials; DROP FUNCTION fail_save();');
     }
-    expect((await login(true)).ok).toBe(true);
+    expect((await login()).ok).toBe(true);
     expect(await store.db.select().from(account)).toMatchObject([{ userId: actor.userId }]);
   });
 });

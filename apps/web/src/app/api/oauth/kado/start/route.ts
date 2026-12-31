@@ -9,6 +9,7 @@ import {
 import {
   buildPkceSetCookieHeader,
   generatePkceMaterial,
+  guardProviderOAuthStart,
   redirectToKeys,
   prepareOAuthStart,
   sanitizeReturnModel,
@@ -39,9 +40,14 @@ export async function GET(request: Request) {
     isLocalDemoAllowed(request.headers, requestUrl),
   ]);
 
-  if (!actor && !databaseUrl && !demoAllowed) {
-    return redirectToKeys(canonicalUrl, { oauth_error: 'session_failed', provider: 'kado' });
-  }
+  const guard = guardProviderOAuthStart({
+    canonicalUrl,
+    provider: 'kado',
+    actor,
+    databaseUrl,
+    demoAllowed,
+  });
+  if (!guard.ok) return guard.response;
 
   const isDemo = actor ? actor.isDemo : demoAllowed;
   const returnModel = sanitizeReturnModel(requestUrl.searchParams.get('model'));
@@ -61,6 +67,7 @@ export async function GET(request: Request) {
     returnClient: requestUrl.searchParams.get('client'),
     returnTo,
     zdrOnly,
+    legacyRecovery: guard.legacyRecovery,
   });
 
   if (!sealedCookie) {

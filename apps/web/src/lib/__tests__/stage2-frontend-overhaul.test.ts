@@ -70,10 +70,11 @@ describe('Stage 2 frontend overhaul', () => {
 
     expect(wrap('/developers')).toMatch(/rel="noopener"[^>]*data-footer-github="true"/);
     expect(wrap('/keys')).toMatch(/rel="noopener noreferrer"[^>]*data-footer-github="true"/);
+    expect(wrap('/account')).toMatch(/rel="noopener noreferrer"[^>]*data-footer-github="true"/);
     expect(wrap('/admin')).toMatch(/rel="noopener noreferrer"[^>]*data-footer-github="true"/);
     expect(wrap('/verify/rcpt_demo12345678')).toMatch(/rel="noopener noreferrer"[^>]*data-footer-github="true"/);
     const shellSrc = readFileSync(resolve(WEB_ROOT, 'src/components/app-shell-frame.tsx'), 'utf8');
-    expect(shellSrc).toContain('/^\\/(?:keys|chat|admin|oauth)(?:\\/|$)|^\\/verify\\/rcpt_/i');
+    expect(shellSrc).toContain('/^\\/(?:keys|chat|account|admin|oauth)(?:\\/|$)|^\\/verify\\/rcpt_/i');
   });
 
   it('renders Route Replay and all 3 interactive Kyoto Lab demos cleanly', () => {

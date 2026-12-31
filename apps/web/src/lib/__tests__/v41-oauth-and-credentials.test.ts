@@ -117,7 +117,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
   it('completes BazaarLink PKCE start & callback end-to-end', async () => {
     const startRes = await bazaarlinkStart(
       new Request('http://localhost:3000/api/oauth/bazaarlink/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(startRes.status).toBe(303);
@@ -144,7 +144,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cbRes = await bazaarlinkCallback(
       new Request(
         `http://localhost:3000/api/oauth/bazaarlink/callback?code=bl_code_123&state=${encodeURIComponent(state)}`,
-        { headers: { host: 'localhost:3000', cookie: pkceCookie } },
+        { headers: { host: 'localhost:3000', cookie: pkceCookie, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cbRes.status).toBe(303);
@@ -161,7 +161,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
   it('completes OrcaRouter PKCE start & callback with scope=api and 90-day expiresAt', async () => {
     const startRes = await orcarouterStart(
       new Request('http://localhost:3000/api/oauth/orcarouter/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(startRes.status).toBe(303);
@@ -186,7 +186,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cbRes = await orcarouterCallback(
       new Request(
         `http://localhost:3000/api/oauth/orcarouter/callback?code=orca_code_1&state=${encodeURIComponent(state)}`,
-        { headers: { host: 'localhost:3000', cookie: pkceCookie } },
+        { headers: { host: 'localhost:3000', cookie: pkceCookie, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cbRes.status).toBe(303);
@@ -206,7 +206,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
   it('completes Kilo OAuth 2.1 CIMD flow, validates iss, and extracts issued_tokens inference JWT', async () => {
     const startRes = await kiloStart(
       new Request('http://localhost:3000/api/oauth/kilo/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(startRes.status).toBe(303);
@@ -264,7 +264,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cbRes = await kiloCallback(
       new Request(
         `http://localhost:3000/api/oauth/kilo/callback?code=k1&state=${encodeURIComponent(state)}&iss=${encodeURIComponent('https://uts.kiloapps.io')}`,
-        { headers: { host: 'localhost:3000', cookie: pkceCookie } },
+        { headers: { host: 'localhost:3000', cookie: pkceCookie, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cbRes.status).toBe(303);
@@ -280,7 +280,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
   it('redirects cleanly on env-gated Cloudflare & Kado OAuth when client IDs are unset, and works when set', async () => {
     const cfUnset = await cloudflareStart(
       new Request('http://localhost:3000/api/oauth/cloudflare/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(cfUnset.status).toBe(303);
@@ -290,7 +290,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
 
     const kadoUnset = await kadoStart(
       new Request('http://localhost:3000/api/oauth/kado/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(kadoUnset.status).toBe(303);
@@ -304,7 +304,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
 
     const cfStartRes = await cloudflareStart(
       new Request('http://localhost:3000/api/oauth/cloudflare/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(cfStartRes.status).toBe(303);
@@ -347,7 +347,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cfCbRes = await cloudflareCallback(
       new Request(
         `http://localhost:3000/api/oauth/cloudflare/callback?code=cf_code_1&state=${encodeURIComponent(cfState)}`,
-        { headers: { host: 'localhost:3000', cookie: cfCookie } },
+        { headers: { host: 'localhost:3000', cookie: cfCookie, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cfCbRes.status).toBe(303);
@@ -357,7 +357,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
 
     const kadoStartRes = await kadoStart(
       new Request('http://localhost:3000/api/oauth/kado/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     expect(kadoStartRes.status).toBe(303);
@@ -386,7 +386,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const kadoCbRes = await kadoCallback(
       new Request(
         `http://localhost:3000/api/oauth/kado/callback?code=kado_code_1&state=${encodeURIComponent(kadoState)}`,
-        { headers: { host: 'localhost:3000', cookie: kadoCookie } },
+        { headers: { host: 'localhost:3000', cookie: kadoCookie, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(kadoCbRes.status).toBe(303);
@@ -567,7 +567,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     // 1) Cloudflare OAuth without ?account_id MUST fail closed on 2 accounts (never auto-pick accounts[0])
     const startNoAcct = await cloudflareStart(
       new Request('http://localhost:3000/api/oauth/cloudflare/start', {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     const stateNoAcct = new URL(startNoAcct.headers.get('location')!).searchParams.get('state')!;
@@ -606,7 +606,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cbBlocked = await cloudflareCallback(
       new Request(
         `http://localhost:3000/api/oauth/cloudflare/callback?code=cf_code_multi&state=${encodeURIComponent(stateNoAcct)}`,
-        { headers: { host: 'localhost:3000', cookie: cookieNoAcct } },
+        { headers: { host: 'localhost:3000', cookie: cookieNoAcct, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cbBlocked.status).toBe(303);
@@ -617,7 +617,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     // 2) Cloudflare OAuth WITH explicit ?account_id=<freeAccountId> succeeds and binds ONLY the chosen account
     const startWithAcct = await cloudflareStart(
       new Request(`http://localhost:3000/api/oauth/cloudflare/start?account_id=${acctFree}`, {
-        headers: { host: 'localhost:3000' },
+        headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
       }),
     );
     const stateWithAcct = new URL(startWithAcct.headers.get('location')!).searchParams.get('state')!;
@@ -626,7 +626,7 @@ describe('V4.1 Universal 1-Click OAuth, StoredOAuthEnvelope & Credentials API', 
     const cbAllowed = await cloudflareCallback(
       new Request(
         `http://localhost:3000/api/oauth/cloudflare/callback?code=cf_code_ok&state=${encodeURIComponent(stateWithAcct)}`,
-        { headers: { host: 'localhost:3000', cookie: cookieWithAcct } },
+        { headers: { host: 'localhost:3000', cookie: cookieWithAcct, 'x-wireseal-demo-session': '1' } },
       ),
     );
     expect(cbAllowed.status).toBe(303);

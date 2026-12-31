@@ -220,6 +220,7 @@ export async function GET(request: Request) {
     // Keep DB row non-expiring when refreshToken exists so Gateway performs rotating auto-refresh
     expiresAt: refreshToken ? null : new Date(expiresAtMs),
     cookieUserId: verified.cookieUserId,
+    legacyRecovery: verified.legacyRecovery,
     currentActor,
     returnModel: verified.returnModel,
     returnTo: verified.returnTo,

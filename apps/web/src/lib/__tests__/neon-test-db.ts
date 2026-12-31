@@ -6,8 +6,8 @@ import { drizzle, type NeonHttpClient } from 'drizzle-orm/neon-http';
 import { getTableConfig, PgDialect } from 'drizzle-orm/pg-core';
 
 const tables = [
-  schema.user, schema.account, schema.verification, schema.apikey, schema.userProviderCredentials,
-  schema.userRoutingPresets, schema.userObservabilityConfigs,
+  schema.user, schema.account, schema.verification, schema.apikey,
+  schema.userProviderCredentials, schema.userRoutingPresets, schema.userObservabilityConfigs,
 ].map(getTableConfig);
 
 // Use the actual Drizzle columns and defaults, including the intentionally
@@ -21,7 +21,7 @@ const ddl = tables.map(({ name, columns }) => {
     return [
       `"${col.name}"`, col.getSQLType(), col.primary ? 'PRIMARY KEY' : '',
       col.notNull ? 'NOT NULL' : '', col.isUnique ? 'UNIQUE' : '', defaultSql,
-      col.name === 'user_id' ? 'REFERENCES "user"(id)' : '',
+      col.name === 'user_id' ? 'REFERENCES "user"(id) ON DELETE CASCADE' : '',
     ].join(' ');
   });
   return `CREATE TABLE "${name}" (${fields.join(', ')});`;
@@ -67,7 +67,7 @@ export async function createTestNeon() {
     db, pg, batches,
     async reset() {
       batches.length = 0;
-      await pg.exec(`TRUNCATE ${tables.map(({ name }) => `"${name}"`).join(', ')}`);
+      await pg.exec(`TRUNCATE ${tables.map(({ name }) => `"${name}"`).join(', ')} CASCADE`);
     },
   };
 }

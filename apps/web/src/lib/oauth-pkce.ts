@@ -15,7 +15,8 @@ import {
 } from '@wireseal/shared';
 import { parseConnectClient, type ConnectTarget } from './connect-target';
 import { MAX_MCP_RETURN_BYTES, saveMcpAuthorizeRequest } from './mcp-oauth';
-import { getVaultMasterKey } from './credentials-store';
+import { getVaultMasterKey, type CredentialActor } from './credentials-store';
+import { requiresEmailVerification } from './email-verification-guard';
 
 export const OAUTH_PKCE_PROVIDERS = [
   'openrouter',
@@ -50,6 +51,7 @@ interface SealedPkceCookiePayload {
   readonly returnClient?: ConnectTarget;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
+  readonly legacyRecovery?: boolean;
   readonly cloudflareAccountId?: string | null;
   readonly exp: number;
 }
@@ -220,6 +222,7 @@ export async function sealPkceStateCookie(input: {
   readonly returnClient?: string | null;
   readonly returnTo?: string | null;
   readonly zdrOnly?: boolean;
+  readonly legacyRecovery?: boolean;
   readonly cloudflareAccountId?: string | null;
 }): Promise<string | null> {
   const masterKey = await getVaultMasterKey(input.isDemo);
@@ -239,6 +242,7 @@ export async function sealPkceStateCookie(input: {
     ...(returnClient ? { returnClient } : {}),
     ...(safeReturnTo ? { returnTo: safeReturnTo } : {}),
     ...(input.zdrOnly ? { zdrOnly: true } : {}),
+    ...(input.legacyRecovery ? { legacyRecovery: true } : {}),
     ...(safeCfAccount ? { cloudflareAccountId: safeCfAccount } : {}),
     exp: Date.now() + PKCE_COOKIE_TTL_MS,
   };
@@ -261,6 +265,7 @@ export type VerifyPkceCookieResult =
       readonly returnClient: ConnectTarget | null;
       readonly returnTo: string | null;
       readonly zdrOnly: boolean;
+      readonly legacyRecovery: boolean;
       readonly cloudflareAccountId: string | null;
     }
   | {
@@ -368,6 +373,7 @@ export async function verifyPkceStateCookie(input: {
         typeof parsed.returnTo === 'string' ? parsed.returnTo : null,
       ),
       zdrOnly: Boolean(parsed.zdrOnly || returnModel?.split(',').some(id => parseModelSlugModifiers(id).modifiers.zdr)),
+      legacyRecovery: Boolean(parsed.legacyRecovery),
       cloudflareAccountId: parsedCfAccount,
     };
   } catch {
@@ -438,13 +444,79 @@ function redirectToValidatedPath(
   return response;
 }
 
+/**
+ * Enforces mandatory real-account authentication before connecting any upstream provider OAuth.
+ * Anonymous sign-in via provider OAuth is permanently disabled; only signed-out requests carrying
+ * `?mode=legacy_recovery` are permitted to look up a pre-existing legacy account (never creates new users).
+ */
+export function guardProviderOAuthStart(input: {
+  readonly canonicalUrl: URL;
+  readonly provider: OAuthPkceProvider;
+  readonly actor: CredentialActor | null;
+  readonly databaseUrl: string | undefined;
+  readonly demoAllowed: boolean;
+}): { readonly ok: true; readonly legacyRecovery: boolean } | { readonly ok: false; readonly response: NextResponse } {
+  const { canonicalUrl, provider, actor, databaseUrl, demoAllowed } = input;
+  const legacyRecovery =
+    canonicalUrl.searchParams.get('mode')?.trim().toLowerCase() === 'legacy_recovery';
+
+  if (actor) {
+    if (requiresEmailVerification(actor)) {
+      const target = new URL('/account', canonicalUrl.origin);
+      target.searchParams.set('verify_email', '1');
+      const res = NextResponse.redirect(target, { status: 303 });
+      res.headers.set('Cache-Control', 'no-store');
+      return { ok: false, response: res };
+    }
+    return { ok: true, legacyRecovery: false };
+  }
+
+  if (!legacyRecovery) {
+    const params: Record<string, string> = {
+      oauth_error: 'auth_required',
+      provider,
+    };
+    const model = sanitizeReturnModel(canonicalUrl.searchParams.get('model'));
+    const client = parseConnectClient(canonicalUrl.searchParams.get('client'));
+    const zdr = canonicalUrl.searchParams.get('zdr')?.trim().toLowerCase();
+    if (model) params.model = model;
+    if (client) params.client = client;
+    if (zdr === '1' || zdr === 'true') params.zdr = '1';
+    return { ok: false, response: redirectToKeys(canonicalUrl, params) };
+  }
+
+  if (!databaseUrl && !demoAllowed) {
+    return {
+      ok: false,
+      response: redirectToKeys(canonicalUrl, { oauth_error: 'session_failed', provider }),
+    };
+  }
+
+  return { ok: true, legacyRecovery: true };
+}
+
 export function redirectAfterProviderLogin(
   requestUrl: URL,
   provider: OAuthPkceProvider,
   verified: Extract<VerifyPkceCookieResult, { ok: true }>,
-  provisioned: { readonly setCookies: readonly string[]; readonly autoKeyMinted: boolean },
+  provisioned: {
+    readonly setCookies: readonly string[];
+    readonly autoKeyMinted: boolean;
+    readonly requiresEmailVerification?: boolean;
+  },
 ): NextResponse {
   const options = { clearPkceCookie: true, extraSetCookies: provisioned.setCookies };
+  if (provisioned.requiresEmailVerification) {
+    const target = new URL('/account', requestUrl.origin);
+    target.searchParams.set('verify_email', '1');
+    const response = NextResponse.redirect(target, { status: 303 });
+    response.headers.set('Cache-Control', 'no-store');
+    clearCallbackCookie(response, requestUrl);
+    for (const cookieHeader of provisioned.setCookies) {
+      response.headers.append('Set-Cookie', cookieHeader);
+    }
+    return response;
+  }
   if (verified.returnTo) {
     return redirectToValidatedPath(requestUrl, verified.returnTo, options);
   }

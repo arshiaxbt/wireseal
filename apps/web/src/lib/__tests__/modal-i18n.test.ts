@@ -7,6 +7,7 @@ import { CompareDrawerContent } from '@/components/compare-drawer';
 import { GetKeyModal } from '@/components/get-key-modal';
 import { ProofDrawer } from '@/components/proof-drawer';
 import { formatMessage, getLocaleDirection, loadLocaleMessages, SUPPORTED_LOCALES } from '../i18n';
+import { getAccountCopy } from '../i18n/account-copy';
 import { componentProbe } from '../../__tests__/component-probe';
 import * as i18n from '../i18n/context';
 import * as clipboard from '@/lib/clipboard';
@@ -106,11 +107,13 @@ describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
     }
   });
 
-  it('renders GetKeyModal for OAuth, signed-in users and blocked ZDR routes', () => {
+  it('renders GetKeyModal for signed-out, signed-in users and blocked ZDR routes', () => {
     const copy = t.getKeyModal;
+    const accountCopy = getAccountCopy(locale);
     const html = render(createElement(GetKeyModal));
     expect(html).toContain(`aria-label="${copy.closeModalAria}"`);
-    expect(html).toContain(formatMessage(copy.continueOAuthCta, { provider: 'OpenRouter' }));
+    expect(html).toContain(accountCopy.signInTitle);
+    expect(html).not.toContain('/api/oauth/openrouter/start');
     expect(html).toContain(copy.signInWithEmail);
     expect(html).toContain(copy.modelIdLabel);
     expect(html).toContain(`aria-label="${copy.downloadEnv}"`);
@@ -153,7 +156,7 @@ describe.each(SUPPORTED_LOCALES)('dialog localization (%s)', (locale) => {
     const html = render(createElement(GetKeyModal));
     const provider = 'Groq';
     expect(html).toContain(formatMessage(t.getKeyModal.byokHint, { provider }));
-    expect(html).toContain(formatMessage(t.getKeyModal.addFreeProviderKeyCta, { provider }));
+    expect(html).toContain(getAccountCopy(locale).signInTitle);
   });
 
   it('renders ProofDrawer without a receipt and with a saved receipt', () => {

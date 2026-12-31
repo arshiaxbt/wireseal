@@ -20,6 +20,10 @@ import {
   upsertEncryptedCredential,
   type StoredCredentialSummary,
 } from '@/lib/credentials-store';
+import {
+  emailVerificationRequiredResponse,
+  requiresEmailVerification,
+} from '@/lib/email-verification-guard';
 import { checkCookieMutationCsrf } from '@/lib/csrf';
 import { RETIRED_PROVIDER_IDS } from '@/lib/utils';
 
@@ -232,6 +236,9 @@ async function handlePost(request: Request) {
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
   }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
+  }
 
   let body: unknown;
   try {
@@ -361,6 +368,9 @@ async function handleDelete(request: Request) {
   });
   if (!actor) {
     return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+  }
+  if (requiresEmailVerification(actor)) {
+    return emailVerificationRequiredResponse();
   }
 
   let body: unknown;

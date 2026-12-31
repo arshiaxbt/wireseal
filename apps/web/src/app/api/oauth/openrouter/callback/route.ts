@@ -125,6 +125,7 @@ export async function GET(request: Request) {
     returnModel: verified.returnModel,
     returnTo: verified.returnTo,
     zdrOnly: verified.zdrOnly,
+    legacyRecovery: verified.legacyRecovery,
     resolveIdentity: () => resolveOpenRouterIdentity(exchangedKey, exchangeUserId),
   });
 

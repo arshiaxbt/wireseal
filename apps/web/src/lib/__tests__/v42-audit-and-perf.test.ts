@@ -157,7 +157,7 @@ describe('V4.2 Web Backend Audit, Vault Longevity & TTFB Performance Fixes', () 
       process.env.CLOUDFLARE_OAUTH_CLIENT_ID = 'cf_client_v42';
       const startRes = await cloudflareStart(
         new Request('http://localhost:3000/api/oauth/cloudflare/start', {
-          headers: { host: 'localhost:3000' },
+          headers: { host: 'localhost:3000', 'x-wireseal-demo-session': '1' },
         }),
       );
       expect(startRes.status).toBe(303);

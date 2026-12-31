@@ -78,6 +78,7 @@ export const LOCALE_OG_CODES: Readonly<Record<Locale, string>> = {
 } as const;
 
 const LOCALIZED_ROUTE_SET: ReadonlySet<string> = new Set<string>(LOCALIZED_ROUTES);
+const PRIVATE_LOCALIZED_ROUTES: ReadonlySet<string> = new Set<string>(['/account']);
 const LOCALE_PREFIX_RE = /^\/(en|fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)(?:\/(.*))?$/;
 export const LOCALIZED_RECEIPT_PERMALINK_RE = /^\/verify\/rcpt_[A-Za-z0-9_-]{8,64}$/;
 
@@ -106,7 +107,11 @@ export function isLocalizedBaseRoute(pathname: string): pathname is LocalizedRou
 
 export function isLocalizedRoutePath(pathname: string): boolean {
   const normalized = normalizeRoutePath(pathname);
-  return LOCALIZED_ROUTE_SET.has(normalized) || LOCALIZED_RECEIPT_PERMALINK_RE.test(normalized);
+  return (
+    LOCALIZED_ROUTE_SET.has(normalized) ||
+    PRIVATE_LOCALIZED_ROUTES.has(normalized) ||
+    LOCALIZED_RECEIPT_PERMALINK_RE.test(normalized)
+  );
 }
 
 export interface ParsedLocalizedPath {

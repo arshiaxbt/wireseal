@@ -103,6 +103,7 @@ const LinkEmailSchema = z.object({
       message:
         'Disposable, synthetic, or local placeholder email domains cannot be linked. Use a permanent email address.',
     }),
+  returnTo: z.enum(['/keys', '/account']).optional(),
 });
 
 function escapeHtml(value: string): string {
@@ -273,7 +274,13 @@ async function handlePost(request: Request) {
   const tokenHash = await sha256Hex(rawToken);
   // A fresh row ID also scopes delayed delivery-failure cleanup to this request.
   const verificationId = `vrf_${generateRandomBase64Url(12)}`;
-  const value = JSON.stringify({ userId: actor.userId, email: normalizedEmail, originalEmail });
+  const returnTo = parsed.data.returnTo;
+  const value = JSON.stringify({
+    userId: actor.userId,
+    email: normalizedEmail,
+    originalEmail,
+    ...(returnTo ? { returnTo } : {}),
+  });
   const issued = await mutateForUser(db, actor.userId, sql`
     WITH owner AS (
       SELECT id FROM ${user} WHERE id = ${actor.userId} AND email = ${originalEmail}
@@ -366,7 +373,7 @@ async function handlePost(request: Request) {
       {
         error: isQuota ? 'email_quota_exceeded' : 'email_send_failed',
         message: isQuota
-          ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub, Google, or X sign-in.'
+          ? 'Email verification is temporarily at daily capacity. Please retry tomorrow or continue using GitHub or Google sign-in.'
           : 'Could not send verification email. Please try again.',
       },
       { status: isQuota ? 429 : 502, headers: NO_STORE_HEADERS },

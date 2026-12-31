@@ -190,6 +190,7 @@ export async function GET(request: Request) {
     complianceGate: 'ad-funded-non-zdr',
     expiresAt: refreshToken ? null : new Date(expiresAtMs),
     cookieUserId: verified.cookieUserId,
+    legacyRecovery: verified.legacyRecovery,
     currentActor,
     returnModel: verified.returnModel,
     returnTo: verified.returnTo,

@@ -11,7 +11,8 @@ const widths = {
 export function pageWidth(path: string) {
   if (path === '/chat') return widths.conversation;
   if (/^\/(?:r|receipt|receipts|verify)\//.test(path)) return widths.permalink;
-  if (/^\/(?:about|contact|security|privacy|terms)$|^\/guides\//.test(path)) return widths.prose;
+  if (/^\/(?:account|about|contact|security|privacy|terms)$|^\/guides\//.test(path))
+    return widths.prose;
   if (/^\/(?:developers|pricing|guides|sandbox)$|^\/(?:compare|providers)(?:\/|$)|^\/free[-/]/.test(path))
     return widths.directory;
   return widths.wide;

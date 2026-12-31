@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Accordion } from './animated-panels';
-import { MinimalDisclosure } from '@/components/minimal-disclosure';
 import type { MaskedApiKeyRecord } from '@/lib/credentials-store';
 import * as React from 'react';
 import dynamic from 'next/dynamic';
@@ -23,8 +22,6 @@ import {
   KeyRound,
   Loader2,
   Lock,
-  LogOut,
-  Mail,
   Pencil,
   Plus,
   Radio,
@@ -57,9 +54,11 @@ import { MEDIA_MODELS, type MediaModality } from '@wireseal/shared/media-models'
 import { ActivationEvidence, ActivationWait } from './activation-evidence';
 import { resolveConnectTarget } from '@/lib/connect-target';
 import { useKeyPing } from '@/hooks/use-key-ping';
-import { authClient, signIn, signOut, useSession } from '@/lib/auth-client';
+import { useSession } from '@/lib/auth-client';
 import { trackFunnelEvent } from '@/lib/analytics';
+import { getAccountCopy } from '@/lib/i18n/account-copy';
 import { localizePath } from '@/lib/i18n/routing';
+import { isSyntheticAccountEmail } from '@/lib/synthetic-email';
 import { WIRESEAL_GITHUB_URL } from '@/lib/social-links';
 import { createSpotlightHandlers } from '@/lib/pointer-spotlight';
 import {
@@ -74,10 +73,11 @@ import { BALANCE_PROVIDERS, currentDailyCounter } from '@/lib/credential-balance
 import { useWireseal } from './app-providers';
 import { BrandIcon, getModelBrandKey } from './brand-icon';
 import { CopyButton } from './copy-button';
+import { LegacyEmailGate } from './legacy-email-gate';
+import { SignInCard } from './sign-in-card';
 import { WorkspaceHeaderStrip, ConsoleSkeleton, StripActionLabel } from './workspace-header-strip';
 import { workspaceLayout, workspaceAction } from '@/lib/page-layout';
 import { PoolResetHud } from './pool-reset-hud';
-import { GoogleAuthIcon, XAuthIcon } from './social-auth-icons';
 import {
   invalidateAccountQuotas,
   resetAccountQuotas,
@@ -735,30 +735,17 @@ export function KeysConsole({
   });
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialDemoSignedIn);
-  const [email, setEmail] = React.useState('');
-  const [emailFormEngaged, setEmailFormEngaged] = React.useState(false);
-  const [magicLinkSent, setMagicLinkSent] = React.useState(false);
-  const [authError, setAuthError] = React.useState<string | null>(null);
-  const [authBusy, setAuthBusy] = React.useState(false);
-  const [authBusyProvider, setAuthBusyProvider] = React.useState<
-    'github' | 'google' | 'twitter' | null
-  >(null);
-  const [magicTurnstileToken, setMagicTurnstileToken] = React.useState('');
-  const [magicTurnstileNonce, setMagicTurnstileNonce] = React.useState(0);
   const [mintTurnstileToken, setMintTurnstileToken] = React.useState('');
   const challengeRequired = Boolean(
     (turnstileSiteKey || process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim(),
   );
   const mintChallengePending = challengeRequired && !mintTurnstileToken;
-  const emailChallengePending = challengeRequired && !magicTurnstileToken;
-  const magicPending = React.useRef(false);
   const [mintTurnstileNonce, setMintTurnstileNonce] = React.useState(0);
 
   const [keys, setKeys] = React.useState<ApiKeyItem[]>([]);
   const [keyListStatus, setKeyListStatus] = React.useState<'loading' | 'ready' | 'failed'>('loading');
   const loadingKeys = keyListStatus === 'loading';
   const [createBarOpen, setCreateBarOpen] = React.useState(false);
-  const [moreSignInOpen, setMoreSignInOpen] = React.useState(false);
   const [newKeyName, setNewKeyName] = React.useState('Default Key');
   const [keyRulesOpen, setKeyRulesOpen] = React.useState(false);
   const [newKeyExpiryDays, setNewKeyExpiryDays] = React.useState<KeyExpiryDays>(null);
@@ -776,7 +763,6 @@ export function KeysConsole({
   const [minting, setMinting] = React.useState(false);
   const pendingMint = React.useRef<symbol | null>(null);
   const [mintError, setMintError] = React.useState<string | null>(null);
-  const [signOutState, setSignOutState] = React.useState<'idle' | 'pending' | 'failed'>('idle');
   const [revealedKey, setRevealedKey] = React.useState<string | null>(null);
   const [autoMintedBanner, setAutoMintedBanner] = React.useState(false);
   const [autoMintedModel, setAutoMintedModel] = React.useState<string | null>(null);
@@ -791,16 +777,9 @@ export function KeysConsole({
   // Unified Free-Pool Telemetry HUD & Account Identities
   const [telemetry, setTelemetry] = React.useState<AccountTelemetryPayload | null>(null);
   const [identities, setIdentities] = React.useState<AccountIdentities | null>(null);
-  const [linkSocialBusy, setLinkSocialBusy] = React.useState<
-    'github' | 'google' | 'twitter' | null
-  >(null);
-  const [linkEmailInput, setLinkEmailInput] = React.useState('');
-  const [linkEmailBusy, setLinkEmailBusy] = React.useState(false);
-  const [linkInlineFeedback, setLinkInlineFeedback] = React.useState<{
-    readonly status: 'ok' | 'error';
-    readonly message: string;
-  } | null>(null);
   const [nowMs, setNowMs] = React.useState<number>(() => Date.now());
+  const accountCopy = React.useMemo(() => getAccountCopy(locale), [locale]);
+  void isDatabaseConfigured;
 
   // Real Gateway Verification Ping state
 
@@ -854,6 +833,15 @@ export function KeysConsole({
   const [quickFeedback, setQuickFeedback] = React.useState<ProviderTestFeedback | null>(null);
 
   const isAuthenticated = Boolean(session?.user) || demoSignedIn;
+  const needsEmailVerification = Boolean(
+    isAuthenticated &&
+      !demoSignedIn &&
+      (identities
+        ? identities.isSyntheticEmail
+        : session?.user?.email
+          ? isSyntheticAccountEmail(session.user.email)
+          : false),
+  );
   const apiBase = apiBaseUrl;
   const baseEndpoint = `${apiBase}/v1`;
   const focusedProviderMeta: ProviderMetadata | null =
@@ -1025,7 +1013,6 @@ export function KeysConsole({
   }, []);
 
   const clearAccountViews = React.useCallback(() => {
-    setSignOutState('idle');
     keyRevision.current++;
     pendingMint.current = null;
     setMinting(false);
@@ -1048,9 +1035,6 @@ export function KeysConsole({
     setMintTurnstileNonce((n) => n + 1);
     setRevokingId(null);
     setRevokeNotice(null);
-    setLinkSocialBusy(null);
-    setLinkEmailInput('');
-    setLinkEmailBusy(false);
     setHordePersonalKeyOpen(false);
     setOauthBackupOpen({});
     setProviderInputs({});
@@ -1066,7 +1050,6 @@ export function KeysConsole({
     setQuickFeedback(null);
     setQuickTesting(false);
     setQuickSaving(false);
-    setLinkInlineFeedback(null);
     setRevealedKey(null);
     setLastMintedKey(null);
     clearChatTabSessionKey();
@@ -1177,7 +1160,8 @@ export function KeysConsole({
         data.mode !== 'neon' ||
         autoMintAttemptedRef.current ||
         pendingMint.current ||
-        autoKeyParam === '1'
+        autoKeyParam === '1' ||
+        (session?.user?.email && isSyntheticAccountEmail(session.user.email))
       ) return;
       autoMintAttemptedRef.current = true;
       autoMint = Symbol();
@@ -1358,100 +1342,6 @@ export function KeysConsole({
     setConsoleTab('keys');
     setCreateBarOpen(opening);
     if (!opening) newKeyTrigger.current?.focus();
-  }
-
-  async function handleSocialSignIn(provider: 'github' | 'google' | 'twitter') {
-    setAuthError(null);
-    const isConfigured =
-      provider === 'github'
-        ? isGithubOAuthConfigured
-        : provider === 'google'
-          ? isGoogleOAuthConfigured
-          : isTwitterOAuthConfigured;
-    const notConfiguredMsg =
-      provider === 'github'
-        ? localDemoAllowed
-          ? ui.errGithubNotConfiguredLocal
-          : ui.errGithubNotConfigured
-        : provider === 'google'
-          ? localDemoAllowed
-            ? ui.errGoogleNotConfiguredLocal
-            : ui.errGoogleNotConfigured
-          : localDemoAllowed
-            ? ui.errTwitterNotConfiguredLocal
-            : ui.errTwitterNotConfigured;
-    const failedMsg =
-      provider === 'github'
-        ? ui.errGithubFailed
-        : provider === 'google'
-          ? ui.errGoogleFailed
-          : ui.errTwitterFailed;
-
-    if (!isConfigured) {
-      setAuthError(notConfiguredMsg);
-      return;
-    }
-    setAuthBusy(true);
-    setAuthBusyProvider(provider);
-    void trackFunnelEvent('wireseal_oauth_started', {
-      source: 'keys-console',
-      provider,
-      zdrOnly: requestedZdrOnly || zdrOnly,
-    });
-    try {
-      const result = (await signIn.social({
-        provider,
-        callbackURL: authCallbackUrl,
-      })) as { error?: { message?: string } | null } | undefined;
-      if (result?.error) {
-        setAuthError(result.error.message || failedMsg);
-        setAuthBusy(false);
-        setAuthBusyProvider(null);
-      }
-    } catch {
-      setAuthError(failedMsg);
-      setAuthBusy(false);
-      setAuthBusyProvider(null);
-    }
-  }
-
-  async function handleMagicLinkSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!email.trim() || emailChallengePending || magicPending.current || authBusy) return;
-    setAuthError(null);
-    if (!isDatabaseConfigured) {
-      setAuthError(localDemoAllowed ? ui.errDbNotConfiguredLocal : ui.errDbNotConfigured);
-      return;
-    }
-    magicPending.current = true;
-    setAuthBusy(true);
-    try {
-      const result = await authClient.signIn.magicLink({
-        email: email.trim(),
-        callbackURL: authCallbackUrl,
-        ...(magicTurnstileToken
-          ? {
-              fetchOptions: {
-                headers: {
-                  'X-Turnstile-Token': magicTurnstileToken,
-                },
-              },
-            }
-          : {}),
-      });
-      if (result.error) {
-        setAuthError(result.error.message ?? ui.errMagicLinkFailed);
-      } else {
-        setMagicLinkSent(true);
-      }
-    } catch {
-      setAuthError(ui.errMagicLinkRequest);
-    } finally {
-      magicPending.current = false;
-      setAuthBusy(false);
-      setMagicTurnstileToken('');
-      setMagicTurnstileNonce((n) => n + 1);
-    }
   }
 
   const filteredCustomModels = React.useMemo(() => {
@@ -1955,131 +1845,6 @@ export function KeysConsole({
     if (quickEffectiveProvider) return handleSaveProviderKey(quickEffectiveProvider, true);
   }
 
-  async function handleLinkSocial(provider: 'github' | 'google' | 'twitter') {
-    const isConfigured =
-      provider === 'github'
-        ? isGithubOAuthConfigured
-        : provider === 'google'
-          ? isGoogleOAuthConfigured
-          : isTwitterOAuthConfigured;
-    if (!isConfigured || linkSocialBusy || linkEmailBusy) return;
-    const action = beginVaultAction('link-account', 'link');
-    if (!action) return;
-    const fallbackError =
-      provider === 'github'
-        ? ui.linkErrorGithub
-        : provider === 'google'
-          ? ui.linkErrorGoogle
-          : ui.linkErrorTwitter;
-    setLinkSocialBusy(provider);
-    setLinkInlineFeedback(null);
-    try {
-      const res = await authClient.linkSocial({
-        provider,
-        callbackURL: localizePath(`/keys?linked=${provider}`, locale),
-        errorCallbackURL: localizePath(`/keys?link_error=${provider}`, locale),
-      });
-      if (action.controller.signal.aborted) return;
-      if (res?.error) {
-        setLinkInlineFeedback({
-          status: 'error',
-          message: res.error.message ?? fallbackError,
-        });
-      }
-    } catch {
-      if (!action.controller.signal.aborted) {
-        setLinkInlineFeedback({ status: 'error', message: fallbackError });
-      }
-    } finally {
-      if (vaultActions.current.get('link-account') === action) {
-        vaultActions.current.delete('link-account');
-        setLinkSocialBusy(null);
-      }
-    }
-  }
-
-  async function handleLinkEmailSubmit(event: React.FormEvent) {
-    event.preventDefault();
-    const trimmed = linkEmailInput.trim();
-    if (!trimmed || linkEmailBusy || linkSocialBusy) return;
-    const action = beginVaultAction('link-account', 'link');
-    if (!action) return;
-    const { signal } = action.controller;
-    setLinkEmailBusy(true);
-    setLinkInlineFeedback(null);
-    try {
-      const { response, rawResponseBody } = await fetchBoundedText(fetch, '/api/account/link-email', {
-        method: 'POST', signal,
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify({ email: trimmed }),
-      }, { timeoutMs: 20_000, maxBytes: 16_384, readErrorBody: true });
-      if (signal.aborted || action.edited) return;
-      const data = JSON.parse(rawResponseBody);
-      if (!response.ok) {
-        const message = data?.error === 'email_already_in_use' ? ui.linkErrorEmailInUse
-          : typeof data?.message === 'string' && data.message.trim() ? data.message
-          : formatMessage(ui.linkErrorGeneric, { code: String(response.status) });
-        setLinkInlineFeedback({ status: 'error', message });
-        return;
-      }
-      const preview = data?.demo === true || typeof data?.previewUrl === 'string';
-      const linked = data?.alreadyLinked === true;
-      if (data?.ok !== true || data.email !== trimmed.toLowerCase() ||
-          (!linked && !preview && data.sent !== true) || (linked && (preview || data.sent === true))) {
-        setLinkInlineFeedback({ status: 'error', message: formatMessage(ui.linkErrorGeneric, { code: 'response' }) });
-        return;
-      }
-      setLinkEmailInput('');
-      setLinkInlineFeedback({
-        status: 'ok',
-        message: linked ? ui.linkEmailAlreadyLinked : preview ? ui.linkEmailPreview : ui.linkEmailSentNotice,
-      });
-      if (linked) void loadConsoleData();
-    } catch {
-      if (signal.aborted || action.edited) return;
-      setLinkInlineFeedback({
-        status: 'error',
-        message: formatMessage(ui.linkErrorGeneric, { code: 'network' }),
-      });
-    } finally {
-      if (vaultActions.current.get('link-account') === action) {
-        vaultActions.current.delete('link-account');
-        setLinkEmailBusy(false);
-      }
-    }
-  }
-
-  async function handleSignOut() {
-    const action = beginVaultAction('sign-out', 'sign-out');
-    if (!action) return;
-    const { signal } = action.controller;
-    setSignOutState('pending');
-    try {
-      if (session?.user) {
-        const result = await signOut({ fetchOptions: { signal } });
-        if (result?.error) throw new Error('Sign-out failed');
-      }
-      if (demoSignedIn && !signal.aborted) {
-        const response = await fetch('/api/keys', {
-          method: 'POST', redirect: 'manual', signal,
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'demo_signout' }),
-        });
-        if (!response.ok) throw new Error('Demo sign-out failed');
-      }
-      if (signal.aborted) return;
-      activeAccount.current = null;
-      refreshRef.current?.abort();
-      setDemoSignedIn(false);
-      clearAccountViews();
-      resetAccountQuotas();
-    } catch {
-      if (!signal.aborted) setSignOutState('failed');
-    } finally {
-      if (!signal.aborted) vaultActions.current.delete('sign-out');
-    }
-  }
-
   const showCreateBar = createBarOpen;
 
   const byokGroups: readonly {
@@ -2165,6 +1930,18 @@ export function KeysConsole({
 
   const oauthErrorMessage = React.useMemo(() => {
     if (!oauthErrorParam) return null;
+    if (oauthErrorParam === 'auth_required') {
+      return accountCopy.authRequiredForOAuth;
+    }
+    if (oauthErrorParam === 'legacy_account_not_found') {
+      return accountCopy.legacyNotFoundError;
+    }
+    if (oauthErrorParam === 'x_signup_disabled') {
+      return accountCopy.xSignupDisabledError;
+    }
+    if (oauthErrorParam === 'email_verification_required') {
+      return accountCopy.verifyGateSubtitle;
+    }
     const base =
       ui.oauthErrors[oauthErrorParam] ??
       (oauthErrorParam === 'cloudflare_multiple_accounts'
@@ -2176,7 +1953,7 @@ export function KeysConsole({
       return `${formatProviderName(focusedProviderParam)}: ${base}`;
     }
     return base;
-  }, [focusedProviderParam, oauthErrorParam, ui.oauthErrors, ui.oauthGenericError]);
+  }, [accountCopy, focusedProviderParam, oauthErrorParam, ui.oauthErrors, ui.oauthGenericError]);
 
   // Hide the old tree, including exit animations and open dialogs, until its
   // drafts, challenge and telemetry have been cleared for the new session.
@@ -2267,7 +2044,7 @@ export function KeysConsole({
           </div>
         }
       >
-        {isAuthenticated && (
+        {isAuthenticated && !needsEmailVerification && (
           <button
             type="button"
             ref={newKeyTrigger}
@@ -2281,28 +2058,6 @@ export function KeysConsole({
           </button>
         )}
       </WorkspaceHeaderStrip>
-      {isAuthenticated && (
-        <div className="flex min-w-0 items-center justify-end gap-2 text-xs text-secondary-foreground">
-          <span dir="ltr" className="min-w-0 max-w-[220px] truncate font-mono">
-            {identities && !identities.isSyntheticEmail && identities.email
-              ? identities.email
-              : (session?.user?.email ?? 'local-preview@wireseal.dev')}
-          </span>
-          <span aria-hidden="true" className="opacity-45">
-            ·
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            disabled={signOutState === 'pending'}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium text-muted-foreground transition-colors hover:text-foreground instrument-press"
-          >
-            <LogOut className="size-3" aria-hidden="true" />
-            <span>{t.keys.signOut}</span>
-          </button>
-        </div>
-      )}
-      {signOutState === 'failed' && <p role="alert" className="text-end text-xs text-failed">{t.keys.signOutFailed}</p>}
       {sessionPending && hasInitialSessionCookie && !isAuthenticated && <ConsoleSkeleton />}
 
       {/* OAuth & Policy Notices (All 6 OAuth Providers Handled Cleanly) */}
@@ -2433,7 +2188,7 @@ export function KeysConsole({
         )}
       </AnimatePresence>
 
-      {/* Signed-Out Gate — Clean, Breathable 2-Column Split (All 4 Zero-Reg 1-Click OAuth Providers!) */}
+      {/* Signed-Out Gate — Mandatory Real-Email Sign-In (GitHub, Google, Email Magic Link) */}
       {(!sessionPending || !hasInitialSessionCookie) && !isAuthenticated && (
         <div className="space-y-6 pt-2">
           {focusedProviderMeta && (
@@ -2442,7 +2197,7 @@ export function KeysConsole({
               aria-label={formatMessage(ui.focusedProviderTitle, {
                 provider: focusedProviderMeta.name,
               })}
-              className="space-y-3 rounded-xl border border-verified-border/70 bg-verified-bg/25 px-4 py-4 sm:px-5"
+              className="mx-auto max-w-[520px] space-y-3 rounded-xl border border-verified-border/70 bg-verified-bg/25 px-4 py-4 sm:px-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 items-start gap-3">
@@ -2479,42 +2234,17 @@ export function KeysConsole({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  {(() => {
-                    const oauthCard = visibleOAuthCards.find(
-                      (c) => c.providerId === focusedProviderMeta.id,
-                    );
-                    if (oauthCard) {
-                      return (
-                        <a
-                          href={`${oauthCard.startPath}${modelQuerySuffix}`}
-                          rel="nofollow"
-                          className="cta-glint inline-flex h-8 items-center gap-1.5 rounded-full bg-primary px-3.5 text-xs font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                        >
-                          <Zap className="size-3 shrink-0" aria-hidden="true" />
-                          <span>
-                            {ui.connectVerb} {focusedProviderMeta.shortName}
-                          </span>
-                          <ArrowRight
-                            className="size-3 shrink-0 rtl:rotate-180"
-                            aria-hidden="true"
-                          />
-                        </a>
-                      );
-                    }
-                    return (
-                      <a
-                        href={focusedProviderMeta.signupUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border-strong bg-background/70 px-3.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
-                      >
-                        <span>{ui.getFreeKey}</span>
-                        <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-                      </a>
-                    );
-                  })()}
-                </div>
+                {!visibleOAuthCards.some((c) => c.providerId === focusedProviderMeta.id) && (
+                  <a
+                    href={focusedProviderMeta.signupUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border-strong bg-background/70 px-3.5 text-xs font-medium text-foreground hover:bg-surface-hover instrument-press"
+                  >
+                    <span>{ui.getFreeKey}</span>
+                    <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+                  </a>
+                )}
               </div>
 
               {focusedProviderMeta.id === 'coarena' && (
@@ -2523,439 +2253,54 @@ export function KeysConsole({
             </section>
           )}
 
-          <section className="grid gap-10 lg:grid-cols-12">
-            {/* Left: Primary 1-Click Instant Free Key */}
-            <div className="min-w-0 space-y-5 lg:col-span-7">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-base font-semibold tracking-[-0.015em] text-foreground">
-                    {t.keys.instantFreeKey}
-                  </h2>
-                  <span className="text-[11px] font-medium text-verified">{ui.noCardTag}</span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {ui.oneClickDescPrefix}{' '}
-                  <code dir="ltr" className="font-mono text-foreground">
-                    wsl_live_
-                  </code>
-                  {ui.oneClickDescSuffix ? ` ${ui.oneClickDescSuffix}` : ''}
-                </p>
-              </div>
+          <SignInCard
+            callbackURL={authCallbackUrl}
+            isGithubOAuthConfigured={isGithubOAuthConfigured}
+            isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+            isTwitterOAuthConfigured={isTwitterOAuthConfigured}
+            isMagicLinkEmailConfigured={isMagicLinkEmailConfigured}
+            localDemoAllowed={localDemoAllowed}
+            legacyQuerySuffix={modelQuerySuffix}
+            onDemoSignIn={() => {
+              setDemoSignedIn(true);
+              void invalidateAccountQuotas({
+                includeBalances: true,
+                force: true,
+                authHeaders: { 'x-wireseal-demo-session': '1' },
+              });
+            }}
+          />
+        </div>
+      )}
 
-              <div className="space-y-3">
-                {/* Primary 1-Click CTA: OpenRouter */}
-                <a
-                  href={`/api/oauth/openrouter/start${modelQuerySuffix}`}
-                  rel="nofollow"
-                  className="cta-glint group flex w-full items-center justify-between gap-4 rounded-xl bg-primary px-5 py-4 text-start text-primary-foreground transition-opacity hover:opacity-92 instrument-press"
-                >
-                  <div className="flex min-w-0 items-center gap-3.5">
-                    <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary-foreground/10">
-                      <ProviderMark providerId="openrouter" size={18} />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold">{t.keys.continueWithOpenRouter}</div>
-                      <p dir="auto" className="mt-0.5 truncate font-mono text-[11.5px] opacity-80">
-                        {ui.oauthOpenRouterSub}
-                      </p>
-                    </div>
-                  </div>
-                  <ArrowRight className="size-4 shrink-0 transition-transform duration-150 group-hover:translate-x-0.5 rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
-                </a>
-
-                {/* 3 Additional Zero-Reg 1-Click OAuth Providers (Kilo, BazaarLink, OrcaRouter) */}
-                <div className="grid gap-2.5 sm:grid-cols-3">
-                  {ZERO_REG_OAUTH_CARDS.slice(1).map((card) => {
-                    const meta = PROVIDER_METADATA[card.providerId];
-                    const dynamicSubtitle =
-                      card.providerId === 'kilo-gateway' ? (
-                        <>
-                          <bdi dir="ltr">{modelCountsByProvider.get('kilo-gateway') ?? 0}</bdi>{' '}
-                          {ui.modelPlural} · {ui.autoRefreshLabel}
-                        </>
-                      ) : card.providerId === 'bazaarlink' ? (
-                        ui.oauthBazaarLinkSub
-                      ) : card.providerId === 'orcarouter' ? (
-                        ui.oauthOrcaRouterSub
-                      ) : (
-                        card.subtitle
-                      );
-                    return (
-                      <a
-                        key={card.providerId}
-                        href={`${card.startPath}${modelQuerySuffix}`}
-                        rel="nofollow"
-                        className="group flex min-w-0 flex-col justify-between gap-2 rounded-xl border border-border-strong bg-transparent p-3.5 text-start transition-colors hover:border-verified/60 hover:bg-surface-hover instrument-press"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-2">
-                            <ProviderMark
-                              providerId={card.providerId}
-                              size={15}
-                              className="text-foreground"
-                            />
-                            <span className="truncate text-xs font-semibold text-foreground">
-                              {meta.shortName}
-                            </span>
-                          </span>
-                          <ArrowRight className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-verified rtl:rotate-180 rtl:group-hover:-translate-x-0.5" />
-                        </div>
-                        <p
-                          dir="auto"
-                          className="line-clamp-2 font-mono text-[10.5px] text-muted-foreground"
-                        >
-                          {dynamicSubtitle}
-                        </p>
-                      </a>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Secondary Hairline Divider — Social OAuth & Email */}
-            <div className="min-w-0 space-y-5 lg:col-span-5 lg:border-s lg:border-border lg:ps-10">
-              <h2 className="text-xs font-medium text-muted-foreground">
-                {t.keys.orSignInEmailGithub}
-              </h2>
-
-              {isGithubOAuthConfigured && (
-                <button
-                  type="button"
-                  onClick={() => void handleSocialSignIn('github')}
-                  disabled={authBusy}
-                  className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                >
-                  {authBusyProvider === 'github' ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Github className="size-4 shrink-0" aria-hidden="true" />
-                  )}
-                  <span>{t.keys.continueWithGithub}</span>
-                </button>
-              )}
-
-              {!isGithubOAuthConfigured && isGoogleOAuthConfigured && (
-                <button
-                  type="button"
-                  onClick={() => void handleSocialSignIn('google')}
-                  disabled={authBusy}
-                  aria-label={t.keys.continueWithGoogle}
-                  className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                >
-                  {authBusyProvider === 'google' ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <GoogleAuthIcon className="size-4 shrink-0" />
-                  )}
-                  <span>{t.keys.continueWithGoogle}</span>
-                </button>
-              )}
-
-              {!isGithubOAuthConfigured && !isGoogleOAuthConfigured && isTwitterOAuthConfigured && (
-                <button
-                  type="button"
-                  onClick={() => void handleSocialSignIn('twitter')}
-                  disabled={authBusy}
-                  aria-label={t.keys.continueWithTwitter}
-                  className="cta-glint inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                >
-                  {authBusyProvider === 'twitter' ? (
-                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <XAuthIcon className="size-3.5 shrink-0" />
-                  )}
-                  <span>{t.keys.continueWithTwitter}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                aria-expanded={moreSignInOpen || magicLinkSent}
-                onClick={() => setMoreSignInOpen((v) => !v)}
-                className="inline-flex w-full cursor-pointer items-center justify-between rounded-lg py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <span>{t.keys.moreSignIn}</span>
-                <ChevronDown
-                  className={cn(
-                    'size-3.5 transition-transform duration-150',
-                    (moreSignInOpen || magicLinkSent) && 'rotate-180',
-                  )}
-                  aria-hidden="true"
-                />
-              </button>
-
-              <AnimatePresence initial={false}>
-                {(moreSignInOpen || magicLinkSent) && (
-                  <motion.div
-                    key="more-signin-options"
-                    initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                    animate={
-                      reduceMotion
-                        ? { opacity: 1, transition: { duration: 0.08 } }
-                        : {
-                            height: 'auto',
-                            opacity: 1,
-                            transition: { duration: 0.2, ease: EASE_OUT },
-                          }
-                    }
-                    exit={
-                      reduceMotion
-                        ? { opacity: 0, transition: { duration: 0.06 } }
-                        : { height: 0, opacity: 0, transition: { duration: 0.14, ease: EASE_OUT } }
-                    }
-                    className="overflow-hidden"
-                  >
-                    <div className="space-y-3 pt-1">
-                      {isGithubOAuthConfigured &&
-                        (isGoogleOAuthConfigured || isTwitterOAuthConfigured) && (
-                          <div
-                            className={cn(
-                              'grid gap-2.5',
-                              isGoogleOAuthConfigured && isTwitterOAuthConfigured
-                                ? 'grid-cols-2'
-                                : 'grid-cols-1',
-                            )}
-                          >
-                            {isGoogleOAuthConfigured && (
-                              <button
-                                type="button"
-                                onClick={() => void handleSocialSignIn('google')}
-                                disabled={authBusy}
-                                aria-label={t.keys.continueWithGoogle}
-                                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                              >
-                                {authBusyProvider === 'google' ? (
-                                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <GoogleAuthIcon className="size-4 shrink-0" />
-                                )}
-                                <span>
-                                  {isTwitterOAuthConfigured ? 'Google' : t.keys.continueWithGoogle}
-                                </span>
-                              </button>
-                            )}
-
-                            {isTwitterOAuthConfigured && (
-                              <button
-                                type="button"
-                                onClick={() => void handleSocialSignIn('twitter')}
-                                disabled={authBusy}
-                                aria-label={t.keys.continueWithTwitter}
-                                className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                              >
-                                {authBusyProvider === 'twitter' ? (
-                                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                                ) : (
-                                  <XAuthIcon className="size-3.5 shrink-0" />
-                                )}
-                                <span>
-                                  {isGoogleOAuthConfigured ? 'X' : t.keys.continueWithTwitter}
-                                </span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                      {!isGithubOAuthConfigured &&
-                        isGoogleOAuthConfigured &&
-                        isTwitterOAuthConfigured && (
-                          <button
-                            type="button"
-                            onClick={() => void handleSocialSignIn('twitter')}
-                            disabled={authBusy}
-                            aria-label={t.keys.continueWithTwitter}
-                            className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:border-foreground/30 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                          >
-                            {authBusyProvider === 'twitter' ? (
-                              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                            ) : (
-                              <XAuthIcon className="size-3.5 shrink-0" />
-                            )}
-                            <span>{t.keys.continueWithTwitter}</span>
-                          </button>
-                        )}
-
-                      <AnimatePresence mode="wait" initial={false}>
-                        {magicLinkSent ? (
-                          <motion.div
-                            key="magic-link-sent"
-                            initial={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, transform: 'translateY(5px)' }
-                            }
-                            animate={{
-                              opacity: 1,
-                              transform: 'translateY(0px)',
-                              transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
-                            }}
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0, transition: { duration: 0.01 } }
-                                : {
-                                    opacity: 0,
-                                    transform: 'translateY(4px)',
-                                    transition: { duration: 0.11, ease: EASE_OUT },
-                                  }
-                            }
-                            className="border-s-2 border-verified ps-3 text-xs text-verified"
-                          >
-                            {ui.magicLinkSentPrefix}{' '}
-                            <span dir="ltr" className="font-mono font-medium">
-                              {email}
-                            </span>
-                            . {ui.magicLinkExpires}
-                          </motion.div>
-                        ) : (
-                          <motion.form
-                            key="magic-link-form"
-                            initial={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, transform: 'translateY(5px)' }
-                            }
-                            animate={{
-                              opacity: 1,
-                              transform: 'translateY(0px)',
-                              transition: { duration: reduceMotion ? 0.01 : 0.18, ease: EASE_OUT },
-                            }}
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0, transition: { duration: 0.01 } }
-                                : {
-                                    opacity: 0,
-                                    transform: 'translateY(4px)',
-                                    transition: { duration: 0.11, ease: EASE_OUT },
-                                  }
-                            }
-                            onSubmit={handleMagicLinkSubmit}
-                            className="space-y-3.5"
-                          >
-                            <input
-                              type="email"
-                              required
-                              dir="ltr"
-                              aria-label={ui.emailAria}
-                              readOnly={authBusy}
-                              value={email}
-                              onFocus={() => setEmailFormEngaged(true)}
-                              onChange={(e) => {
-                                setEmailFormEngaged(true);
-                                setEmail(e.target.value);
-                              }}
-                              placeholder="you@domain.com"
-                              className="h-10 w-full border-b border-border bg-transparent px-1 text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none"
-                            />
-
-                            <AnimatePresence initial={false}>
-                              {(emailFormEngaged || email.trim().length > 0) && (
-                                <motion.div
-                                  key="magic-turnstile"
-                                  initial={
-                                    reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }
-                                  }
-                                  animate={
-                                    reduceMotion
-                                      ? { opacity: 1, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 'auto',
-                                          opacity: 1,
-                                          transition: { duration: 0.2, ease: EASE_DRAWER },
-                                        }
-                                  }
-                                  exit={
-                                    reduceMotion
-                                      ? { opacity: 0, transition: { duration: 0.01 } }
-                                      : {
-                                          height: 0,
-                                          opacity: 0,
-                                          transition: { duration: 0.14, ease: EASE_OUT },
-                                        }
-                                  }
-                                  className="overflow-hidden"
-                                >
-                                  <TurnstileWidget
-                                    onToken={setMagicTurnstileToken}
-                                    resetNonce={magicTurnstileNonce}
-                                  />
-                                </motion.div>
-                              )}
-                            </AnimatePresence>
-
-                            <button
-                              type="submit"
-                              disabled={authBusy || emailChallengePending}
-                              className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-border-strong bg-transparent px-4 text-xs font-medium text-foreground transition-colors hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                            >
-                              <Mail className="size-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {t.keys.emailMagicLink}
-                                {isMagicLinkEmailConfigured ? '' : ` ${ui.previewTag}`}
-                              </span>
-                            </button>
-                          </motion.form>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <AnimatePresence initial={false}>
-                {authError && (
-                  <motion.div
-                    key="keys-auth-error"
-                    initial={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
-                    animate={
-                      reduceMotion
-                        ? { opacity: 1, transition: { duration: 0.1 } }
-                        : {
-                            height: 'auto',
-                            opacity: 1,
-                            transition: { duration: 0.2, ease: EASE_OUT },
-                          }
-                    }
-                    exit={
-                      reduceMotion
-                        ? { opacity: 0, transition: { duration: 0.08 } }
-                        : { height: 0, opacity: 0, transition: { duration: 0.15, ease: EASE_OUT } }
-                    }
-                    className="overflow-hidden"
-                  >
-                    <div className="border-s-2 border-degraded ps-3 text-xs text-degraded">
-                      {authError}
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {localDemoAllowed && (
-                <div className="border-t border-border pt-4">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDemoSignedIn(true);
-                      void invalidateAccountQuotas({
-                        includeBalances: true,
-                        force: true,
-                        authHeaders: { 'x-wireseal-demo-session': '1' },
-                      });
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline underline-offset-4 instrument-press"
-                  >
-                    <KeyRound className="size-3.5" aria-hidden="true" />
-                    <span>{ui.localPreviewSession}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
+      {/* Mandatory Unskippable Legacy Account-Completion Gate */}
+      {isAuthenticated && needsEmailVerification && (
+        <div className="py-4">
+          <LegacyEmailGate
+            returnTo="/keys"
+            activeKeyCount={keys.length}
+            connectedProviderCount={activeConnectedProviderCount}
+            isGithubOAuthConfigured={isGithubOAuthConfigured}
+            isGoogleOAuthConfigured={isGoogleOAuthConfigured}
+            initialError={
+              linkErrorParam === 'email_already_in_use' ||
+              linkErrorParam === 'account_already_linked'
+                ? accountCopy.collisionError
+                : null
+            }
+            onSignedOut={() => {
+              activeAccount.current = null;
+              refreshRef.current?.abort();
+              setDemoSignedIn(false);
+              clearAccountViews();
+              resetAccountQuotas();
+            }}
+          />
         </div>
       )}
 
       {/* Authenticated Console — 3 Focused Top-Level Tabs */}
-      {isAuthenticated && (
+      {isAuthenticated && !needsEmailVerification && (
         <div className="space-y-7">
           <div className="border-b border-border">
             <LayoutGroup id="keys-console-tabs">
@@ -4155,197 +3500,6 @@ export function KeysConsole({
                       <ArrowRight className="size-3 rtl:rotate-180" aria-hidden="true" />
                     </Link>
                   )}
-
-                  {/* Sign-In & Recovery: Full Card Only When Missing Recovery, Else Collapsed one-line disclosure */}
-                  {identities &&
-                    (() => {
-                      const hasVerifiedEmail = Boolean(
-                        !identities.isSyntheticEmail &&
-                        identities.emailVerified &&
-                        identities.email,
-                      );
-                      const anySocialConfigured =
-                        isGithubOAuthConfigured ||
-                        isGoogleOAuthConfigured ||
-                        isTwitterOAuthConfigured;
-                      const hasAnySocialLinked =
-                        identities.githubLinked ||
-                        identities.googleLinked ||
-                        identities.twitterLinked;
-                      const allRecoveryLinked =
-                        hasVerifiedEmail && (hasAnySocialLinked || !anySocialConfigured);
-
-                      const recoveryContent = (
-                        <div className="space-y-2">
-                          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              {!allRecoveryLinked && (
-                                <span className="text-xs font-semibold text-foreground">
-                                  {ui.signInMethodsLabel}
-                                </span>
-                              )}
-
-                              {identities.githubLinked ? (
-                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
-                                  <Github className="size-3 shrink-0" aria-hidden="true" />
-                                  <span>GitHub</span>
-                                  <Check className="size-3 shrink-0" aria-hidden="true" />
-                                </span>
-                              ) : isGithubOAuthConfigured ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleLinkSocial('github')}
-                                  disabled={linkSocialBusy !== null || linkEmailBusy}
-                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                                >
-                                  {linkSocialBusy === 'github' ? (
-                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Github className="size-3 shrink-0" aria-hidden="true" />
-                                  )}
-                                  <span>{ui.linkGithubBtn}</span>
-                                </button>
-                              ) : null}
-
-                              {identities.googleLinked ? (
-                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
-                                  <GoogleAuthIcon className="size-3 shrink-0" />
-                                  <span>Google</span>
-                                  <Check className="size-3 shrink-0" aria-hidden="true" />
-                                </span>
-                              ) : isGoogleOAuthConfigured ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleLinkSocial('google')}
-                                  disabled={linkSocialBusy !== null || linkEmailBusy}
-                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                                >
-                                  {linkSocialBusy === 'google' ? (
-                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <GoogleAuthIcon className="size-3 shrink-0" />
-                                  )}
-                                  <span>{ui.linkGoogleBtn}</span>
-                                </button>
-                              ) : null}
-
-                              {identities.twitterLinked ? (
-                                <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 text-[11px] font-medium text-verified">
-                                  <XAuthIcon className="size-2.5 shrink-0" />
-                                  <span>X</span>
-                                  <Check className="size-3 shrink-0" aria-hidden="true" />
-                                </span>
-                              ) : isTwitterOAuthConfigured ? (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleLinkSocial('twitter')}
-                                  disabled={linkSocialBusy !== null || linkEmailBusy}
-                                  className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-50 instrument-press"
-                                >
-                                  {linkSocialBusy === 'twitter' ? (
-                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <XAuthIcon className="size-2.5 shrink-0" />
-                                  )}
-                                  <span>{ui.linkTwitterBtn}</span>
-                                </button>
-                              ) : null}
-                            </div>
-
-                            {hasVerifiedEmail ? (
-                              <span className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-verified-border bg-verified-bg px-2.5 font-mono text-[11px] font-medium text-verified">
-                                <Mail className="size-3 shrink-0" aria-hidden="true" />
-                                <span dir="ltr" className="truncate">
-                                  {identities.email}
-                                </span>
-                                <Check className="size-3 shrink-0" aria-hidden="true" />
-                              </span>
-                            ) : (
-                              <form
-                                onSubmit={handleLinkEmailSubmit}
-                                className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap"
-                              >
-                                <input
-                                  type="email"
-                                  required
-                                  dir="ltr"
-                                  value={linkEmailInput}
-                                  onChange={(e) => {
-                                    const action = vaultActions.current.get('link-account');
-                                    if (action) action.edited = true;
-                                    setLinkEmailInput(e.target.value);
-                                    if (linkInlineFeedback) setLinkInlineFeedback(null);
-                                  }}
-                                  placeholder={ui.linkEmailPlaceholder}
-                                  aria-label={ui.emailAria}
-                                  className="h-7 min-w-44 flex-1 border-b border-border bg-transparent px-1 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none sm:w-52 sm:flex-none"
-                                />
-                                <button
-                                  type="submit"
-                                  disabled={linkEmailBusy || linkSocialBusy !== null || !linkEmailInput.trim()}
-                                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border-strong bg-background/60 px-3 text-[11.5px] font-medium text-foreground transition-colors hover:border-foreground/35 hover:bg-surface-hover disabled:opacity-45 instrument-press"
-                                >
-                                  {linkEmailBusy ? (
-                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                                  ) : (
-                                    <Mail className="size-3 shrink-0" aria-hidden="true" />
-                                  )}
-                                  <span>{linkEmailBusy ? ui.linkingBtn : ui.linkEmailBtn}</span>
-                                </button>
-                              </form>
-                            )}
-                          </div>
-
-                          {linkInlineFeedback && (
-                            <div
-                              role={linkInlineFeedback.status === 'ok' ? 'status' : 'alert'}
-                              className={cn(
-                                'flex items-center justify-between gap-2 border-s-2 ps-2.5 text-[11.5px]',
-                                linkInlineFeedback.status === 'ok'
-                                  ? 'border-verified text-verified'
-                                  : 'border-failed text-failed',
-                              )}
-                            >
-                              <span>{linkInlineFeedback.message}</span>
-                              <button
-                                type="button"
-                                onClick={() => setLinkInlineFeedback(null)}
-                                aria-label={ui.dismiss}
-                                className="cursor-pointer text-muted-foreground hover:text-foreground instrument-press"
-                              >
-                                <X className="size-3" aria-hidden="true" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      );
-
-                      if (allRecoveryLinked) {
-                        return (
-                          <MinimalDisclosure
-                            compact
-                            className="group border-t border-border/70 pt-3"
-                            summaryClassName="flex cursor-pointer list-none items-center justify-between gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden"
-                            title={
-                              <>
-                                <span>{ui.signInMethodsLabel}</span>
-                              </>
-                            }
-                          >
-                            <div className="mt-3">{recoveryContent}</div>
-                          </MinimalDisclosure>
-                        );
-                      }
-
-                      return (
-                        <section
-                          aria-label={ui.signInMethodsLabel}
-                          className="rounded-xl border border-border bg-surface px-4 py-3"
-                        >
-                          {recoveryContent}
-                        </section>
-                      );
-                    })()}
                 </div>
               )}
 

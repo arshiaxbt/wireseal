@@ -3385,7 +3385,13 @@ export async function executeRoutedInference(options: {
       }
       lastError = clientUpstreamError(err, request.redactActive === true);
 
+      const structuralPaidFlip = classifyStructuralPaidFlipError(
+        err.status,
+        err.message,
+        err.code,
+      );
       if (
+        structuralPaidFlip ||
         err.status === 402 ||
         err.status === 404 ||
         err.status === 410 ||
@@ -3397,8 +3403,10 @@ export async function executeRoutedInference(options: {
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: err.status,
-          errorCode:
-            err.status === 404 || err.status === 410
+          paidFlip: structuralPaidFlip,
+          errorCode: structuralPaidFlip
+            ? 'paid_flip'
+            : err.status === 404 || err.status === 410
               ? `upstream_${err.status}`
               : err.code,
           errorMessage: err.message,
@@ -3698,4 +3706,46 @@ export async function executeRoutedInference(options: {
       },
     })
   );
+}
+
+const STRUCTURAL_PAID_FLIP_PATTERNS: readonly RegExp[] = [
+  /\bfree\s+tier\s+(?:has\s+|was\s+|is\s+)?(?:ended|expired|discontinued|disabled|removed|retired|no\s+longer\s+available)\b/i,
+  /\bfree\s+plan\s+(?:has\s+|was\s+|is\s+)?(?:ended|expired|discontinued|disabled|removed|retired|no\s+longer\s+available)\b/i,
+  /\bpaid[- ]only\b/i,
+  /\bcredit[\s_-]?card[\s_-]?required\b/i,
+  /\bupgrade\s+(?:your\s+)?(?:plan|tier|account|subscription)\b/i,
+  /\bbilling[\s_-]?required\b/i,
+  /\bno\s+longer\s+free\b/i,
+  /\brequires?\s+(?:a\s+)?paid\s+(?:plan|tier|subscription|account)\b/i,
+];
+
+const PERSONAL_EXHAUSTION_PATTERNS: readonly RegExp[] = [
+  /\binsufficient[\s_-]?(?:credits|balance|funds|quota)\b/i,
+  /\brate[\s_-]?limit/i,
+  /\bquota[\s_-]?exceeded\b/i,
+  /\btoo\s+many\s+requests\b/i,
+];
+
+/**
+ * Classifies provider-wide structural paid-flip error envelopes on HTTP 400/402/403
+ * (e.g., "free tier ended", "paid only", "credit card required", "upgrade plan", "billing required").
+ * Strictly excludes per-user account exhaustion (429 / personal insufficient balance) so one user's
+ * exhausted account never poisons other users globally.
+ */
+export function classifyStructuralPaidFlipError(
+  status: number,
+  message?: string | null,
+  code?: string | null,
+): boolean {
+  if (status !== 400 && status !== 402 && status !== 403) return false;
+  const combined = `${code ?? ''} ${message ?? ''}`.trim();
+  if (!combined) return false;
+  const matchesStructural = STRUCTURAL_PAID_FLIP_PATTERNS.some((re) => re.test(combined));
+  if (!matchesStructural) return false;
+  if (status === 402 && PERSONAL_EXHAUSTION_PATTERNS.some((re) => re.test(combined))) {
+    return /\bfree\s+(?:tier|plan)\s+(?:has\s+|was\s+|is\s+)?(?:ended|expired|discontinued|disabled|removed|retired|no\s+longer\s+available)|\bpaid[- ]only|\bcredit[\s_-]?card[\s_-]?required|\bno\s+longer\s+free/i.test(
+      combined,
+    );
+  }
+  return true;
 }

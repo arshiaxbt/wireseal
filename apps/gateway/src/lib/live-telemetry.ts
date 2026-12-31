@@ -132,6 +132,7 @@ interface PendingObservation {
   readonly completionTokens: number;
   readonly observedAtIso: string;
   readonly silentSwap?: boolean;
+  readonly paidFlip?: boolean;
   readonly errorCode?: string;
 }
 
@@ -231,6 +232,14 @@ function applyObservationToBucket(bucket: ProviderRollingTelemetry, obs: Pending
     bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
     bucket.consecutive404Failures = 0;
     bucket.lastErrorCode = 'silent_swap';
+  } else if (obs.paidFlip) {
+    if (obs.status === 402) {
+      bucket.balance402Count24h += 1;
+    }
+    bucket.consecutiveFailures = (bucket.consecutiveFailures ?? 0) + 1;
+    bucket.consecutive404Failures = 0;
+    // Only trusted local gateway paid-flip classification may emit global paid_flip quarantine.
+    bucket.lastErrorCode = 'paid_flip';
   } else if (obs.status >= 200 && obs.status < 300) {
     bucket.successes24h += 1;
     bucket.consecutiveFailures = 0;
@@ -511,6 +520,7 @@ export function recordLiveProviderObservation(
     readonly latencyMs: number;
     readonly completionTokens: number;
     readonly silentSwap?: boolean;
+    readonly paidFlip?: boolean;
     readonly errorCode?: string;
     readonly errorMessage?: string;
     readonly nowMs?: number;
@@ -525,7 +535,7 @@ export function recordLiveProviderObservation(
   expireWindow(nowMs);
   // Local account limits belong to the per-key coordinator. In particular a BYOK
   // credential can share its provider ID with a keyless pool.
-  if (input.quotaSource && input.quotaSource !== 'zero-signup-cloud' && !input.silentSwap &&
+  if (input.quotaSource && input.quotaSource !== 'zero-signup-cloud' && !input.silentSwap && !input.paidFlip &&
       (input.status === 402 || input.status === 429 ||
        (input.status >= 500 && ZERO_SIGNUP_CLOUD_PROVIDER_SET.has(input.provider as UpstreamProviderId)))) {
     return Promise.resolve();
@@ -540,6 +550,7 @@ export function recordLiveProviderObservation(
     completionTokens: input.completionTokens,
     observedAtIso: new Date(nowMs).toISOString(),
     ...(input.silentSwap ? { silentSwap: true } : {}),
+    ...(input.paidFlip ? { paidFlip: true } : {}),
     ...(input.errorCode ? { errorCode: input.errorCode } : {}),
   };
 
@@ -664,6 +675,7 @@ export function recordLiveTelemetryFailure(
     readonly quotaSource?: string;
     readonly status: number;
     readonly silentSwap?: boolean;
+    readonly paidFlip?: boolean;
     readonly errorCode?: string;
     readonly errorMessage?: string;
     readonly latencyMs?: number;
@@ -686,6 +698,7 @@ export function recordLiveTelemetryFailure(
       latencyMs: input.latencyMs ?? 0,
       completionTokens: 0,
       silentSwap: input.silentSwap,
+      paidFlip: input.paidFlip,
       errorCode: input.errorCode,
       errorMessage: input.errorMessage,
       nowMs,

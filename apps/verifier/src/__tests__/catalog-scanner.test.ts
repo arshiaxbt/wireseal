@@ -1,20 +1,31 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 interface ScannerModule {
+  STRICT_ZDR_PROVIDER_ALLOWLIST: ReadonlySet<string>;
+  detectModelIdentityMismatches(
+    allModels: readonly Record<string, unknown>[],
+    mediaModels?: readonly Record<string, unknown>[],
+  ): Array<{ wiresealId: string; provider: string; upstreamModelId: string; reason: string }>;
+  detectPricingEntitlementDrift(
+    htmlOrText: string,
+    providerId: string,
+  ): { provider: string; matchedPhrase: string; snippet: string } | null;
   diffBlockRunRows(payload: unknown, routes: unknown[]): { paidFlips: unknown[]; retired: unknown[]; liveFreeCount: number };
   shouldHoldScannerIssue(summary: unknown): boolean;
   loadCurrentCatalog(): Promise<{
     schemaIssues: string[];
     zdrMismatches: unknown[];
+    identityMismatches: unknown[];
     excludedZdrRoutes: Array<{ provider: string; reason: string }>;
   }>;
   validReleaseDate(value: unknown): boolean;
   formatMarkdown(summary: Record<string, unknown>): string;
   probePublicReachability(meta: { signupUrl: string }): Promise<{ kind: string; error?: string }>;
-  reconcileZdr(route: Record<string, string>, inventory: Record<string, unknown>[]): string | null;
+  reconcileZdr(route: Record<string, string>, inventory: Record<string, unknown>[], providerPolicy?: string): string | null;
   diffGenericRows(
     providerId: string,
     mode: string,
@@ -252,5 +263,117 @@ describe('Free-model catalog scanner discovery & tier filtering', () => {
       providers: ['synap402', 'runcrate'],
       latestCreated: '2026-10-31',
     });
+  });
+
+  it('enforces strict ZDR allowlist, catches cross-family model-identity mismatches, detects pricing drift, and ensures workflow always alerts on partial scans', async () => {
+    const {
+      STRICT_ZDR_PROVIDER_ALLOWLIST,
+      detectModelIdentityMismatches,
+      detectPricingEntitlementDrift,
+      reconcileZdr,
+      shouldHoldScannerIssue,
+      loadCurrentCatalog,
+      formatMarkdown,
+    } = await loadScanner();
+
+    // 1. Strict ZDR allowlist permits ONLY cloudflare-workers-ai
+    expect([...STRICT_ZDR_PROVIDER_ALLOWLIST]).toEqual(['cloudflare-workers-ai']);
+    expect(
+      reconcileZdr(
+        { provider: 'vaaya', upstreamModelId: 'm', privacyPolicy: 'zdr' },
+        [],
+        'zdr',
+      ),
+    ).toBe('not-in-strict-zdr-allowlist');
+    expect(
+      reconcileZdr(
+        { provider: 'cloudflare-workers-ai', upstreamModelId: '@cf/openai/gpt-oss-120b', privacyPolicy: 'zdr' },
+        [],
+        'zdr',
+      ),
+    ).toBeNull();
+
+    // 2. Cross-family model-identity mismatch detector catches BAAI/bge-m3 under qwen & VL->text swaps
+    const badMismatches = detectModelIdentityMismatches(
+      [
+        {
+          id: 'nvidia/nemotron-3.5-super-vl:free',
+          routes: [{ provider: 'blockrun', upstreamModelId: 'nvidia/nemotron-3-super-120b' }],
+        },
+        {
+          id: 'deepseek/deepseek-v4.1-flash-1214',
+          routes: [{ provider: 'mock', upstreamModelId: 'qwen/qwen3-32b' }],
+        },
+      ],
+      [
+        {
+          id: 'qwen/qwen3-embedding-8b:free',
+          routes: [{ provider: 'gonka', upstreamModelId: 'BAAI/bge-m3' }],
+        },
+      ],
+    );
+    expect(badMismatches).toHaveLength(3);
+    expect(badMismatches.map((m) => m.wiresealId)).toEqual([
+      'nvidia/nemotron-3.5-super-vl:free',
+      'deepseek/deepseek-v4.1-flash-1214',
+      'qwen/qwen3-embedding-8b:free',
+    ]);
+
+    // 3. Pricing/entitlement drift detector flags shutdown notices and ignores "no credit card required"
+    expect(
+      detectPricingEntitlementDrift(
+        '<html><body><p>Notice: Our free tier has ended as of today.</p></body></html>',
+        'example',
+      ),
+    ).toMatchObject({ provider: 'example' });
+    expect(
+      detectPricingEntitlementDrift(
+        '<html><body><p>Get started free — no credit card required. Paid plans available.</p></body></html>',
+        'example',
+      ),
+    ).toBeNull();
+
+    // 4. Current live catalog has zero identity mismatches & zero ZDR mismatches
+    vi.stubGlobal('fetch', async () => Response.json({ data: [{ model_id: 'x', status: 0, safety_retention: false }] }));
+    try {
+      const catalog = await loadCurrentCatalog();
+      expect(catalog.identityMismatches).toEqual([]);
+      expect(catalog.zdrMismatches).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // 5. Partial-coverage issue hold respects identityMismatches & pricingDrifts, and Markdown renders warnings
+    expect(
+      shouldHoldScannerIssue({
+        totals: { unreachable: 2, paidFlips: 0, retired: 0 },
+        zdrMismatches: [],
+        identityMismatches: [{ wiresealId: 'qwen/a', provider: 'p', upstreamModelId: 'bge-m3', reason: 'cross-family-upstream-mismatch' }],
+        pricingDrifts: [],
+        schemaIssues: [],
+      }),
+    ).toBe(false);
+    const md = formatMarkdown({
+      scannedAt: '2026-12-30',
+      catalog: { llmCount: 54, mediaCount: 51, providerCount: 48 },
+      results: [],
+      totals: { unreachable: 1, paidFlips: 0, retired: 0, newModels: 0 },
+      zdrMismatches: [],
+      identityMismatches: [{ wiresealId: 'qwen/a', provider: 'p', upstreamModelId: 'bge-m3', reason: 'cross-family-upstream-mismatch' }],
+      pricingDrifts: [{ provider: 'p', url: 'https://example.test/pricing', matchedPhrase: 'free tier has ended' }],
+      schemaIssues: [],
+    });
+    expect(md).toContain('## Model-Identity Mismatch Alerts');
+    expect(md).toContain('## Pricing & Entitlement Drift Alerts');
+    expect(md).toContain('## Partial Coverage Warning');
+
+    // 6. GitHub Actions workflow runs publish/issue step with if: always() and checks identityMismatches
+    const workflow = readFileSync(
+      resolve(process.cwd(), '../../.github/workflows/free-model-scanner.yml'),
+      'utf8',
+    );
+    expect(workflow).toContain('if: always()');
+    expect(workflow).toContain('identityMismatches');
+    expect(workflow).toContain('pricingDrifts');
   });
 });

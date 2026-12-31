@@ -1055,4 +1055,121 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(seenMaxTokens).toBe(64);
     expect(glyphRes.passed).toBe(true);
   });
+
+  it('auto-quarantines BYOK routes immediately on structural paid_flip/410 (2h decay) and at 3x consecutive 404 (30m decay), while isolating personal 402/429', () => {
+    const model = getModelById('qwen/qwen3.8-27b')!;
+    const groqRoute = model.routes.find((r) => r.provider === 'groq')!;
+    const routeKey = makeRouteKey(groqRoute.provider, groqRoute.upstreamModelId);
+    const t0 = '2026-12-30T10:00:00.000Z';
+    const tPlus2h05m = '2026-12-30T12:05:00.000Z';
+
+    // 1. Personal 402 & 429 MUST NOT prune globally on BYOK
+    for (const personalCode of ['upstream_402', 'upstream_429'] as const) {
+      const personalRes = reconcileModelHealthSnapshot({
+        previous: null,
+        probeOutcomes: [],
+        passiveObservations: [
+          {
+            quotaSource: 'byok',
+            modelId: model.id,
+            provider: 'groq',
+            routeKey,
+            calls24h: 5,
+            successes24h: 0,
+            rateLimit429Count24h: personalCode === 'upstream_429' ? 5 : 0,
+            balance402Count24h: personalCode === 'upstream_402' ? 5 : 0,
+            error5xxCount24h: 0,
+            silentSwapCount24h: 0,
+            consecutiveFailures: 5,
+            hasExplicitConsecutive: true,
+            lastObservedAt: t0,
+            lastErrorCode: personalCode,
+          },
+        ],
+        offlineProviders: new Set(),
+        nowIso: t0,
+        probesExecuted: 0,
+      });
+      expect(personalRes.snapshot.models[model.id]?.routes[routeKey]?.state, personalCode).not.toBe('pruned');
+    }
+
+    // 2. Structural paid_flip prunes immediately with 2h half-open decay
+    const paidFlipRes = reconcileModelHealthSnapshot({
+      previous: null,
+      probeOutcomes: [],
+      passiveObservations: [
+        {
+          quotaSource: 'byok',
+          modelId: model.id,
+          provider: 'groq',
+          routeKey,
+          calls24h: 1,
+          successes24h: 0,
+          rateLimit429Count24h: 0,
+          balance402Count24h: 0,
+          error5xxCount24h: 0,
+          silentSwapCount24h: 0,
+          consecutiveFailures: 1,
+          hasExplicitConsecutive: true,
+          lastObservedAt: t0,
+          lastErrorCode: 'paid_flip',
+        },
+      ],
+      offlineProviders: new Set(),
+      nowIso: t0,
+      probesExecuted: 0,
+    });
+    expect(paidFlipRes.snapshot.models[model.id]?.routes[routeKey]?.state).toBe('pruned');
+
+    // Half-open recovery after 2h window transitions pruned -> degraded (trial traffic allowed),
+    // then degraded -> healthy after the 30m degraded decay window with no fresh failures
+    const decayedRes = reconcileModelHealthSnapshot({
+      previous: paidFlipRes.snapshot,
+      probeOutcomes: [],
+      passiveObservations: [],
+      offlineProviders: new Set(),
+      nowIso: tPlus2h05m,
+      probesExecuted: 0,
+    });
+    expect(decayedRes.snapshot.models[model.id]?.routes[routeKey]?.state).toBe('degraded');
+
+    const fullyRecoveredRes = reconcileModelHealthSnapshot({
+      previous: decayedRes.snapshot,
+      probeOutcomes: [],
+      passiveObservations: [],
+      offlineProviders: new Set(),
+      nowIso: '2026-12-30T12:40:00.000Z',
+      probesExecuted: 0,
+    });
+    expect(fullyRecoveredRes.snapshot.models[model.id]?.routes[routeKey]?.state).toBe('healthy');
+
+    // 3. Repeated 404 (3 consecutive) prunes globally on BYOK
+    const fourOhFourRes = reconcileModelHealthSnapshot({
+      previous: null,
+      probeOutcomes: [],
+      passiveObservations: [
+        {
+          quotaSource: 'byok',
+          modelId: model.id,
+          provider: 'groq',
+          routeKey,
+          calls24h: 3,
+          successes24h: 0,
+          rateLimit429Count24h: 0,
+          balance402Count24h: 0,
+          error5xxCount24h: 0,
+          silentSwapCount24h: 0,
+          consecutiveFailures: 3,
+          consecutive404Failures: 3,
+          hasExplicitConsecutive: true,
+          lastObservedAt: t0,
+          lastErrorCode: 'upstream_404',
+        },
+      ],
+      offlineProviders: new Set(),
+      nowIso: t0,
+      probesExecuted: 0,
+    });
+    expect(fourOhFourRes.snapshot.models[model.id]?.routes[routeKey]?.state).toBe('pruned');
+  });
 });

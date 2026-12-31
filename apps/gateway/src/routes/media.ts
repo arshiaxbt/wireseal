@@ -96,6 +96,7 @@ import {
 } from '../lib/redact-shield.js';
 import { SigningKeyUnavailableError } from '../lib/signing.js';
 import {
+  classifyStructuralPaidFlipError,
   getEffectiveProviderSpeedScore,
   isNeverStopHeaderEnabled,
   isRouteQuarantined,
@@ -1653,13 +1654,30 @@ async function executeMediaCandidates(
             });
       lastError = mediaErr;
 
-      if (mediaErr.status === 402 || mediaErr.status === 429 || mediaErr.status >= 500) {
+      const structuralPaidFlip = classifyStructuralPaidFlipError(
+        mediaErr.status,
+        mediaErr.message,
+        mediaErr.code,
+      );
+      if (
+        structuralPaidFlip ||
+        mediaErr.status === 402 ||
+        mediaErr.status === 404 ||
+        mediaErr.status === 410 ||
+        mediaErr.status === 429 ||
+        mediaErr.status >= 500
+      ) {
         const failTelemetry = recordLiveTelemetryFailure(c.env, {
           quotaSource: candidate.quotaSource,
           provider: candidate.route.provider,
           modelId: candidate.model.id,
           status: mediaErr.status,
-          errorCode: mediaErr.code,
+          paidFlip: structuralPaidFlip,
+          errorCode: structuralPaidFlip
+            ? 'paid_flip'
+            : mediaErr.status === 404 || mediaErr.status === 410
+              ? `upstream_${mediaErr.status}`
+              : mediaErr.code,
           errorMessage: mediaErr.message,
           nowMs: runtime.now(),
         });

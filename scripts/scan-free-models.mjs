@@ -47,6 +47,9 @@ export {
   isKiloFreeRow,
   isOpenRouterFreeRow,
   summarizeDiscoveryGaps,
+  STRICT_ZDR_PROVIDER_ALLOWLIST,
+  detectModelIdentityMismatches,
+  detectPricingEntitlementDrift,
 };
 
 const execFileAsync = promisify(execFile);
@@ -79,6 +82,133 @@ const STARTER_CREDIT_DOMAIN_RE =
 
 const PAID_FLIP_ERROR_RE =
   /payment[\s_-]?required|insufficient[\s_-]?(?:credits|balance|quota)|billing[\s_-]?required|upgrade[\s_-]?(?:plan|tier)|paid[\s_-]?only|credit[\s_-]?card[\s_-]?required/i;
+
+/**
+ * Only providers with independently verified stateless zero-data-retention guarantees
+ * may hold `privacyPolicy: 'zdr'` in Wireseal's catalog.
+ */
+const STRICT_ZDR_PROVIDER_ALLOWLIST = new Set(['cloudflare-workers-ai']);
+
+const PRICING_DRIFT_FREE_SHUTDOWN_PATTERNS = [
+  /\bfree\s+tier\s+(?:has\s+|was\s+|is\s+)?(?:ended|discontinued|retired|shut\s*down|removed|deprecated|closed|no\s+longer\s+available)\b/i,
+  /\bfree\s+plan\s+(?:has\s+|was\s+|is\s+)?(?:ended|discontinued|retired|removed|no\s+longer\s+available)\b/i,
+  /\bno\s+longer\s+(?:offer(?:s|ing)?|provid(?:e|es|ing)|available\s+for)\s+(?:a\s+)?free\s+(?:tier|plan|api|access)\b/i,
+  /\bcredit\s+card\s+(?:is\s+now\s+|is\s+)?required\s+for\s+(?:all|api|every)\b/i,
+  /\bapi\s+(?:access\s+)?is\s+(?:now\s+)?paid[- ]only\b/i,
+  /\bbilling\s+(?:is\s+now\s+|is\s+)?required\s+to\s+(?:use|access|call)\b/i,
+];
+
+const PRICING_DRIFT_NEGATION_RE =
+  /\bno\s+credit\s+card\s+required|\bwithout\s+(?:a\s+)?credit\s+card|\bfree\s+tier\s+remains/i;
+
+function detectPricingEntitlementDrift(rawHtmlOrText, providerId) {
+  if (typeof rawHtmlOrText !== 'string' || !rawHtmlOrText.trim()) return null;
+  const plain = rawHtmlOrText
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!plain) return null;
+  for (const re of PRICING_DRIFT_FREE_SHUTDOWN_PATTERNS) {
+    const match = re.exec(plain);
+    if (!match) continue;
+    const start = Math.max(0, match.index - 60);
+    const end = Math.min(plain.length, match.index + match[0].length + 60);
+    const snippet = plain.slice(start, end).trim();
+    if (PRICING_DRIFT_NEGATION_RE.test(snippet)) continue;
+    return {
+      provider: providerId,
+      matchedPhrase: match[0],
+      snippet,
+    };
+  }
+  return null;
+}
+
+const IDENTITY_FAMILY_RULES = [
+  {
+    canonicalPrefix: /^qwen\//i,
+    expectedTokens: /\bqwen\d*/i,
+    forbiddenTokens: /\b(?:bge\s*m3|baai|llama|deepseek|mistral|gemma|glm|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^deepseek\//i,
+    expectedTokens: /\bdeepseek\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|llama|glm|mistral|gemma|gpt|claude|nemotron|bge\s*m3)\b/i,
+  },
+  {
+    canonicalPrefix: /^z-ai\/glm/i,
+    expectedTokens: /\bglm\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|mistral|gemma|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^mistralai\//i,
+    expectedTokens: /\b(?:mistral|devstral|codestral|pixtral|ministral)\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|gemma|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^meta(?:-llama)?\//i,
+    expectedTokens: /\b(?:llama|muse)\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|glm|mistral|gemma|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^google\/gemma/i,
+    expectedTokens: /\bgemma\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|mistral|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^google\/gemini/i,
+    expectedTokens: /\bgemini\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|mistral|gpt|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^openai\/gpt/i,
+    expectedTokens: /\bgpt\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|mistral|gemma|claude|nemotron)\b/i,
+  },
+  {
+    canonicalPrefix: /^nvidia\/nemotron/i,
+    expectedTokens: /\bnemotron\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|mistral|gemma|gpt|claude)\b/i,
+  },
+  {
+    canonicalPrefix: /^moonshotai\/kimi/i,
+    expectedTokens: /\bkimi\b/i,
+    forbiddenTokens: /\b(?:qwen\d*|deepseek|llama|glm|mistral|gemma|gpt|claude|nemotron)\b/i,
+  },
+];
+
+function detectModelIdentityMismatches(allModels = [], mediaModels = []) {
+  const mismatches = [];
+  for (const model of [...allModels, ...mediaModels]) {
+    const rule = IDENTITY_FAMILY_RULES.find((r) => r.canonicalPrefix.test(model.id));
+    for (const route of model.routes ?? []) {
+      const upstream = String(route.upstreamModelId ?? '');
+      // Check known vision/VL vs text-only downgrade mismatches (e.g. nemotron-3.5-super-vl -> nemotron-3-super-120b)
+      if (/nemotron-3\.5-super-vl/i.test(model.id) && !/vl|3\.5/i.test(upstream)) {
+        mismatches.push({
+          wiresealId: model.id,
+          provider: route.provider,
+          upstreamModelId: upstream,
+          reason: 'vision-to-text-family-mismatch',
+        });
+        continue;
+      }
+      if (!rule) continue;
+      const normalized = upstream.replace(/[-_./:]+/g, ' ');
+      if (rule.forbiddenTokens.test(normalized) && !rule.expectedTokens.test(normalized)) {
+        mismatches.push({
+          wiresealId: model.id,
+          provider: route.provider,
+          upstreamModelId: upstream,
+          reason: 'cross-family-upstream-mismatch',
+        });
+      }
+    }
+  }
+  return mismatches;
+}
 
 /**
  * Provider-specific scanner configuration covering every zero-card provider.
@@ -148,15 +278,18 @@ const PROVIDER_SCAN_CONFIG = {
   groq: {
     strategy: 'openai-keyed-or-probe',
     modelsUrl: 'https://api.groq.com/openai/v1/models',
+    pricingUrl: 'https://console.groq.com/docs/rate-limits',
     envVars: ['GROQ_API_KEY', 'BYOK_GROQ_API_KEY'],
     filterSuggestion: (id) => !id.includes('whisper'),
   },
   'google-ai-studio': {
     strategy: 'google-ai-studio',
+    pricingUrl: 'https://ai.google.dev/gemini-api/docs/pricing',
     envVars: ['GOOGLE_AI_STUDIO_API_KEY', 'GEMINI_API_KEY', 'BYOK_GOOGLE_AI_STUDIO_API_KEY'],
   },
   'cloudflare-workers-ai': {
     strategy: 'cloudflare-workers-ai',
+    pricingUrl: 'https://developers.cloudflare.com/workers-ai/platform/pricing/',
     envVars: ['CLOUDFLARE_WORKERS_AI_KEY', 'BYOK_CLOUDFLARE_WORKERS_AI_KEY'],
   },
   cohere: {
@@ -302,14 +435,17 @@ const PROVIDER_SCAN_CONFIG = {
   },
   'ocr-space': {
     strategy: 'media-keyed-or-probe',
+    pricingUrl: 'https://ocr.space/ocrapi',
     envVars: ['OCR_SPACE_API_KEY', 'BYOK_OCR_SPACE_API_KEY'],
   },
   openalex: {
     strategy: 'media-keyed-or-probe',
+    pricingUrl: 'https://developers.openalex.org/guides/rate-limits-and-authentication',
     envVars: ['OPENALEX_API_KEY', 'BYOK_OPENALEX_API_KEY'],
   },
   tavily: {
     strategy: 'media-keyed-or-probe',
+    pricingUrl: 'https://docs.tavily.com/documentation/api-credits',
     envVars: ['TAVILY_API_KEY', 'BYOK_TAVILY_API_KEY'],
   },
 };
@@ -679,6 +815,9 @@ function strictPolicyBlock(route, inventory) {
 export function reconcileZdr(route, inventory, providerPolicy) {
   const block = strictPolicyBlock(route, inventory);
   if (block) return route.privacyPolicy === 'zdr' ? block : null;
+  if (route.privacyPolicy === 'zdr' && !STRICT_ZDR_PROVIDER_ALLOWLIST.has(route.provider)) {
+    return 'not-in-strict-zdr-allowlist';
+  }
   return providerPolicy && route.privacyPolicy !== providerPolicy ? providerPolicy : null;
 }
 
@@ -691,6 +830,23 @@ export async function loadCurrentCatalog() {
   const zdrMismatches = [];
   const schemaIssues = [];
   const excludedZdrRoutes = [];
+  const identityMismatches = detectModelIdentityMismatches(
+    modelsMod.ALL_MODELS,
+    mediaMod.MEDIA_MODELS,
+  );
+  for (const providerMeta of modelsMod.PROVIDER_LIST ?? []) {
+    if (
+      providerMeta.privacyPolicy === 'zdr' &&
+      !STRICT_ZDR_PROVIDER_ALLOWLIST.has(providerMeta.id)
+    ) {
+      zdrMismatches.push({
+        wiresealId: `provider:${providerMeta.id}`,
+        provider: providerMeta.id,
+        routePolicy: providerMeta.privacyPolicy,
+        providerPolicy: 'not-in-strict-zdr-allowlist',
+      });
+    }
+  }
   let inventory = null;
   try {
     const { data } = await fetchJson('https://openrouter.ai/api/v1/endpoints/zdr');
@@ -769,6 +925,7 @@ export async function loadCurrentCatalog() {
     routesByProvider,
     zdrMismatches,
     excludedZdrRoutes,
+    identityMismatches,
     schemaIssues,
   };
 }
@@ -1265,11 +1422,49 @@ async function scanCloudflareWorkersAi(providerMeta, existingRoutes) {
   };
 }
 
+async function probePricingEntitlementDrift(providerMeta, cfg) {
+  const targetUrl = cfg?.pricingUrl ?? cfg?.entitlementUrl ?? null;
+  if (!targetUrl) return null;
+  try {
+    const res = await fetchWithTimeout(targetUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { Accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
+    });
+    if (!res.ok) return null;
+    const text = (await res.text()).slice(0, 250_000);
+    const drift = detectPricingEntitlementDrift(text, providerMeta.id);
+    if (!drift) return null;
+    return { ...drift, url: targetUrl };
+  } catch {
+    return null;
+  }
+}
+
 async function scanProvider(providerMeta, existingRoutes, syntheticPaidFlip) {
   const cfg = PROVIDER_SCAN_CONFIG[providerMeta.id] ?? {
     strategy: 'openai-keyed-or-probe',
     envVars: [`${providerMeta.id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`],
   };
+  const result = await scanProviderCore(providerMeta, cfg, existingRoutes, syntheticPaidFlip);
+  const pricingDrift = await probePricingEntitlementDrift(providerMeta, cfg);
+  if (pricingDrift) {
+    result.pricingDrift = pricingDrift;
+    result.paidFlips = [
+      ...(result.paidFlips ?? []),
+      {
+        wiresealId: `provider:${providerMeta.id}`,
+        upstreamModelId: pricingDrift.url,
+        promptPrice: 'pricing-entitlement-drift',
+        completionPrice: pricingDrift.matchedPhrase,
+        source: 'pricing-entitlement-drift',
+      },
+    ];
+  }
+  return result;
+}
+
+async function scanProviderCore(providerMeta, cfg, existingRoutes, syntheticPaidFlip) {
 
   if (BANNED_PROVIDER_SET.has(providerMeta.id) || STARTER_CREDIT_DOMAIN_RE.test(providerMeta.inferenceBaseUrl)) {
     return {
@@ -1454,9 +1649,11 @@ function formatMarkdown(summary) {
     `- **Current catalog:** ${summary.catalog.llmCount} LLMs + ${summary.catalog.mediaCount} multimodal/decision models across ${summary.catalog.providerCount} zero-card providers`,
     `- **Providers checked:** ${summary.results.filter((r) => r.ok).length}/${summary.results.length} reachable (${modeBreakdown})`,
     `- **Paid-flip alerts:** ${summary.totals.paidFlips}`,
+    `- **Pricing/entitlement drifts:** ${summary.pricingDrifts?.length ?? 0}`,
     `- **Retired upstream routes:** ${summary.totals.retired}`,
     `- **Unreachable providers:** ${summary.totals.unreachable}`,
     `- **ZDR policy mismatches:** ${summary.zdrMismatches?.length ?? 0}`,
+    `- **Model-identity mismatches:** ${summary.identityMismatches?.length ?? 0}`,
     `- **Schema audit issues:** ${summary.schemaIssues?.length ?? 0}`,
     `- **Candidate new free models:** ${summary.totals.newModels}`,
     ...(summary.verifyCandidatesEnabled
@@ -1476,6 +1673,41 @@ function formatMarkdown(summary) {
     lines.push('## Routes excluded from strict ZDR', '',
       ...summary.excludedZdrRoutes.map(({ wiresealId, provider, reason }) =>
         `- ${wiresealId} (${provider}) — ${reason}`), '');
+  }
+
+  if (Array.isArray(summary.identityMismatches) && summary.identityMismatches.length > 0) {
+    lines.push(
+      '## Model-Identity Mismatch Alerts',
+      '',
+      '| Wireseal ID | Provider | Upstream Model ID | Reason |',
+      '| :--- | :--- | :--- | :--- |',
+      ...summary.identityMismatches.map(
+        (m) => `| \`${m.wiresealId}\` | \`${m.provider}\` | \`${m.upstreamModelId}\` | \`${m.reason}\` |`,
+      ),
+      '',
+    );
+  }
+
+  if (Array.isArray(summary.pricingDrifts) && summary.pricingDrifts.length > 0) {
+    lines.push(
+      '## Pricing & Entitlement Drift Alerts',
+      '',
+      '| Provider | URL | Matched Signal |',
+      '| :--- | :--- | :--- |',
+      ...summary.pricingDrifts.map(
+        (d) => `| \`${d.provider}\` | ${d.url ?? '—'} | ${d.matchedPhrase} |`,
+      ),
+      '',
+    );
+  }
+
+  if (summary.totals?.unreachable > 0) {
+    lines.push(
+      '## Partial Coverage Warning',
+      '',
+      `${summary.totals.unreachable} provider(s) were unreachable during this scan; automatic issue closure is suppressed until coverage recovers.`,
+      '',
+    );
   }
 
   if (Array.isArray(summary.zdrMismatches) && summary.zdrMismatches.length > 0) {
@@ -1938,6 +2170,10 @@ async function main() {
     String(c.verificationStatus ?? '').startsWith('rejected-'),
   ).length;
 
+  const pricingDrifts = results
+    .map((r) => r.pricingDrift)
+    .filter(Boolean);
+
   const summary = {
     scannedAt: new Date().toISOString(),
     syntheticPaidFlipEnabled: syntheticPaidFlip,
@@ -1950,6 +2186,8 @@ async function main() {
     },
     zdrMismatches: catalog.zdrMismatches,
     excludedZdrRoutes: catalog.excludedZdrRoutes,
+    identityMismatches: catalog.identityMismatches,
+    pricingDrifts,
     schemaIssues: catalog.schemaIssues,
     admissibleRouteAdditions: admissibleRoutes,
     missingRoutesForExistingModels,
@@ -2001,7 +2239,8 @@ async function main() {
 // The issue publishing step closes alerts on a successful zero-alert scan.
 export function shouldHoldScannerIssue(summary) {
   return summary.totals.unreachable > 0 && !summary.totals.paidFlips && !summary.totals.retired &&
-    !summary.zdrMismatches.length && !summary.schemaIssues.length;
+    !(summary.zdrMismatches?.length) && !(summary.identityMismatches?.length) &&
+    !(summary.pricingDrifts?.length) && !(summary.schemaIssues?.length);
 }
 
 const isDirectCliExecution =

@@ -61,6 +61,7 @@ jobs:
           node scripts/scan-free-models.mjs --json-out /tmp/scan.json --md-out /tmp/scan.md
 
       - name: Publish daily scan summary and create/update tracking issue ONLY for actionable alerts
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -68,14 +69,24 @@ jobs:
             cat /tmp/scan.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          HAS_ALERT=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); const alerts=(d.totals.paidFlips||0)+(d.totals.retired||0)+(Array.isArray(d.zdrMismatches)?d.zdrMismatches.length:0)+(Array.isArray(d.schemaIssues)?d.schemaIssues.length:0); console.log(alerts > 0 ? "true" : "false");')
+          if [ ! -f /tmp/scan.json ]; then
+            echo "Scanner did not produce /tmp/scan.json — skipping issue update."
+            exit 1
+          fi
+
+          ALERT_STATE=$(node -e 'const d=JSON.parse(require("fs").readFileSync("/tmp/scan.json","utf8")); const alerts=(d.totals?.paidFlips||0)+(d.totals?.retired||0)+(Array.isArray(d.zdrMismatches)?d.zdrMismatches.length:0)+(Array.isArray(d.identityMismatches)?d.identityMismatches.length:0)+(Array.isArray(d.pricingDrifts)?d.pricingDrifts.length:0)+(Array.isArray(d.schemaIssues)?d.schemaIssues.length:0); const unreachable=d.totals?.unreachable||0; console.log(alerts > 0 ? "alert" : unreachable > 0 ? "hold" : "clear");')
           TITLE="[Model Scanner] Free Catalog Diff"
           EXISTING=$(gh issue list --repo "${{ github.repository }}" --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')
 
-          if [ "${HAS_ALERT}" != "true" ]; then
-            echo "Zero actionable alerts (paidFlips/retired/ZDR/schema=0) — candidate list written to workflow summary only."
+          if [ "${ALERT_STATE}" = "hold" ]; then
+            echo "Partial provider coverage (unreachable > 0) with zero direct alerts — holding existing issue open."
+            exit 0
+          fi
+
+          if [ "${ALERT_STATE}" != "alert" ]; then
+            echo "Zero actionable alerts (paidFlips/retired/ZDR/identity/pricing/schema=0) — candidate list written to workflow summary only."
             if [ -n "${EXISTING}" ]; then
-              gh issue close "${EXISTING}" --repo "${{ github.repository }}" --comment "Auto-closed: zero actionable catalog alerts (paid-flips, retired routes, ZDR mismatches, or schema issues)."
+              gh issue close "${EXISTING}" --repo "${{ github.repository }}" --comment "Auto-closed: zero actionable catalog alerts (paid-flips, retired routes, ZDR mismatches, identity mismatches, pricing drifts, or schema issues)."
             fi
             exit 0
           fi

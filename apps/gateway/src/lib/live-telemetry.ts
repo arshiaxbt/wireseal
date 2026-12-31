@@ -149,6 +149,8 @@ function inWindow(start: number, nowMs: number): boolean {
   return Number.isFinite(start) && start <= nowMs && nowMs - start < WINDOW_MS;
 }
 
+export { inWindow as inTelemetryWindow };
+
 function latestPersisted(
   raw: LiveTelemetryStorePayload | null,
   nowMs: number,

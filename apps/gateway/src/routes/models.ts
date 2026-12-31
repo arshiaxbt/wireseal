@@ -52,6 +52,7 @@ import { maybeTriggerPiggybackCompaction } from '../lib/piggyback-compactor.js';
 import {
   isRouteQuarantined,
   isWiresealModelAllowedByPrincipal,
+  resolveLiveTtftMs,
   semanticAliasPool,
   loadUnifiedModelStatusSnapshot,
   type NormalizedModelStatusEntry,
@@ -167,16 +168,6 @@ function credentialFields(provider: UpstreamProviderId) {
 const ENRICHED_PROVIDERS = Object.fromEntries(
   UPSTREAM_PROVIDER_IDS.map((pid) => [pid, { ...PROVIDER_METADATA[pid], ...credentialFields(pid) }]),
 );
-
-function resolveLiveTtftMs(entry: NormalizedModelStatusEntry | undefined): number | null {
-  if (entry?.v3Record) {
-    return entry.v3Record.passive.p50TtftMs;
-  }
-  if (entry?.legacySnapshot) {
-    return entry.legacySnapshot.medianTtftMs;
-  }
-  return null;
-}
 
 function resolveQuantization(
   modelId: string,
@@ -537,7 +528,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       const accessible = checkLlmAccessible(model);
       const primaryProvider = model.routes[0]!.provider;
       const freeLimits = PROVIDER_METADATA[primaryProvider].freeLimits;
-      const liveTtftMs = resolveLiveTtftMs(statusEntry);
+      const liveTtftMs = resolveLiveTtftMs(statusEntry, nowMs);
       const quantization = resolveQuantization(model.id, statusEntry, catalogSync.quantization);
 
       return {
@@ -661,7 +652,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
       x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
       x_reset_schedule: target.resetSchedule,
       x_live_available: liveAvailable,
-      x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
+      x_live_ttft_ms: resolveLiveTtftMs(statusEntry, nowMs),
       x_quantization: resolveQuantization(target.id, statusEntry, catalogSync.quantization),
       x_verification: buildVerificationBlock(target, statusEntry),
     };
@@ -749,7 +740,7 @@ async function handleListModels(c: Context<AppEnv>): Promise<Response> {
         x_free_limits: PROVIDER_METADATA[primaryProvider].freeLimits,
         x_reset_schedule: primaryStepModel.resetSchedule,
         x_live_available: comboLiveAvailable,
-        x_live_ttft_ms: resolveLiveTtftMs(statusEntry),
+        x_live_ttft_ms: resolveLiveTtftMs(statusEntry, nowMs),
         x_quantization: resolveQuantization(
           primaryStepModel.id,
           statusEntry,

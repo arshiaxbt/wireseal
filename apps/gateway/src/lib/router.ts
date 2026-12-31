@@ -74,6 +74,7 @@ import { hedgeDelayMs, raceFirstByte, type HedgeOutcome, type HopResponse } from
 import {
   getLiveProviderSpeedMap,
   getWarmLiveProviderSpeedMapSync,
+  inTelemetryWindow,
   recordLiveTelemetryFailure,
   type LiveProviderSpeedScore,
 } from './live-telemetry.js';
@@ -446,6 +447,7 @@ export interface NormalizedModelStatusEntry {
   readonly isQuarantined: boolean;
   readonly quarantinedProviders: readonly string[];
   readonly liveAvailable: boolean | null;
+  readonly timingAtMs: number | null;
   readonly v3Record?: ModelStatusRecord;
   readonly legacySnapshot?: ModelStatusSnapshot;
 }
@@ -768,6 +770,7 @@ export async function loadUnifiedModelStatusSnapshot(
     if (ms !== null && (newestEntryTimestampMs === null || ms > newestEntryTimestampMs)) {
       newestEntryTimestampMs = ms;
     }
+    return ms;
   };
 
   for (const item of extractKvStatusItems(raw)) {
@@ -776,7 +779,7 @@ export async function loadUnifiedModelStatusSnapshot(
     const v3 = ModelStatusRecordSchema.safeParse(item);
     if (v3.success) {
       considerTimestamp(v3.data.latestReceiptAt);
-      considerTimestamp(v3.data.passive.lastObservedAt);
+      const timingAtMs = considerTimestamp(v3.data.passive.lastObservedAt);
       considerTimestamp(v3.data.quantization?.updatedAt);
       result.set(v3.data.modelId, {
         modelId: v3.data.modelId,
@@ -784,6 +787,7 @@ export async function loadUnifiedModelStatusSnapshot(
         isQuarantined: v3.data.trustScore?.status === 'quarantined',
         quarantinedProviders: [],
         liveAvailable: v3.data.liveAvailable && v3.data.verificationState !== 'offline',
+        timingAtMs,
         v3Record: v3.data,
       });
       continue;
@@ -791,13 +795,14 @@ export async function loadUnifiedModelStatusSnapshot(
 
     const legacy = ModelStatusSnapshotSchema.safeParse(item);
     if (legacy.success) {
-      considerTimestamp(legacy.data.lastProbedAt);
+      const timingAtMs = considerTimestamp(legacy.data.lastProbedAt);
       result.set(legacy.data.modelId, {
         modelId: legacy.data.modelId,
         proofTier: legacy.data.proofTier,
         isQuarantined: legacy.data.status === 'quarantined',
         quarantinedProviders: legacy.data.quarantinedProviders,
         liveAvailable: null,
+        timingAtMs,
         legacySnapshot: legacy.data,
       });
     }
@@ -1155,12 +1160,25 @@ function sortProviderRoutesByFastest(
   });
 }
 
+// The status envelope and its receipt timestamp can both outlive the passive samples.
+// Check the observation at dispatch time, even on an isolate cache hit.
+function currentTiming(entry: NormalizedModelStatusEntry | undefined, nowMs: number) {
+  if (entry?.timingAtMs == null || !inTelemetryWindow(entry.timingAtMs, nowMs)) return;
+  if (entry.v3Record && entry.v3Record.passive.observedCalls24h < 3) return;
+  return entry;
+}
+
+export function resolveLiveTtftMs(entry: NormalizedModelStatusEntry | undefined, nowMs: number) {
+  const current = currentTiming(entry, nowMs);
+  return current?.v3Record?.passive.p50TtftMs || current?.legacySnapshot?.medianTtftMs || null;
+}
+
 function computeLiveLatencyBonus(
   aliasId: string,
   status: NormalizedModelStatusEntry | undefined,
 ): number {
   const passive = status?.v3Record?.passive;
-  if (!passive || passive.observedCalls24h < 3) {
+  if (!passive) {
     return 0;
   }
   if (
@@ -1179,7 +1197,7 @@ function computeLiveLatencyBonus(
     passive.modelMatchPct !== null ? Math.min(1, Math.max(0, passive.modelMatchPct / 100)) : 1;
 
   if (aliasId === 'wireseal/fast') {
-    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+    if (passive.p50TtftMs) {
       if (passive.p50TtftMs <= 300) delta += 18;
       else if (passive.p50TtftMs <= 600) delta += 12;
       else if (passive.p50TtftMs <= 1200) delta += 5;
@@ -1196,7 +1214,7 @@ function computeLiveLatencyBonus(
       delta -= (1 - modelMatchRate) * 30;
     }
   } else {
-    if (passive.p50TtftMs !== null && Number.isFinite(passive.p50TtftMs)) {
+    if (passive.p50TtftMs) {
       if (passive.p50TtftMs <= 400) delta += 6;
       else if (passive.p50TtftMs <= 800) delta += 3;
       else if (passive.p50TtftMs >= 3500) delta -= 8;
@@ -1511,6 +1529,7 @@ function expandCandidatesForModel(options: {
     return map;
   })();
 
+  const modelTtftMs = resolveLiveTtftMs(status, nowMs);
   const sortedRoutes = [...baseRoutes].sort((a, b) => {
     if (orderIndexMap.size > 0) {
       const aOrd = orderIndexMap.get(a.provider);
@@ -1638,9 +1657,10 @@ function expandCandidatesForModel(options: {
     }
 
     const synthetic = routeHealth?.checkSource === 'synthetic-zero-signup';
+    const latency = routeHealth?.lastLatencyMs && inTelemetryWindow(Date.parse(routeHealth.lastCheckedAt), nowMs)
+      ? routeHealth.lastLatencyMs : undefined;
     const estimatedTtftMs = liveSpeedMap?.get(route.provider)?.p95TtftMs
-      ?? (synthetic ? undefined : routeHealth?.lastLatencyMs ?? status?.v3Record?.passive.p50TtftMs
-        ?? status?.legacySnapshot?.medianTtftMs);
+      ?? (synthetic ? undefined : latency ?? modelTtftMs);
     const candidatesBeforeRoute = candidates.length;
     let credentialSkipReason: RouteSkipReason | undefined;
     for (const cred of creds) {
@@ -1696,7 +1716,7 @@ function expandCandidatesForModel(options: {
         isFallbackModel,
         healthState: routeHealth?.state ?? healthEntry?.state,
         estimatedTtftMs: estimatedTtftMs ?? undefined,
-        ...(synthetic ? { probeLatencyMs: routeHealth.lastLatencyMs } : {}),
+        ...(synthetic ? { probeLatencyMs: latency } : {}),
         ...(retryAtMs !== undefined && cooldownApplies ? { queuedCooldown: cd } : {}),
       });
     }
@@ -2495,7 +2515,8 @@ export async function planRouteExecution(options: {
 
     const aliasScores = new Map<string, number>();
     for (const model of scopeFilteredModels) {
-      aliasScores.set(model.id, scoreModelForSemanticAlias(model, alias, statusMap.get(model.id), complexity));
+      const timing = currentTiming(statusMap.get(model.id), nowMs);
+      aliasScores.set(model.id, scoreModelForSemanticAlias(model, alias, timing, complexity));
     }
     const eligibleModels = scopeFilteredModels.sort((a, b) => {
       const scoreDiff = (aliasScores.get(b.id) ?? 0) - (aliasScores.get(a.id) ?? 0);

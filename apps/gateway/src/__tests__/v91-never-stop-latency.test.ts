@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { getModelById } from '@wireseal/shared';
+import { createEmptyPassiveModelMetrics, getModelById } from '@wireseal/shared';
+import { createGatewayApp } from '../index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KV_MODELS_HEALTH_KEY, resetCatalogSyncCacheForTests } from '../lib/catalog-sync.js';
 import {
@@ -10,6 +11,7 @@ import {
   executeRoutedInference,
   FAILOVER_FAST_HOP_TTFB_TIMEOUT_MS,
   FAILOVER_STANDARD_HOP_TTFB_TIMEOUT_MS,
+  KV_MODELS_STATUS_KEY,
   planRouteExecution,
   resetModelStatusCacheForTests,
   resetSessionAffinityCacheForTests,
@@ -249,6 +251,10 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
       expect(plan.candidates.map(c => c.estimatedTtftMs)).toEqual([undefined, undefined]);
       expect(plan.candidates.map(c => hedgeDelayMs(c))).toEqual([2200, 4500]);
     }
+    const aged = await poolPlan(kv, { nowMs: routeTime + 86_400_000 });
+    expect(aged.candidates.map(c => c.healthState)).toEqual(['healthy', 'degraded']);
+    expect(aged.candidates.map(c => c.estimatedTtftMs)).toEqual([undefined, undefined]);
+    expect(aged.candidates.map(c => hedgeDelayMs(c))).toEqual([2200, 2200]);
     await expect(poolPlan(kv, { requestedModel: pairedModel + ':fast:zdr' }))
       .rejects.toMatchObject({ status: 422, code: 'zdr_route_unavailable' });
   });
@@ -309,5 +315,31 @@ describe('v91: wireseal/never-stop fast-failover TTFB caps and live-speed routin
     expect(plan.candidates.length).toBeGreaterThan(1);
     expect(plan.candidates[0]!.route.provider).toBe('kado');
     expect(plan.candidates[0]!.route.provider).not.toBe('openrouter');
+  });
+
+  it.each([
+    [3, 0, 0, null], [2, 80, 0, null], [3, 80, -1, null], [3, 80, 86_400_000, null],
+    [3, 1_800, 86_399_999, 1_800],
+  ] as const)('checks model timing before hedging (%i calls, %i ms, age %i)', async (calls, ttft, age, expected) => {
+    const kv = new MockKVNamespace();
+    const now = new Date(routeTime).toISOString();
+    kv.seed(KV_MODELS_STATUS_KEY, { updatedAt: now, [pairedModel]: {
+      modelId: pairedModel, activeProvider: poolProviders[0], verificationState: 'traffic-observed',
+      liveAvailable: true, trustScore: null, quantization: null, latestReceiptId: null, latestReceiptAt: now,
+      passive: { ...createEmptyPassiveModelMetrics(), observedCalls24h: calls, successCount24h: calls,
+        p50TtftMs: ttft, lastObservedAt: new Date(routeTime - age).toISOString() },
+    } });
+    const plan = await poolPlan(kv);
+    expect(plan.candidates).toHaveLength(2);
+    expect.soft(plan.candidates[0]?.estimatedTtftMs).toBe(expected ?? undefined);
+    expect.soft(hedgeDelayMs(plan.candidates[0]!)).toBe(expected ?? 2_200);
+    if (expected !== null) {
+      const expired = await poolPlan(kv, { nowMs: routeTime + 1 });
+      expect.soft(expired.candidates[0]?.estimatedTtftMs).toBeUndefined();
+    }
+    const app = createGatewayApp({ now: () => routeTime, fetchImpl: async () => new Response(null, { status: 503 }) });
+    const res = await app.request('/v1/models?include_offline=true', {}, createBaseTestEnv({ GATEWAY_KV: kv }));
+    const { data } = await res.json() as { data: { id: string; x_live_ttft_ms: number | null }[] };
+    expect(data.find(row => row.id === pairedModel)?.x_live_ttft_ms).toBe(expected);
   });
 });

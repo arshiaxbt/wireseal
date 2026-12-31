@@ -1253,6 +1253,21 @@ describe('Wireseal V3.1 Gateway Hardening & Performance Regression Suite', () =>
     });
     expect(belowThresholdFast.candidates[0]!.model.id).toBe(staticFirstId);
 
+    // Neither zero nor a measurement from an expired window is a speed bonus.
+    for (const [p50TtftMs, age] of [[0, 0], [90, 86_400_000]] as const) {
+      resetModelStatusCacheForTests();
+      const record = makeV3ModelRecord(challengerId);
+      kv.seed(KV_MODELS_STATUS_KEY, { updatedAt: nowIso, [challengerId]: {
+        ...record, passive: { ...record.passive, p50TtftMs, p50TokPerSec: null,
+          lastObservedAt: new Date(nowMs - age).toISOString() },
+      } });
+      const ranked = await planRouteExecution({
+        requestedModel: 'wireseal/fast', allowFallback: true, principal, env, nowMs,
+        resolveUserCredentials: userCreds,
+      });
+      expect.soft(ranked.candidates[0]!.model.id).toBe(staticFirstId);
+    }
+
     // 2. With observedCalls24h >= 3: ultra-fast reliable challenger overtakes sluggish primary on wireseal/fast!
     resetModelStatusCacheForTests();
     kv.seed(KV_MODELS_STATUS_KEY, {

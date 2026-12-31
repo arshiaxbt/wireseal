@@ -107,6 +107,9 @@ describe(':fast before first response', () => {
     expect([undefined, 80, 1750, 9000].map(estimatedTtftMs => hedgeDelayMs({ estimatedTtftMs })))
       .toEqual([2200, 1200, 1750, 4500]);
     expect(hedgeDelayMs({ probeLatencyMs: 8900, estimatedTtftMs: 1800 })).toBe(1800);
+    for (const invalid of [0, -1, NaN, Infinity]) {
+      expect(hedgeDelayMs({ estimatedTtftMs: invalid, probeLatencyMs: invalid })).toBe(2200);
+    }
     for (const ttftMs of [100, 500, 1777]) {
       await recordLiveProviderObservation(env, {
         provider: 'munito',

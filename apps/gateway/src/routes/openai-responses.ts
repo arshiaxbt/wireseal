@@ -68,6 +68,7 @@ import {
   type RedactionSession,
 } from '../lib/redact-shield.js';
 import {
+  applyMidStreamFailureCooldown,
   computeSessionAffinityKey,
   executeRoutedInference,
   isNeverStopHeaderEnabled,
@@ -2352,7 +2353,7 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
           egress.midStreamErrorStatus >= 500)
       ) {
         recordedFailureTelemetry = true;
-        await (
+        await Promise.allSettled([
           recordLiveTelemetryFailure(c.env, {
             quotaSource: routed.candidate.quotaSource,
             provider: routed.candidate.route.provider,
@@ -2361,8 +2362,18 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
             errorCode: egress.midStreamErrorCode,
             errorMessage: egress.midStreamErrorMessage,
             nowMs: runtime.now(),
-          }) ?? Promise.resolve()
-        ).catch(() => {});
+          }) ?? Promise.resolve(),
+          applyMidStreamFailureCooldown({
+            env: c.env,
+            userId: auth.principal.userId,
+            provider: routed.candidate.route.provider,
+            keyLabel: routed.candidate.keyLabel,
+            sessionKey,
+            midStreamErrorStatus: egress.midStreamErrorStatus,
+            midStreamErrorCode: egress.midStreamErrorCode,
+            nowMs: runtime.now(),
+          }),
+        ]);
       }
 
       const signedReceipt =
@@ -2481,6 +2492,11 @@ export const openaiResponsesRoute = new Hono<AppEnv>().post('/v1/responses', asy
         redactedCount: redactSession?.redactedCount ?? 0,
         silentSwapDetected: egress.silentSwapDetected,
         toolCallBlocked: egress.toolCallSafety === 'blocked-undeclared',
+        ...(egress.toolCallSafety !== 'blocked-undeclared' &&
+        egress.midStreamErrorStatus !== undefined &&
+        egress.midStreamErrorStatus >= 400
+          ? { errorKind: egress.midStreamErrorCode ?? 'mid_stream_error' }
+          : {}),
         ...(recordedFailureTelemetry ? { skipLiveObservation: true } : {}),
       });
     })

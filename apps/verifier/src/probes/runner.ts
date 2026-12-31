@@ -1085,8 +1085,21 @@ export async function runZeroSignupHealthSweep(
     const allTargets = options.targetsOverride
       ? [...options.targetsOverride]
       : buildZeroSignupProbeTargets(models);
+    const eligibleTargets = allTargets.filter((target) => {
+      if (pauses.has(target.route.provider)) return false;
+      if (!options.targetsOverride) {
+        const provCatalog = parsedCatalog.providers.get(target.route.provider);
+        // Skip active completion probing for zero-signup routes that a fresh live catalog
+        // already marks unavailable (e.g. BlockRun `available: false`) so rotating probe slots
+        // prioritize live-listed routes needing recovery checks.
+        if (provCatalog?.liveChecked && !provCatalog.ids.has(target.route.upstreamModelId)) {
+          return false;
+        }
+      }
+      return true;
+    });
     const batch = selectRotatingProbeBatch({
-      targets: allTargets.filter(target => !pauses.has(target.route.provider)),
+      targets: eligibleTargets,
       previousSnapshot,
       maxProbes: options.maxProbes ?? DEFAULT_ACTIVE_PROBE_CAP,
       maxAiHordeProbes: MAX_AIHORDE_PROBES_PER_TICK,

@@ -1198,4 +1198,55 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     });
     expect(fourOhFourRes.snapshot.models[model.id]?.routes[routeKey]?.state).toBe('pruned');
   });
+
+  it('skips active probing for zero-signup routes that fresh catalog:live:v2 already reports unavailable', async () => {
+    const kv = createInstrumentedKV();
+    const nowMs = Date.parse('2026-12-31T13:15:00.000Z');
+    const blockrunModels = ALL_MODELS.filter((m) =>
+      m.routes.some((r) => r.provider === 'blockrun'),
+    );
+    expect(blockrunModels.length).toBeGreaterThanOrEqual(2);
+
+    const liveModel = blockrunModels[0]!;
+    const liveRoute = liveModel.routes.find((r) => r.provider === 'blockrun')!;
+    const offlineModel = blockrunModels[1]!;
+
+    // Seed fresh catalog:live:v2 where only liveRoute is available on blockrun
+    await kv.put(
+      KV_CATALOG_LIVE_KEY,
+      JSON.stringify({
+        version: 2,
+        syncedAt: new Date(nowMs).toISOString(),
+        fetchedAtMs: nowMs,
+        providers: {
+          blockrun: { ids: [liveRoute.upstreamModelId], source: 'live-fetch' },
+        },
+      }),
+    );
+
+    const probedModels: string[] = [];
+    const summary = await runZeroSignupHealthSweep({
+      env: { ENVIRONMENT: 'test', GATEWAY_KV: kv },
+      models: [liveModel, offlineModel],
+      maxProbes: 4,
+      nowMs,
+      fetchFn: async (_input, init) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
+        if (body.model) probedModels.push(body.model);
+        return new Response(
+          JSON.stringify({
+            id: 'br_1',
+            object: 'chat.completion',
+            created: 1,
+            model: body.model ?? liveRoute.upstreamModelId,
+            choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      },
+    });
+
+    expect(summary.probesExecuted).toBe(1);
+    expect(probedModels).toEqual([liveRoute.upstreamModelId]);
+  });
 });

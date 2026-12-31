@@ -727,6 +727,7 @@ export async function settleCancelledInference(
     completionTokens: input.completionTokens ?? 0,
     ttftMs: input.ttftMs ?? 0,
     latencyMs: input.latencyMs,
+    errorKind: 'client_abort',
   });
   await releaseQuotaLease(env, {
     userId: principal.userId,
@@ -753,6 +754,7 @@ export function writeUsageAnalyticsPoint(
     readonly completionTokens: number;
     readonly ttftMs: number;
     readonly latencyMs: number;
+    readonly errorKind?: string;
   },
 ): void {
   if (!dataset) return;
@@ -766,6 +768,7 @@ export function writeUsageAnalyticsPoint(
         point.quotaSource,
         point.stream ? 'stream' : 'sync',
         point.userId,
+        point.errorKind ?? '',
       ],
       doubles: [
         point.status,
@@ -814,8 +817,16 @@ export function emitGatewayTelemetryAndObservability(options: {
   readonly cacheStatus?: string;
   readonly silentSwapDetected?: boolean;
   readonly toolCallBlocked?: boolean;
+  readonly errorKind?: string;
   readonly skipLiveObservation?: boolean;
 }): Promise<void> {
+  const analyticsErrorKind =
+    options.errorKind ??
+    (options.toolCallBlocked
+      ? 'blocked_undeclared'
+      : options.silentSwapDetected
+        ? 'silent_swap'
+        : '');
   writeUsageAnalyticsPoint(options.env.USAGE_AE, {
     userId: options.userId,
     protocol: options.protocol,
@@ -829,6 +840,7 @@ export function emitGatewayTelemetryAndObservability(options: {
     completionTokens: options.completionTokens,
     ttftMs: options.ttftMs,
     latencyMs: options.latencyMs,
+    errorKind: analyticsErrorKind,
   });
 
   const tasks: Promise<unknown>[] = [];

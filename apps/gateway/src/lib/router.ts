@@ -576,6 +576,75 @@ export function recordSessionStickyProvider(
   });
 }
 
+export function clearSessionStickyProvider(
+  sessionKey: string | undefined,
+  provider: UpstreamProviderId,
+): void {
+  if (!sessionKey) return;
+  const current = sessionAffinityMap.get(sessionKey);
+  if (current && current.provider === provider) {
+    sessionAffinityMap.delete(sessionKey);
+  }
+}
+
+const NON_UPSTREAM_MID_STREAM_ERROR_CODES = new Set<string>([
+  'parallel_tool_calls_disallowed',
+  'tool_call_resource_limit',
+]);
+
+/**
+ * Applies per-key Durable Object cooldown and evicts session-sticky affinity after an
+ * upstream fails mid-stream (`402` / `429` / `5xx`), matching `tool-safety.ts` retry-after
+ * hints so `:never-stop` and immediate retry turns steer around the failing provider
+ * instead of re-pinning it.
+ */
+export async function applyMidStreamFailureCooldown(options: {
+  readonly env: GatewayBindings;
+  readonly userId: string;
+  readonly provider: UpstreamProviderId;
+  readonly keyLabel: string;
+  readonly sessionKey?: string;
+  readonly midStreamErrorStatus?: number;
+  readonly midStreamErrorCode?: string;
+  readonly nowMs: number;
+}): Promise<boolean> {
+  let durationSeconds: number | null = null;
+  let reason: string | null = null;
+
+  if (options.midStreamErrorStatus === 402) {
+    durationSeconds = BALANCE_EXHAUSTED_COOLDOWN_SECONDS;
+    reason = BALANCE_EXHAUSTED_COOLDOWN_REASON;
+  } else if (options.midStreamErrorStatus === 429) {
+    durationSeconds = 45;
+    reason = 'mid_stream_429_rate_limited';
+  } else if (
+    options.midStreamErrorStatus !== undefined &&
+    options.midStreamErrorStatus >= 500 &&
+    (!options.midStreamErrorCode ||
+      !NON_UPSTREAM_MID_STREAM_ERROR_CODES.has(options.midStreamErrorCode))
+  ) {
+    durationSeconds = 45;
+    reason = `mid_stream_${options.midStreamErrorStatus}`;
+  }
+
+  if (durationSeconds === null || reason === null) {
+    return false;
+  }
+
+  clearSessionStickyProvider(options.sessionKey, options.provider);
+  await setProviderCooldown(options.env, {
+    userId: options.userId,
+    provider: options.provider,
+    keyLabel: options.keyLabel,
+    durationSeconds,
+    reason,
+    nowMs: options.nowMs,
+  }).catch(() => {
+    // Non-fatal DO cooldown write error after stream termination
+  });
+  return true;
+}
+
 function parseProviderListInput(raw: unknown): {
   readonly present: boolean;
   readonly providers: readonly UpstreamProviderId[];

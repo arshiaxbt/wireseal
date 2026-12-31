@@ -19,6 +19,34 @@
   transform: scaleX(-1);
 }
 
+.chat-stage-silk {
+  background: radial-gradient(
+    ellipse 52% 38% at 50% 42%,
+    rgba(16, 185, 129, 0.055),
+    transparent 72%
+  );
+}
+[data-theme='light'] .chat-stage-silk {
+  background: radial-gradient(
+    ellipse 52% 38% at 50% 42%,
+    rgba(5, 150, 105, 0.04),
+    transparent 72%
+  );
+}
+
+.chat-composer-silk {
+  background:
+    radial-gradient(ellipse 65% 120% at 50% 0%, rgba(16, 185, 129, 0.055), transparent 72%),
+    var(--bg-surface-solid);
+  box-shadow: var(--inset-highlight);
+}
+[data-theme='light'] .chat-composer-silk {
+  background:
+    radial-gradient(ellipse 65% 120% at 50% 0%, rgba(5, 150, 105, 0.04), transparent 72%),
+    var(--bg-inset);
+  box-shadow: 0 6px 24px rgba(9, 9, 11, 0.04);
+}
+
 :root,
 [data-theme="dark"] {
   color-scheme: dark;

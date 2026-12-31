@@ -27,7 +27,7 @@ export function WorkspaceHeaderStrip({
         aria-hidden="true"
         className="silk-contrast pointer-events-none absolute inset-0 rounded-[inherit] shadow-[var(--inset-highlight)]"
       />
-      <div className="relative z-10 flex min-h-[68px] min-w-0 flex-wrap items-center justify-between gap-2 px-3 @sm/strip:gap-4 @sm/strip:px-4 py-4 sm:min-h-[76px] sm:px-6 sm:py-5">
+      <div className="relative z-10 flex min-h-[68px] min-w-0 flex-wrap items-center justify-between gap-2 px-4 py-4 sm:min-h-[76px] sm:gap-4 sm:px-8 sm:py-5 lg:px-9">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h1
             id="workspace-title"

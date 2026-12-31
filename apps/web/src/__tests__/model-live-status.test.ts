@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { FlagshipLinks } from '@/components/landing-lusion-flow';
 import { ModelLiveAvailability } from '@/components/model-live-availability';
 import { ALL_MODELS } from '@wireseal/shared/models';
 import { getServerMessages } from '@/lib/i18n/server';
@@ -32,34 +31,6 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.resetAllMocks();
-});
-
-it('refreshes only the ranked landing links that are still live', async () => {
-  await probe.unmount();
-  feed.mockResolvedValue(Response.json(payload));
-  probe = componentProbe(() => FlagshipLinks({ flagshipCandidates: [
-    { id: 'hidden', name: 'Hidden', href: '/models/hidden' },
-    { id: model.id, name: 'Shown', href: '/models/shown' },
-  ] }));
-  await probe.render();
-  expect(feed.mock.calls[0]?.[0]).toContain('flagship=true');
-  expect(feed.mock.calls[0]?.[0]).toContain('view=availability');
-  expect(feed.mock.calls[0]?.[1]?.redirect).toBe('manual');
-  expect(probe.find('href', '/models/hidden')).toBeUndefined();
-  expect(probe.find('href', '/models/shown')).toBeDefined();
-});
-
-it('keeps canonical links on an unusable or stalled refresh', async () => {
-  await probe.unmount();
-  const cancel = vi.fn();
-  feed.mockResolvedValue(new Response(new ReadableStream({ cancel })));
-  probe = componentProbe(() => FlagshipLinks({ flagshipCandidates: [
-    { id: model.id, name: 'Shown', href: '/models/shown' },
-  ] }));
-  await probe.render();
-  await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-  expect(cancel).toHaveBeenCalledOnce();
-  expect(probe.find('href', '/models/shown')).toBeDefined();
 });
 
 const status = () => probe.find('role', 'status')?.props.children;

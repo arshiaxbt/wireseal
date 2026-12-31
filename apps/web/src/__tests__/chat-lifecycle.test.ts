@@ -210,6 +210,7 @@ it('keeps a strict selection when the user requests a key from chat', async () =
   chat.initial = '';
   await probe.render();
   await act(async () => composer().onToggleModifier('redact'));
+  await act(async () => { probe.button(en.chat.keyNeeded)!.props.onClick!(); });
   await act(async () => { probe.button(en.chat.getFreeKey)!.props.onClick!(); });
   expect(chat.openKeyModal.mock.calls[0]?.[1]).toEqual({
     requireZdr: true, requestedModelId: 'wireseal/auto-code:ZDR:fast:redact',

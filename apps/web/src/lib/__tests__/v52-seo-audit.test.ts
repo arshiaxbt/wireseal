@@ -494,12 +494,9 @@ describe('Wireseal V5.2 Technical SEO & GEO Audit', () => {
         const link = footer?.match(/<a [^>]*data-footer-linkedin="true"[^>]*>.*?<\/a>/s)?.[0];
         expect(link).toContain(`href="${linkedin}"`);
         expect(link).toContain('rel="noopener noreferrer"');
-        if (children === shell) {
-          expect(link).toContain('aria-label="Wireseal on LinkedIn"');
-          expect(link).toContain('title="LinkedIn"');
-        } else {
-          expect(link).toContain('>LinkedIn</a>');
-        }
+        expect(link).toContain('aria-label="Wireseal on LinkedIn"');
+        expect(link).toContain('title="LinkedIn"');
+        expect(footer).toContain('data-footer-github="true"');
       }
     });
 

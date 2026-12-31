@@ -462,7 +462,7 @@ export function ChatWorkspace() {
     loadFailed?: boolean;
   }>({ loadedThreadId: null, generation: 0, messages: [] });
   const loadingHistory = activeThreadId !== null && loadedThreadId !== activeThreadId;
-  const [railDesktopOpen, setRailDesktopOpen] = React.useState(true);
+  const [railDesktopOpen, setRailDesktopOpen] = React.useState(false);
   const [railMobileOpen, setRailMobileOpen] = React.useState(false);
 
   // Model picker state
@@ -2547,7 +2547,10 @@ export function ChatWorkspace() {
             data-conversation-viewport=""
             ref={messagesScrollRef}
             onScroll={handleMessagesScroll}
-            className="flex h-full flex-col overflow-y-auto [&>*]:shrink-0"
+            className={cn(
+              'flex h-full flex-col overflow-y-auto [&>*]:shrink-0',
+              !loadingHistory && messages.length === 0 && 'chat-stage-silk',
+            )}
           >
             {loadingHistory ? (
               <div role="status" className="p-6 text-center text-xs text-muted-foreground">
@@ -2564,44 +2567,62 @@ export function ChatWorkspace() {
                 )}
               </div>
             ) : messages.length === 0 ? (
-              <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
-                <div className="space-y-1.5">
-                  <div className="inline-flex items-center gap-2 text-foreground">
+              <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col justify-center gap-5 px-4 pb-16 pt-6 sm:px-6">
+                <div className="flex flex-col items-center text-center">
+                  <div className="inline-flex items-center gap-2.5 text-foreground">
                     <WiresealLogo size={20} />
-                    <h1 className="text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
+                    <h1 className="text-xl font-semibold tracking-[-0.028em] sm:text-2xl">
                       {t.chat.title}
                     </h1>
                   </div>
-                  <p
-                    dir="auto"
-                    className="text-xs leading-relaxed text-muted-foreground tabular-nums"
-                  >
+                  <p className="sr-only">
                     {formatChatSubtitle(t.chat.subtitle, liveModelCount, locale)}
                   </p>
-
-                  {!effectiveApiKey && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1.5">
-                      <button
-                        type="button"
-                        onClick={handleOpenMintKeyModal}
-                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-primary px-3 text-[11px] font-semibold text-primary-foreground hover:opacity-90 instrument-press"
-                      >
-                        <KeyRound className="size-3" aria-hidden="true" />
-                        <span>{isSignedIn ? t.chat.mintChatKey : t.chat.getFreeKey}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setKeyPopoverOpen(true)}
-                        className="inline-flex h-7 cursor-pointer items-center rounded-full border border-border-strong px-3 text-[11px] font-medium text-foreground hover:bg-surface-hover instrument-press"
-                      >
-                        {t.chat.pasteKey}
-                      </button>
-                    </div>
-                  )}
                 </div>
 
-                {/* 4 Crisp Hairline Starter Prompts */}
-                <div className="grid gap-2 sm:grid-cols-2">
+                {zdrOnlineNotice === 'online' && (
+                  <div
+                    role="status"
+                    className="flex flex-wrap items-center justify-center gap-2 text-[11px] text-degraded"
+                  >
+                    <span>{t.chat.zdrOnlineConflict}</span>
+                    {modifiers.zdr && !lockedZdr && (
+                      <button
+                        type="button"
+                        className="cursor-pointer font-medium underline instrument-press"
+                        onClick={() => {
+                          setModifiers((prev) => ({ ...prev, zdr: false, online: true }));
+                          setZdrOnlineNotice(null);
+                        }}
+                      >
+                        {t.getKeyModal.zdrRelaxBtn}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <ChatComposer
+                  key={generation}
+                  centered
+                  disabled={loadingHistory || restoringKey}
+                  value={input}
+                  history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
+                  onChange={setInput}
+                  modifiers={modifiers}
+                  lockedModifiers={{ zdr: lockedZdr, redact: lockedRedact }}
+                  onToggleModifier={handleToggleModifier}
+                  isVirtualRouter={isVirtualRouter}
+                  zdrOnlineNotice={zdrOnlineNotice === 'zdr'}
+                  activeModelCooldownLabel={activeModelCooldownLabel}
+                  attachment={attachment}
+                  onAttachmentChange={setAttachment}
+                  isStreaming={isStreaming}
+                  onSubmit={handleSubmit}
+                  onStop={handleStopStream}
+                />
+
+                {/* 4 Quiet Single-Row Hairline Starter Chips */}
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
                   {starters.map((item, idx) => {
                     const Icon = item.icon;
                     return (
@@ -2610,13 +2631,13 @@ export function ChatWorkspace() {
                         type="button"
                         disabled={restoringKey}
                         onClick={() => handleStarterPrompt(item.text, item.online)}
-                        className="group flex cursor-pointer items-start gap-2.5 rounded-xl border border-border bg-transparent px-3.5 py-3 text-start text-xs text-secondary-foreground transition-colors enabled:hover:border-border-strong enabled:hover:bg-surface-hover enabled:hover:text-foreground disabled:cursor-wait disabled:text-muted-foreground instrument-press"
+                        className="group inline-flex h-8 max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border bg-transparent px-3 text-xs text-muted-foreground transition-colors enabled:hover:border-border-strong enabled:hover:bg-surface-hover enabled:hover:text-foreground disabled:cursor-wait disabled:text-muted-foreground instrument-press"
                       >
                         <Icon
-                          className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-verified"
+                          className="size-3.5 shrink-0 text-muted-foreground/75 transition-colors group-hover:text-verified"
                           aria-hidden="true"
                         />
-                        <span dir="auto" className="line-clamp-2 leading-relaxed">
+                        <span dir="auto" className="truncate">
                           {item.text}
                         </span>
                       </button>
@@ -2693,45 +2714,49 @@ export function ChatWorkspace() {
           </div>
         </div>
 
-        {/* Sticky Bottom Composer */}
-        {zdrOnlineNotice === 'online' && (
-          <div
-            role="status"
-            className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6"
-          >
-            <span>{t.chat.zdrOnlineConflict}</span>
-            {modifiers.zdr && !lockedZdr && (
-              <button
-                type="button"
-                className="cursor-pointer font-medium underline instrument-press"
-                onClick={() => {
-                  setModifiers((prev) => ({ ...prev, zdr: false, online: true }));
-                  setZdrOnlineNotice(null);
-                }}
+        {/* Sticky Bottom Composer (active conversation or history loading) */}
+        {(messages.length > 0 || loadingHistory) && (
+          <>
+            {zdrOnlineNotice === 'online' && (
+              <div
+                role="status"
+                className="mx-auto flex w-full max-w-[760px] flex-wrap items-center gap-2 px-4 py-2 text-[11px] text-degraded sm:px-6"
               >
-                {t.getKeyModal.zdrRelaxBtn}
-              </button>
+                <span>{t.chat.zdrOnlineConflict}</span>
+                {modifiers.zdr && !lockedZdr && (
+                  <button
+                    type="button"
+                    className="cursor-pointer font-medium underline instrument-press"
+                    onClick={() => {
+                      setModifiers((prev) => ({ ...prev, zdr: false, online: true }));
+                      setZdrOnlineNotice(null);
+                    }}
+                  >
+                    {t.getKeyModal.zdrRelaxBtn}
+                  </button>
+                )}
+              </div>
             )}
-          </div>
+            <ChatComposer
+              key={generation}
+              disabled={loadingHistory || restoringKey}
+              value={input}
+              history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
+              onChange={setInput}
+              modifiers={modifiers}
+              lockedModifiers={{ zdr: lockedZdr, redact: lockedRedact }}
+              onToggleModifier={handleToggleModifier}
+              isVirtualRouter={isVirtualRouter}
+              zdrOnlineNotice={zdrOnlineNotice === 'zdr'}
+              activeModelCooldownLabel={activeModelCooldownLabel}
+              attachment={attachment}
+              onAttachmentChange={setAttachment}
+              isStreaming={isStreaming}
+              onSubmit={handleSubmit}
+              onStop={handleStopStream}
+            />
+          </>
         )}
-        <ChatComposer
-          key={generation}
-          disabled={loadingHistory || restoringKey}
-          value={input}
-          history={messages.slice(1 - CHAT_CONTEXT_LIMIT)}
-          onChange={setInput}
-          modifiers={modifiers}
-          lockedModifiers={{ zdr: lockedZdr, redact: lockedRedact }}
-          onToggleModifier={handleToggleModifier}
-          isVirtualRouter={isVirtualRouter}
-          zdrOnlineNotice={zdrOnlineNotice === 'zdr'}
-          activeModelCooldownLabel={activeModelCooldownLabel}
-          attachment={attachment}
-          onAttachmentChange={setAttachment}
-          isStreaming={isStreaming}
-          onSubmit={handleSubmit}
-          onStop={handleStopStream}
-        />
       </div>
     </div>
     </MotionConfig>

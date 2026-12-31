@@ -12,7 +12,6 @@ import HomePage from '@/app/page';
 import LocalizedHomePage from '@/app/[locale]/page';
 import { WiresealLogo } from '@/components/wireseal-logo';
 import { AppProviders } from '@/components/app-providers';
-import { getModelPageHref } from '@/lib/model-slugs';
 import DevelopersPage from '@/app/developers/page';
 import ProvidersPage from '@/app/providers/page';
 import GuidesPage from '@/app/guides/page';
@@ -51,14 +50,15 @@ describe('Landing motion and live links', () => {
     expect(verified.match(/<path[^>]+>/g)).toEqual(idle.match(/<path[^>]+>/g));
   });
 
-  it('keeps the catalog out of the landing client and passes only ranked link data', async () => {
-    const expected = ALL_MODELS
-      .filter(model => model.isFlagship && model.routes.some(route => route.complianceGate !== 'data-sale-optin'))
-      .sort((a, b) => a.popularityRank - b.popularityRank)
-      .map(({ id, name }) => ({ id, name, href: getModelPageHref(id) }));
+  it('keeps the catalog out of the landing client and renders a clean 3-column footer with brand social icons', async () => {
     const localized = await LocalizedHomePage({ params: Promise.resolve({ locale: 'fa' }) });
     for (const page of [HomePage(), localized]) {
-      expect(page.props.flagshipCandidates).toEqual(expected);
+      const html = renderToStaticMarkup(React.createElement(AppProviders, null, page));
+      const footer = html.match(/<footer\b.*?<\/footer>/s)?.[0] ?? '';
+      expect(footer).toContain('sm:grid-cols-3');
+      expect(footer).toContain('data-footer-x="true"');
+      expect(footer).toContain('data-footer-linkedin="true"');
+      expect(footer).toContain('data-footer-github="true"');
     }
     const client = readFileSync(join(process.cwd(), 'src/components/landing-lusion-flow.tsx'), 'utf8');
     expect(client).not.toContain("from '@wireseal/shared/models'");
@@ -69,22 +69,6 @@ describe('Landing motion and live links', () => {
     for (const file of ['keys-console', 'keys-console/key-edit-modal', 'keys-console/env-import-modal']) {
       const component = readFileSync(join(process.cwd(), 'src/components', file + '.tsx'), 'utf8');
       expect(component, file).not.toContain('keys-console-locales/en');
-    }
-  });
-
-  it('server-renders canonical links only to eligible shared flagship models', () => {
-    const html = renderToStaticMarkup(
-      React.createElement(AppProviders, null, React.createElement(HomePage)),
-    );
-    const eligible = ALL_MODELS.filter(
-      (model) =>
-        model.isFlagship &&
-        model.routes.some((route) => route.complianceGate !== 'data-sale-optin'),
-    );
-    const paths = [...html.matchAll(/href="(\/models\/[^"]+)"/g)].map((m) => m[1]);
-    expect(paths.length).toBeGreaterThan(0);
-    for (const path of paths) {
-      expect(eligible.some((model) => getModelPageHref(model.id) === path)).toBe(true);
     }
   });
 });

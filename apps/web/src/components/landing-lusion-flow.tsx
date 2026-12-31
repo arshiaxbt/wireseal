@@ -4,12 +4,9 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Monitor, Moon, Star, Sun } from 'lucide-react';
-import type { LandingFlagship } from '@/lib/landing-flagships';
+import { Linkedin, Monitor, Moon, Star, Sun } from 'lucide-react';
 import { WIRESEAL_LINKEDIN_URL, WIRESEAL_X_URL } from '@/lib/social-links';
 import { trackFunnelEvent } from '@/lib/analytics';
-import { fetchBoundedText } from '@wireseal/shared/bounded-fetch';
-import { feedModelId, readLiveModelFeed } from '@/lib/live-model-feed';
 import { WiresealLogo } from './wireseal-logo';
 import { useWireseal } from './app-providers';
 import { formatMessage, LOCALE_META, SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -55,102 +52,13 @@ const ORBITAL_MODALITIES: readonly OrbitalModality[] = [
 
 const HOME_GUIDE_LINKS: readonly {
   readonly href: string;
-  readonly key:
-    | 'guideSetup'
-    | 'guideFreeApi'
-    | 'guideProviders'
-    | 'guideCompare'
-    | 'guideDevelopers'
-    | 'pricingLabel';
+  readonly key: 'guideSetup' | 'guideFreeApi' | 'guideDevelopers' | 'pricingLabel';
 }[] = [
   { href: '/guides', key: 'guideSetup' },
   { href: '/free-ai-api', key: 'guideFreeApi' },
-  { href: '/providers', key: 'guideProviders' },
-  { href: '/compare', key: 'guideCompare' },
   { href: '/developers', key: 'guideDevelopers' },
   { href: '/pricing', key: 'pricingLabel' },
 ];
-
-interface LandingProps {
-  readonly flagshipCandidates: readonly LandingFlagship[];
-}
-
-export function FlagshipLinks({ flagshipCandidates }: LandingProps) {
-  const { locale, t } = useI18n();
-  const list = React.useRef<HTMLUListElement>(null);
-  const [liveIds, setLiveIds] = React.useState<ReadonlySet<string> | null>(null);
-
-  React.useEffect(() => {
-    const controller = new AbortController();
-    const refresh = async () => {
-      try {
-        const { response, rawResponseBody } = await fetchBoundedText(
-          fetch, '/api/models?flagship=true&view=availability',
-          { signal: controller.signal }, { timeoutMs: 6_000, maxBytes: 256 * 1024 },
-        );
-        if (!response.ok || controller.signal.aborted) return;
-        const feed = readLiveModelFeed(JSON.parse(rawResponseBody));
-        if (!feed) return;
-        const ids = new Set<string>();
-        for (const entry of feed.models) {
-          const id = feedModelId(entry);
-          if (id && entry.liveAvailable && entry.verificationState !== 'offline' &&
-              entry.healthState !== 'pruned' && entry.healthyRoutes !== 0) ids.add(id);
-        }
-        setLiveIds(ids);
-      } catch {
-        // Retain the catalog snapshot when live telemetry is unavailable.
-      }
-    };
-    const observer =
-      typeof IntersectionObserver === 'undefined'
-        ? null
-        : new IntersectionObserver(
-            ([entry]) => {
-              if (!entry?.isIntersecting) return;
-              observer?.disconnect();
-              void refresh();
-            },
-            { rootMargin: '600px' },
-          );
-    if (observer && list.current) observer.observe(list.current);
-    else void refresh();
-    return () => {
-      observer?.disconnect();
-      controller.abort();
-    };
-  }, []);
-
-  const models = flagshipCandidates
-    .filter((model) => !liveIds || liveIds.has(model.id))
-    .slice(0, 5);
-  return (
-    <ul ref={list} className="space-y-1 text-secondary-foreground">
-      {models.length === 0 && (
-        <li>
-          <Link
-            href={localizePath('/models', locale)}
-            prefetch={false}
-            className="inline-flex min-h-6 items-center hover:text-foreground"
-          >
-            {t.landing.openModels}
-          </Link>
-        </li>
-      )}
-      {models.map((model) => (
-        <li key={model.id}>
-          <Link
-            href={model.href}
-            prefetch={false}
-            className="inline-flex min-h-6 items-center hover:text-foreground"
-          >
-            <bdi dir="ltr">{model.name}</bdi>
-          </Link>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 const N = 1860;
 const LANE_COUNT = 7;
@@ -466,7 +374,7 @@ function setControlHidden(element: HTMLElement | null, hidden: boolean) {
   element.inert = hidden;
 }
 
-export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
+export function LandingLusionFlow() {
   const router = useRouter();
   const { theme, themePreference, cycleTheme, openKeyModal, githubRepoUrl } = useWireseal();
   const { locale, isRtl, setLocale, t } = useI18n();
@@ -2275,7 +2183,7 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
           </div>
         </section>
 
-        {/* Clean Minimal 4-Column Architectural Footer */}
+        {/* Clean Minimal 3-Column Balanced Architectural Footer */}
         <section
           id="overview"
           ref={overviewRef}
@@ -2283,163 +2191,170 @@ export function LandingLusionFlow({ flagshipCandidates }: LandingProps) {
           aria-label="Wireseal Directory"
           className="pointer-events-auto relative z-20 w-full border-t border-border bg-background"
         >
-          <div className="mx-auto w-full max-w-[1160px] px-6 py-8 sm:px-10 sm:py-12 sm:pt-20">
-            <footer
-              aria-label="Wireseal links"
-              className="grid grid-cols-2 gap-8 text-xs sm:grid-cols-4"
-            >
-              <div className="space-y-2.5">
-                <h3
-                  className={
-                    locale === 'en'
-                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
-                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
-                  }
-                >
-                  {footerCopy.colPlatform}
-                </h3>
-                <ul className="space-y-1 text-secondary-foreground">
-                  <li><Link href={localizePath('/models', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
-                  <li><Link href={localizePath('/chat', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
-                  <li><Link href={localizePath('/keys', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
-                  <li><Link href={localizePath('/verify', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
-                  <li><Link href={localizePath('/connect', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
-                </ul>
-              </div>
+          <div className="mx-auto w-full max-w-[1160px] px-6 py-10 sm:px-10 sm:py-12">
+            <footer aria-label="Wireseal links" className="space-y-8 text-xs">
+              <div className="grid grid-cols-2 gap-8 sm:grid-cols-3">
+                <div className="space-y-2.5">
+                  <h3
+                    className={
+                      locale === 'en'
+                        ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                        : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                    }
+                  >
+                    {footerCopy.colPlatform}
+                  </h3>
+                  <ul className="space-y-1 text-secondary-foreground">
+                    <li><Link href={localizePath('/models', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.models}</Link></li>
+                    <li><Link href={localizePath('/chat', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.chat}</Link></li>
+                    <li><Link href={localizePath('/keys', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.keys}</Link></li>
+                    <li><Link href={localizePath('/verify', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.verify}</Link></li>
+                    <li><Link href={localizePath('/connect', locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">{t.nav.connect}</Link></li>
+                  </ul>
+                </div>
 
-              <div className="space-y-2.5">
-                <h3
-                  className={
-                    locale === 'en'
-                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
-                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
-                  }
-                >
-                  {footerCopy.colFlagship}
-                </h3>
-                <FlagshipLinks flagshipCandidates={flagshipCandidates} />
-              </div>
-
-              <div className="space-y-2.5">
-                <h3
-                  className={
-                    locale === 'en'
-                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
-                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
-                  }
-                >
-                  {footerCopy.colGuides}
-                </h3>
-                <ul className="space-y-1 text-secondary-foreground">
-                  {HOME_GUIDE_LINKS.map((item) => (
-                    <li key={item.href}>
-                      <Link href={localizePath(item.href, locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
-                        {footerCopy[item.key]}
+                <div className="space-y-2.5">
+                  <h3
+                    className={
+                      locale === 'en'
+                        ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                        : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                    }
+                  >
+                    {footerCopy.colGuides}
+                  </h3>
+                  <ul className="space-y-1 text-secondary-foreground">
+                    {HOME_GUIDE_LINKS.map((item) => (
+                      <li key={item.href}>
+                        <Link href={localizePath(item.href, locale)} prefetch={false} className="inline-flex min-h-6 items-center hover:text-foreground">
+                          {footerCopy[item.key]}
+                        </Link>
+                      </li>
+                    ))}
+                    <li>
+                      <Link
+                        href={localizePath('/status', locale)}
+                        prefetch={false}
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        {t.nav.status}
                       </Link>
                     </li>
-                  ))}
-                </ul>
+                  </ul>
+                </div>
+
+                <div className="space-y-2.5">
+                  <h3
+                    className={
+                      locale === 'en'
+                        ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
+                        : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
+                    }
+                  >
+                    {footerCopy.colResources}
+                  </h3>
+                  <ul className="space-y-1 text-secondary-foreground">
+                    <li>
+                      <a
+                        href="/openapi.json"
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        OpenAPI 3.1
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="/llms.txt"
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        llms.txt
+                      </a>
+                    </li>
+                    <li>
+                      <Link
+                        href={localizePath('/security', locale)}
+                        prefetch={false}
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        {t.common.security}
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/privacy"
+                        prefetch={false}
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        {t.common.privacy}
+                      </Link>
+                    </li>
+                    <li>
+                      <Link
+                        href="/terms"
+                        prefetch={false}
+                        className="inline-flex min-h-6 items-center hover:text-foreground"
+                      >
+                        {t.common.terms}
+                      </Link>
+                    </li>
+                  </ul>
+                </div>
               </div>
 
-              <div className="space-y-2.5">
-                <h3
-                  className={
-                    locale === 'en'
-                      ? 'font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground'
-                      : 'text-[11px] font-semibold tracking-normal text-muted-foreground'
-                  }
-                >
-                  {footerCopy.colResources}
-                </h3>
-                <ul className="space-y-1 text-secondary-foreground">
-                  <li>
-                    <Link
-                      href={localizePath('/status', locale)}
-                      prefetch={false}
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
+              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border/70 pt-5 text-[11px] text-muted-foreground">
+                <span className="font-mono text-[10.5px]">Wireseal</span>
+                <div className="inline-flex shrink-0 items-center gap-3">
+                  <a
+                    href={WIRESEAL_X_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Wireseal on X"
+                    title="X"
+                    data-footer-x="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="size-3.5"
                     >
-                      {t.nav.status}
-                    </Link>
-                  </li>
-                  <li>
-                    <a
-                      href="/openapi.json"
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
+                      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                    </svg>
+                  </a>
+                  <a
+                    href={WIRESEAL_LINKEDIN_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-label="Wireseal on LinkedIn"
+                    title="LinkedIn"
+                    data-footer-linkedin="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                  >
+                    <Linkedin aria-hidden="true" className="size-4" />
+                  </a>
+                  <a
+                    href={githubRepoUrl}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() => {
+                      void trackFunnelEvent('wireseal_github_outbound', { source: 'landing' });
+                    }}
+                    aria-label="Wireseal on GitHub"
+                    title="GitHub"
+                    data-footer-github="true"
+                    className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground instrument-press"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className="size-4"
                     >
-                      OpenAPI 3.1
-                    </a>
-                  </li>
-                  <li>
-                    <a
-                      href="/llms.txt"
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      llms.txt
-                    </a>
-                  </li>
-                  <li>
-                    <Link
-                      href={localizePath('/security', locale)}
-                      prefetch={false}
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      {t.common.security}
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      href="/privacy"
-                      prefetch={false}
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      {t.common.privacy}
-                    </Link>
-                  </li>
-                  <li>
-                    <Link
-                      href="/terms"
-                      prefetch={false}
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      {t.common.terms}
-                    </Link>
-                  </li>
-                  <li>
-                    <a
-                      href={githubRepoUrl}
-                      target="_blank"
-                      rel="noopener"
-                      onClick={() => {
-                        void trackFunnelEvent('wireseal_github_outbound', { source: 'landing' });
-                      }}
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      GitHub
-                    </a>
-                  </li>
-                  <li>
-                    <a
-                      href={WIRESEAL_X_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-footer-x="true"
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      X
-                    </a>
-                  </li>
-                  <li>
-                    <a
-                      href={WIRESEAL_LINKEDIN_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      data-footer-linkedin="true"
-                      className="inline-flex min-h-6 items-center hover:text-foreground"
-                    >
-                      LinkedIn
-                    </a>
-                  </li>
-                </ul>
+                      <path d="M12 0.296C5.37 0.296 0 5.67 0 12.297c0 5.302 3.438 9.8 8.205 11.387.6.111.82-.261.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23A11.51 11.51 0 0 1 12 6.1c1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222 0 1.606-.014 2.898-.014 3.293 0 .319.216.694.825.576C20.565 22.092 24 17.592 24 12.297 24 5.67 18.627 0.296 12 0.296Z" />
+                    </svg>
+                  </a>
+                </div>
               </div>
             </footer>
           </div>

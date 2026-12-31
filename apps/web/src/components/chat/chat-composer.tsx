@@ -138,6 +138,7 @@ export interface ChatComposerProps {
   readonly onAttachmentChange: (next: PendingImageAttachment | null) => void;
   readonly isStreaming: boolean;
   readonly disabled?: boolean;
+  readonly centered?: boolean;
   readonly onSubmit: () => void;
   readonly onStop: () => void;
 }
@@ -167,6 +168,7 @@ export function ChatComposer({
   onAttachmentChange,
   isStreaming,
   disabled = false,
+  centered = false,
   onSubmit,
   onStop,
 }: ChatComposerProps) {
@@ -336,8 +338,14 @@ export function ChatComposer({
   };
 
   return (
-    <div className="shrink-0 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-md sm:px-6">
-      <div className="mx-auto w-full max-w-[760px] space-y-2">
+    <div
+      className={cn(
+        centered
+          ? 'w-full shrink-0'
+          : 'shrink-0 border-t border-border bg-background/95 px-4 py-3 backdrop-blur-md sm:px-6',
+      )}
+    >
+      <div className={cn('mx-auto w-full space-y-2', centered ? 'max-w-full' : 'max-w-[760px]')}>
         <AnimatePresence initial={false}>
           {(activeModifierItems.length > 0 ||
             activeModelCooldownLabel ||
@@ -531,7 +539,10 @@ export function ChatComposer({
           onDragLeave={() => setDragActive(false)}
           onDrop={handleDrop}
           className={cn(
-            'flex items-end gap-2 rounded-2xl border bg-inset px-2.5 py-2 transition-colors',
+            'flex rounded-2xl border transition-colors',
+            centered
+              ? 'chat-composer-silk flex-col items-stretch gap-2 px-4 pt-3 pb-2.5'
+              : 'items-end gap-2 bg-inset px-2.5 py-2',
             dragActive
               ? 'border-verified bg-verified-bg/20'
               : 'border-border-strong focus-within:border-foreground/50',
@@ -549,157 +560,187 @@ export function ChatComposer({
             }}
           />
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label={t.chat.attachImage}
-              title={t.chat.attachImage}
-              disabled={isStreaming || disabled}
-              aria-busy={decoding}
-              className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
-            >
-              {decoding
-                ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
-                : <ImagePlus className="size-4" aria-hidden="true" />}
-            </button>
+          {centered && (
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              dir="auto"
+              value={value}
+              onChange={(e) => onChange(e.target.value)}
+              onPaste={handlePaste}
+              onKeyDown={handleKeyDown}
+              onKeyUp={(event) => {
+                if (event.key === 'Alt') setAltHeld(false);
+              }}
+              onBlur={() => setAltHeld(false)}
+              aria-label={t.chat.composerPlaceholder}
+              placeholder={t.chat.composerPlaceholder}
+              className="max-h-[200px] min-h-[42px] w-full min-w-0 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground placeholder-shown:truncate focus:outline-none"
+            />
+          )}
 
-            <button
-              type="button"
-              data-chat-modifier="online"
-              onClick={() => onToggleModifier('online')}
-              aria-pressed={modifiers.online}
-              aria-label={t.extras.chat.webSearchLabel}
-              title={t.extras.chat.webSearchLabel}
-              className={cn(
-                'inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
-                modifiers.online
-                  ? 'bg-verified-bg text-verified'
-                  : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
-              )}
-            >
-              <Globe className="size-4" aria-hidden="true" />
-            </button>
-
-            <div ref={optionsRef} className="relative">
+          <div
+            className={cn(
+              centered
+                ? 'flex items-center justify-between gap-2 border-t border-border/70 pt-2'
+                : 'contents',
+            )}
+          >
+            <div className="flex shrink-0 items-center gap-0.5">
               <button
-                ref={optionsTriggerRef}
                 type="button"
-                aria-expanded={optionsOpen}
-                aria-haspopup="dialog"
-                aria-label={t.extras.chat.optionsButtonLabel}
-                title={t.extras.chat.optionsButtonLabel}
-                onClick={() => setOptionsOpen((prev) => !prev)}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={t.chat.attachImage}
+                title={t.chat.attachImage}
+                disabled={isStreaming || disabled}
+                aria-busy={decoding}
+                className="inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground disabled:opacity-40 instrument-press"
+              >
+                {decoding
+                  ? <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                  : <ImagePlus className="size-4" aria-hidden="true" />}
+              </button>
+
+              <button
+                type="button"
+                data-chat-modifier="online"
+                onClick={() => onToggleModifier('online')}
+                aria-pressed={modifiers.online}
+                aria-label={t.extras.chat.webSearchLabel}
+                title={t.extras.chat.webSearchLabel}
                 className={cn(
-                  'relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
-                  optionsOpen || activeModifierItems.length > 0
-                    ? 'bg-verified-bg/60 text-verified'
+                  'inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                  modifiers.online
+                    ? 'bg-verified-bg text-verified'
                     : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
                 )}
               >
-                <SlidersHorizontal className="size-4" aria-hidden="true" />
+                <Globe className="size-4" aria-hidden="true" />
               </button>
 
-              <FloatingPanel
-                open={optionsOpen}
-                anchor={optionsTriggerRef}
-                panel={optionsPanel}
-                above
-                role="dialog"
-                aria-label={t.extras.chat.optionsButtonLabel}
-                className="w-60 p-1.5"
-              >
-                <div className="space-y-0.5">
-                  {visibleModifiers.map((item) => {
-                    const active = modifiers[item.key];
-                    const isFallback = item.key === 'neverStop';
-                    const humanLabel =
-                      item.key === 'zdr' ? t.extras.chat.modZdr : activePillNames[item.key];
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        data-chat-modifier={item.key}
-                        disabled={lockedModifiers?.[item.key]}
-                        aria-pressed={active}
-                        title={isFallback ? t.chat.fallbackTooltip : undefined}
-                        onClick={() => onToggleModifier(item.key)}
-                        className={cn(
-                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
-                          active
-                            ? 'bg-verified-bg/70 text-verified'
-                            : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
-                        )}
-                      >
-                        <span className="min-w-0 truncate font-medium">{humanLabel}</span>
-                        <span className="flex shrink-0 items-center gap-1.5">
-                          <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
-                            {item.label}
+              <div ref={optionsRef} className="relative">
+                <button
+                  ref={optionsTriggerRef}
+                  type="button"
+                  aria-expanded={optionsOpen}
+                  aria-haspopup="dialog"
+                  aria-label={t.extras.chat.optionsButtonLabel}
+                  title={t.extras.chat.optionsButtonLabel}
+                  onClick={() => setOptionsOpen((prev) => !prev)}
+                  className={cn(
+                    'relative inline-flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors instrument-press',
+                    optionsOpen || activeModifierItems.length > 0
+                      ? 'bg-verified-bg/60 text-verified'
+                      : 'text-muted-foreground hover:bg-surface-hover hover:text-foreground',
+                  )}
+                >
+                  <SlidersHorizontal className="size-4" aria-hidden="true" />
+                </button>
+
+                <FloatingPanel
+                  open={optionsOpen}
+                  anchor={optionsTriggerRef}
+                  panel={optionsPanel}
+                  above
+                  role="dialog"
+                  aria-label={t.extras.chat.optionsButtonLabel}
+                  className="w-60 p-1.5"
+                >
+                  <div className="space-y-0.5">
+                    {visibleModifiers.map((item) => {
+                      const active = modifiers[item.key];
+                      const isFallback = item.key === 'neverStop';
+                      const humanLabel =
+                        item.key === 'zdr' ? t.extras.chat.modZdr : activePillNames[item.key];
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          data-chat-modifier={item.key}
+                          disabled={lockedModifiers?.[item.key]}
+                          aria-pressed={active}
+                          title={isFallback ? t.chat.fallbackTooltip : undefined}
+                          onClick={() => onToggleModifier(item.key)}
+                          className={cn(
+                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-xs transition-colors',
+                            active
+                              ? 'bg-verified-bg/70 text-verified'
+                              : 'text-secondary-foreground hover:bg-surface-hover hover:text-foreground',
+                          )}
+                        >
+                          <span className="min-w-0 truncate font-medium">{humanLabel}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span dir="ltr" className="font-mono text-[10.5px] text-muted-foreground">
+                              {item.label}
+                            </span>
+                            <span className="size-3.5">
+                              <AnimatePresence initial={false}>
+                                {active && (
+                                  <motion.span {...fadeMotion(reduceMotion)}>
+                                    <Check
+                                      className="size-3.5 shrink-0 text-verified"
+                                      aria-hidden="true"
+                                    />
+                                  </motion.span>
+                                )}
+                              </AnimatePresence>
+                            </span>
                           </span>
-                          <span className="size-3.5">
-                            <AnimatePresence initial={false}>
-                              {active && (
-                                <motion.span {...fadeMotion(reduceMotion)}>
-                                  <Check
-                                    className="size-3.5 shrink-0 text-verified"
-                                    aria-hidden="true"
-                                  />
-                                </motion.span>
-                              )}
-                            </AnimatePresence>
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </FloatingPanel>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </FloatingPanel>
+              </div>
             </div>
-          </div>
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            dir="auto"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onPaste={handlePaste}
-            onKeyDown={handleKeyDown}
-            onKeyUp={(event) => {
-              if (event.key === 'Alt') setAltHeld(false);
-            }}
-            onBlur={() => setAltHeld(false)}
-            aria-label={t.chat.composerPlaceholder}
-            placeholder={t.chat.composerPlaceholder}
-            className="max-h-[200px] min-h-[36px] min-w-0 flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground placeholder-shown:truncate focus:outline-none"
-          />
-
-          <button
-            type="button"
-            onClick={isStreaming ? onStop : onSubmit}
-            disabled={!isStreaming && !canSend}
-            aria-label={isStreaming ? t.chat.stop : t.chat.send}
-            className={cn(
-              'instrument-press inline-grid size-9 shrink-0 cursor-pointer place-items-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-35',
-              isStreaming
-                ? 'border border-border-strong bg-surface text-foreground hover:border-failed/60 hover:text-failed'
-                : 'bg-primary text-primary-foreground hover:opacity-90',
+            {!centered && (
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                dir="auto"
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                onPaste={handlePaste}
+                onKeyDown={handleKeyDown}
+                onKeyUp={(event) => {
+                  if (event.key === 'Alt') setAltHeld(false);
+                }}
+                onBlur={() => setAltHeld(false)}
+                aria-label={t.chat.composerPlaceholder}
+                placeholder={t.chat.composerPlaceholder}
+                className="max-h-[200px] min-h-[36px] min-w-0 flex-1 resize-none bg-transparent py-[7px] text-sm leading-[22px] text-foreground placeholder:text-muted-foreground placeholder-shown:truncate focus:outline-none"
+              />
             )}
-          >
-            <AnimatePresence initial={false}>
-              <motion.span
-                key={isStreaming ? 'stop' : 'send'}
-                className="col-start-1 row-start-1"
-                {...fadeMotion(reduceMotion)}
-              >
-                {isStreaming ? (
-                  <Square className="size-3.5 fill-current" aria-hidden="true" />
-                ) : (
-                  <ArrowUp className="size-4" aria-hidden="true" />
-                )}
-              </motion.span>
-            </AnimatePresence>
-          </button>
+
+            <button
+              type="button"
+              onClick={isStreaming ? onStop : onSubmit}
+              disabled={!isStreaming && !canSend}
+              aria-label={isStreaming ? t.chat.stop : t.chat.send}
+              className={cn(
+                'instrument-press inline-grid shrink-0 cursor-pointer place-items-center transition-colors disabled:cursor-not-allowed disabled:opacity-35',
+                centered ? 'size-8 rounded-lg' : 'size-9 rounded-xl',
+                isStreaming
+                  ? 'border border-border-strong bg-surface text-foreground hover:border-failed/60 hover:text-failed'
+                  : 'bg-primary text-primary-foreground hover:opacity-90',
+              )}
+            >
+              <AnimatePresence initial={false}>
+                <motion.span
+                  key={isStreaming ? 'stop' : 'send'}
+                  className="col-start-1 row-start-1"
+                  {...fadeMotion(reduceMotion)}
+                >
+                  {isStreaming ? (
+                    <Square className="size-3.5 fill-current" aria-hidden="true" />
+                  ) : (
+                    <ArrowUp className="size-4" aria-hidden="true" />
+                  )}
+                </motion.span>
+              </AnimatePresence>
+            </button>
+          </div>
         </div>
       </div>
     </div>

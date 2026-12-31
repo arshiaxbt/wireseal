@@ -72,43 +72,36 @@ export function VerifySkeleton({
 export function ChatSkeleton({ copy, subtitle }: { copy: Messages['chat']; subtitle: string }) {
   return (
     <section aria-busy="true" className="flex h-full min-h-0 w-full flex-1 overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="hidden h-full w-[248px] shrink-0 border-e border-border bg-rail lg:block"
-      />
-      {/* Reserve the header and composer even while the starter prompts stream in. */}
-      <div className="grid min-h-0 min-w-0 flex-1 grid-rows-[3rem_minmax(0,1fr)_79px]">
-        <div className="border-b border-border" />
-        <div className="mx-auto flex min-h-0 w-full max-w-[760px] flex-col justify-center gap-6 px-4 py-10 sm:px-6">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 text-foreground">
-              <WiresealLogo size={20} />
-              <h1 className="text-xl font-semibold tracking-[-0.025em] sm:text-2xl">
-                {copy.title}
-              </h1>
+      {/* Reserve the top bar and centered empty stage while chat hydrates cleanly. */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="h-12 shrink-0 border-b border-border" />
+        <div className="chat-stage-silk min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex min-h-full w-full max-w-[720px] flex-col justify-center gap-5 px-4 pb-16 pt-6 sm:px-6">
+            <div className="flex flex-col items-center text-center">
+              <div className="inline-flex items-center gap-2.5 text-foreground">
+                <WiresealLogo size={20} />
+                <h1 className="text-xl font-semibold tracking-[-0.028em] sm:text-2xl">
+                  {copy.title}
+                </h1>
+              </div>
+              <p className="sr-only">{subtitle}</p>
             </div>
-            <p dir="auto" className="text-xs leading-relaxed text-muted-foreground tabular-nums">
-              {subtitle}
-            </p>
-            <div aria-hidden="true" className="h-[34px]" />
+            <div className="chat-composer-silk h-[106px] w-full rounded-2xl border border-border-strong" />
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+              {[copy.starterCode, copy.starterReason, copy.starterOnline, copy.starterImagine].map(
+                (text) => (
+                  <div
+                    key={text}
+                    className="inline-flex h-8 max-w-full items-center rounded-full border border-border bg-transparent px-3 text-xs text-muted-foreground"
+                  >
+                    <span dir="auto" className="truncate">
+                      {text}
+                    </span>
+                  </div>
+                ),
+              )}
+            </div>
           </div>
-          <div className="grid gap-2 sm:grid-cols-2">
-            {[copy.starterCode, copy.starterReason, copy.starterOnline, copy.starterImagine].map(
-              (text) => (
-                <div
-                  key={text}
-                  className="rounded-xl border border-border py-3 ps-[38px] pe-3.5 text-xs text-secondary-foreground"
-                >
-                  <span dir="auto" className="line-clamp-2 leading-relaxed">
-                    {text}
-                  </span>
-                </div>
-              ),
-            )}
-          </div>
-        </div>
-        <div className="border-t border-border px-4 py-3 sm:px-6">
-          <div className="mx-auto h-full w-full max-w-[760px] rounded-2xl border border-border bg-inset" />
         </div>
       </div>
     </section>

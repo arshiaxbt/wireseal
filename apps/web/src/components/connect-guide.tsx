@@ -2467,7 +2467,7 @@ export function ConnectGuide() {
   const apps = term ? [...STUDIO_APPS, ...MORE_TARGETS].filter(matches) : STUDIO_APPS;
   const sdks = term ? STUDIO_SDKS.filter(matches) : STUDIO_SDKS;
   const tileClass =
-    'group flex min-h-24 min-w-0 cursor-pointer flex-col items-start justify-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-start text-sm font-medium text-foreground shadow-[var(--inset-highlight)] transition-[background-color,border-color,translate,scale] duration-200 hover:border-border-strong hover:bg-surface-hover motion-safe:hover:-translate-y-0.5 motion-safe:active:translate-y-0 motion-safe:active:scale-[0.98] motion-reduce:transition-none lg:flex-row lg:items-center lg:justify-start lg:gap-3 lg:px-5';
+    'group flex min-h-[54px] min-w-0 cursor-pointer items-center gap-3 rounded-xl border border-border bg-transparent px-4 py-2.5 text-start text-[13.5px] font-medium text-foreground transition-[background-color,border-color,scale] duration-150 hover:border-border-strong hover:bg-surface-hover motion-safe:active:scale-[0.985] motion-reduce:transition-none';
   const tile = (app: TargetDef) => (
     <motion.button
       layout={reduceMotion ? false : 'position'}
@@ -2482,10 +2482,10 @@ export function ConnectGuide() {
     >
       <>
         <AppMark app={app} glide={!reduceMotion && !moreOpen} />
-        <bdi dir="ltr" className="min-w-0 break-words">
+        <bdi dir="ltr" className="min-w-0 truncate">
           {app.label}
         </bdi>
-        <ChevronRight className="ms-auto hidden size-4 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 lg:block rtl:rotate-180" />
+        <ChevronRight className="ms-auto hidden size-3.5 shrink-0 text-muted-foreground opacity-45 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 sm:block rtl:rotate-180" />
       </>
     </motion.button>
   );
@@ -3136,53 +3136,58 @@ export function ConnectGuide() {
             <StripActionLabel short={t.common.getKey}>{t.home.getApiKey}</StripActionLabel>
           </button>
         </WorkspaceHeaderStrip>
-        <div className="flex w-full min-w-0 flex-col gap-2.5 md:flex-row">
-          <BaseUrlPill label={copy.baseUrlLabel} value={`${apiBase}/v1`} />
-          <div className="min-w-0 md:w-[20rem]">{target ? pickerButton : picker}</div>
+        <div className="flex w-full min-w-0 flex-col gap-2.5 border-b border-border pb-4 md:flex-row md:flex-wrap md:items-center md:justify-between">
+          <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center">
+            <BaseUrlPill label={copy.baseUrlLabel} value={`${apiBase}/v1`} />
+            <div className="min-w-0 sm:w-[19rem]">{target ? pickerButton : picker}</div>
+          </div>
+
+          <div className="flex h-10 w-full items-center gap-2 rounded-full border border-border-strong bg-background/80 px-3.5 text-muted-foreground focus-within:border-foreground/45 md:w-64">
+            <Search className="size-3.5 shrink-0" />
+            <input
+              type="search"
+              autoComplete="off"
+              placeholder={strings.find}
+              aria-label={strings.find}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-xs"
+            />
+          </div>
         </div>
         {!target && missingModel}
 
-        <div className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground focus-within:border-border-strong">
-          <Search className="size-4 shrink-0" />
-          <input
-            type="search"
-            autoComplete="off"
-            placeholder={strings.find}
-            aria-label={strings.find}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground sm:text-sm"
-          />
-        </div>
-
         <section aria-label={copy.directSectionTitle} className="space-y-6">
           {apps.length > 0 && (
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <AnimatePresence initial={false} mode="popLayout">
-                {apps.map(tile)}
-              </AnimatePresence>
-              {!term && (
-                <button
-                  type="button"
-                  className={tileClass}
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    setMoreOpen(true);
-                    setPanel(null);
-                  }}
-                >
-                  <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-dashed border-border-strong text-muted-foreground">
-                    <Ellipsis className="size-5" />
-                  </span>
-                  <span>{strings.more}</span>
-                </button>
-              )}
+            <div className="space-y-2.5">
+              <h2 className="text-xs font-medium text-muted-foreground">{copy.groupIdesApps}</h2>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {apps.map(tile)}
+                </AnimatePresence>
+                {!term && (
+                  <button
+                    type="button"
+                    className={tileClass}
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setMoreOpen(true);
+                      setPanel(null);
+                    }}
+                  >
+                    <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground">
+                      <Ellipsis className="size-4" />
+                    </span>
+                    <span className="truncate">{strings.more}</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {sdks.length > 0 && (
-            <div className="space-y-3">
-              <h2 className="text-sm font-semibold text-secondary-foreground">{strings.sdk}</h2>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="space-y-2.5">
+              <h2 className="text-xs font-medium text-muted-foreground">{strings.sdk}</h2>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 <AnimatePresence initial={false} mode="popLayout">
                   {sdks.map(tile)}
                 </AnimatePresence>
@@ -3216,7 +3221,7 @@ export function ConnectGuide() {
               title={activeTargetDef?.label ?? strings.more}
               glide={glide}
               icon={
-                activeTargetDef ? <AppMark app={activeTargetDef} glide={glide} /> : <Ellipsis />
+                activeTargetDef ? <AppMark app={activeTargetDef} glide={glide} framed /> : <Ellipsis />
               }
               onClose={closeSheet}
               pickerOpen={pickerOpen}
@@ -3579,16 +3584,29 @@ export function ConnectGuide() {
   );
 }
 
-function AppMark({ app, glide }: { app: TargetDef; glide: boolean }) {
+function AppMark({
+  app,
+  glide,
+  framed = false,
+}: {
+  app: TargetDef;
+  glide: boolean;
+  framed?: boolean;
+}) {
   const { id } = app;
   const present = useIsPresent();
   return (
     <motion.span
       layoutId={glide && present ? `app-${id}` : undefined}
       transition={SPRING_CONTROL}
-      className="inline-flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-background text-foreground shadow-[0_1px_3px_#0001]"
+      className={cn(
+        'inline-flex shrink-0 items-center justify-center text-foreground',
+        framed
+          ? 'size-9 rounded-xl border border-border bg-background shadow-[0_1px_3px_#0001]'
+          : 'size-7 rounded-lg',
+      )}
     >
-      <ClientIcon client={app.icon} size={24} />
+      <ClientIcon client={app.icon} size={framed ? 22 : 19} />
     </motion.span>
   );
 }
@@ -3901,11 +3919,11 @@ function SetupCode({
 
 export function ConnectSkeleton({ title }: { title: string }) {
   const tileGrid = (count: number) => (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" aria-hidden="true">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" aria-hidden="true">
       {Array.from({ length: count }, (_, n) => (
         <div
           key={n}
-          className="h-24 rounded-2xl border border-border bg-surface motion-safe:animate-pulse"
+          className="h-[54px] rounded-xl border border-border bg-surface/50 motion-safe:animate-pulse"
         />
       ))}
     </div>
@@ -3913,23 +3931,28 @@ export function ConnectSkeleton({ title }: { title: string }) {
   return (
     <section className={workspaceLayout}>
       <WorkspaceHeaderStrip title={title} seed={studioSeed('', null)} />
-      <div className="flex min-w-0 flex-col gap-2.5 md:flex-row">
-        <BaseUrlPill label="Base URL" value="https://api.wireseal.dev/v1" />
+      <div className="flex w-full min-w-0 flex-col gap-2.5 border-b border-border pb-4 md:flex-row md:flex-wrap md:items-center md:justify-between">
+        <div className="flex min-w-0 flex-col gap-2.5 sm:flex-row sm:items-center">
+          <BaseUrlPill label="Base URL" value="https://api.wireseal.dev/v1" />
+          <div
+            aria-hidden="true"
+            className="h-10 rounded-full border border-border bg-surface sm:w-[19rem]"
+          />
+        </div>
         <div
           aria-hidden="true"
-          className="h-10 rounded-full border border-border bg-surface md:w-[20rem]"
-        />
-      </div>
-      <div
-        aria-hidden="true"
-        className="flex h-11 items-center gap-3 rounded-xl border border-border bg-inset px-4 text-muted-foreground"
-      >
-        <Search className="size-4 shrink-0" />
+          className="flex h-10 w-full items-center gap-2 rounded-full border border-border bg-background/80 px-3.5 text-muted-foreground md:w-64"
+        >
+          <Search className="size-3.5 shrink-0" />
+        </div>
       </div>
       <div aria-busy="true" className="space-y-6">
-        {tileGrid(STUDIO_APPS.length + 1)}
-        <div className="space-y-3">
-          <div className="h-5 w-28 rounded bg-surface-hover" />
+        <div className="space-y-2.5">
+          <div className="h-4 w-24 rounded bg-surface-hover" />
+          {tileGrid(STUDIO_APPS.length + 1)}
+        </div>
+        <div className="space-y-2.5">
+          <div className="h-4 w-24 rounded bg-surface-hover" />
           {tileGrid(STUDIO_SDKS.length)}
         </div>
       </div>

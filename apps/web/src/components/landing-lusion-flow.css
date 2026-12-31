@@ -524,12 +524,12 @@ html[lang="ar"] .lusion-root {
 
 /* Chapter 4 centers symmetrically inside the calm eye of the luminous emerald portal halo */
 .lusion-chapter--portal {
-  min-height: min(92svh, 880px);
+  min-height: clamp(480px, 60svh, 580px);
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: center;
   align-items: center;
   text-align: center;
-  padding: 76px 24px 28px;
+  padding: 96px 24px 56px;
 }
 
 .lusion-chapter--portal .lusion-chapter-inner {
@@ -706,9 +706,9 @@ html[lang="ar"] .lusion-emerald-dot {
   }
 
   .lusion-chapter--portal {
-    min-height: min(88svh, 760px);
+    min-height: clamp(420px, 58svh, 540px);
     align-items: center;
-    padding: 72px 24px 24px;
+    padding: 84px 24px 44px;
   }
 
   .lusion-nowrap {

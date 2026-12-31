@@ -83,7 +83,7 @@ function GetKeyModalDialog({
   readonly onClose: () => void;
   readonly reduceMotion: boolean | null;
 }) {
-  const { data: session, isPending: sessionPending } = useSession();
+  const { data: session, isPending: sessionPending, refetch: refetchSession } = useSession();
   const { t, dir, locale } = useI18n();
   const copy = t.getKeyModal;
   const {
@@ -114,11 +114,16 @@ function GetKeyModalDialog({
   const [turnstileToken, setTurnstileToken] = React.useState('');
   const [turnstileNonce, setTurnstileNonce] = React.useState(0);
 
+  const [verifiedEmailUserId, setVerifiedEmailUserId] = React.useState<string | null>(null);
+
   const owner = session?.user?.id ?? null;
   const previousOwner = React.useRef(owner);
   const isSignedIn = Boolean(owner);
-  const needsEmailVerification = Boolean(
+  const sessionLooksSynthetic = Boolean(
     isSignedIn && session?.user?.email && isSyntheticAccountEmail(session.user.email),
+  );
+  const needsEmailVerification = Boolean(
+    sessionLooksSynthetic && verifiedEmailUserId !== owner,
   );
   const accountCopy = getAccountCopy(locale);
   const baseUrl = `${apiBaseUrl}/v1`;
@@ -183,6 +188,30 @@ function GetKeyModalDialog({
       mintRef.current = null;
     };
   }, [entry.model.id, owner, setLastMintedKey]);
+
+  React.useEffect(() => {
+    if (!sessionLooksSynthetic || !owner || verifiedEmailUserId === owner) return;
+    const controller = new AbortController();
+    void fetch('/api/account/identities', {
+      signal: controller.signal,
+      redirect: 'manual',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok || controller.signal.aborted) return;
+        const data = (await res.json().catch(() => null)) as {
+          isSyntheticEmail?: boolean;
+        } | null;
+        if (!controller.signal.aborted && data && data.isSyntheticEmail === false) {
+          setVerifiedEmailUserId(owner);
+          if (typeof refetchSession === 'function') {
+            void refetchSession({ query: { disableCookieCache: true } });
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [owner, refetchSession, sessionLooksSynthetic, verifiedEmailUserId]);
 
   const { model } = entry;
   const ctxLabel = formatContextLength(model.contextLength);

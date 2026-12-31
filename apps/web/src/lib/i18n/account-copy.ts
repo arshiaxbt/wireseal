@@ -30,6 +30,8 @@ export interface AccountCopy {
   readonly authFailed: string;
   readonly xSignupDisabledError: string;
   readonly legacyNotFoundError: string;
+  readonly verifiedEmailRequiredError: string;
+  readonly disposableEmailError: string;
   readonly verifyGateBadge: string;
   readonly verifyGateTitle: string;
   readonly verifyGateSubtitle: string;
@@ -127,6 +129,8 @@ const EN: AccountCopy = {
   authFailed: 'Sign-in could not be completed. Try again.',
   xSignupDisabledError: 'Create your account with GitHub, Google, or Email first. You can link X inside Account afterwards.',
   legacyNotFoundError: 'No existing Wireseal account matches that provider. Sign in with GitHub, Google, or Email to create one.',
+  verifiedEmailRequiredError: 'Your GitHub or Google account did not share a verified permanent email. Make a primary verified email available there, or verify an email address below.',
+  disposableEmailError: 'Disposable or temporary email addresses are not supported. Sign in with a permanent email address.',
   verifyGateBadge: 'Action required',
   verifyGateTitle: 'Verify your email to continue',
   verifyGateSubtitle: 'Your existing account was created without a real email address. Link GitHub, Google, or a permanent email to keep managing keys and providers.',
@@ -225,6 +229,8 @@ const FA: AccountCopy = {
   authFailed: 'ورود انجام نشد. لطفاً دوباره تلاش کنید.',
   xSignupDisabledError: 'برای ساخت حساب جدید از GitHub، Google یا ایمیل استفاده کنید. پس از ورود می‌توانید X را در صفحه حساب کاربری متصل کنید.',
   legacyNotFoundError: 'حساب قدیمی با این سرویس‌دهنده پیدا نشد. برای ساخت حساب، با GitHub، Google یا ایمیل وارد شوید.',
+  verifiedEmailRequiredError: 'حساب GitHub یا Google شما ایمیل دائمی تاییدشده‌ای ارائه نکرد. ایمیل اصلی تاییدشده را در آن فعال کنید یا از بخش پایین ایمیل خود را تایید نمایید.',
+  disposableEmailError: 'نشانی‌های ایمیل موقت و یک‌بارمصرف پشتیبانی نمی‌شوند. با یک نشانی ایمیل دائمی وارد شوید.',
   verifyGateBadge: 'نیاز به اقدام',
   verifyGateTitle: 'برای ادامه ایمیل خود را تایید کنید',
   verifyGateSubtitle: 'این حساب قدیمی بدون ایمیل واقعی ساخته شده است. برای ادامه مدیریت کلیدها و سرویس‌دهنده‌ها، حساب GitHub، Google یا یک ایمیل دائمی متصل کنید.',
@@ -318,8 +324,12 @@ const AR: AccountCopy = {
   recoverDescription: 'هل أنشأت حسابًا سابقًا عبر مزود أو X؟ سجل الدخول لتأكيد بريد إلكتروني حقيقي. لا يمكن إنشاء حسابات جديدة من هنا.',
   recoverWithX: 'حساب X سابق',
   localPreviewSession: 'المتابعة بجلسة معاينة محلية',
+  authUnavailable: 'طريقة تسجيل الدخول هذه غير مفعلة على هذا الخادم.',
+  authFailed: 'تعذر إكمال تسجيل الدخول. حاول مرة أخرى.',
   xSignupDisabledError: 'أنشئ حسابك أولاً عبر GitHub أو Google أو البريد الإلكتروني، ثم اربط X من صفحة الحساب.',
   legacyNotFoundError: 'لم يتم العثور على حساب Wireseal سابق لهذا المزود. سجل الدخول عبر GitHub أو Google أو البريد الإلكتروني.',
+  verifiedEmailRequiredError: 'لم يشارك حساب GitHub أو Google بريدًا إلكترونيًا دائمًا وموثقًا. فعّل بريدًا أساسيًا موثقًا هناك أو أكد بريدك أدناه.',
+  disposableEmailError: 'عناوين البريد الإلكتروني المؤقتة غير مدعومة. سجل الدخول بعنوان بريد إلكتروني دائم.',
   verifyGateBadge: 'إجراء مطلوب',
   verifyGateTitle: 'أكد بريدك الإلكتروني للمتابعة',
   verifyGateSubtitle: 'تم إنشاء هذا الحساب السابق دون بريد إلكتروني حقيقي. اربط GitHub أو Google أو بريدًا دائمًا للاستمرار في إدارة المفاتيح والمزودين.',
@@ -408,6 +418,8 @@ const ZH: AccountCopy = {
   recoverDisclosure: '找回早期通过提供方创建的账户',
   recoverDescription: '如果你之前通过提供方或 X 创建过账户，可在此登录并验证真实邮箱。此入口不支持注册新账户。',
   recoverWithX: '已有 X 账户',
+  verifiedEmailRequiredError: '你的 GitHub 或 Google 账户未提供已验证的常用邮箱。请先在对应账户启用主验证邮箱，或在下方验证邮箱地址。',
+  disposableEmailError: '不支持临时或一次性邮箱地址，请使用常用邮箱登录。',
   verifyGateBadge: '需要验证',
   verifyGateTitle: '验证邮箱以继续',
   verifyGateSubtitle: '该早期账户尚未绑定真实邮箱。请关联 GitHub、Google 或常用邮箱以继续管理密钥和提供方。',
@@ -479,6 +491,8 @@ const ES: AccountCopy = {
   sendMagicLink: 'Enviar enlace de acceso',
   recoverDisclosure: 'Recuperar una cuenta existente vinculada a un proveedor',
   recoverWithX: 'Cuenta de X existente',
+  verifiedEmailRequiredError: 'Tu cuenta de GitHub o Google no compartió un correo permanente verificado. Activa un correo principal verificado allí o verifica uno abajo.',
+  disposableEmailError: 'No se admiten correos temporales o desechables. Inicia sesión con un correo permanente.',
   verifyGateBadge: 'Acción requerida',
   verifyGateTitle: 'Verifica tu correo para continuar',
   verifyGateSubtitle: 'Tu cuenta anterior se creó sin un correo real. Vincula GitHub, Google o un correo permanente para seguir gestionando claves y proveedores.',

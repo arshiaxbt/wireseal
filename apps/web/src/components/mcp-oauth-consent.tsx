@@ -165,10 +165,11 @@ export function McpOAuthConsent({
       redirectingTitle: (client) => formatMessage(c.redirectingTitleTemplate, { client }),
     };
   }, [t.extras.mcpConsent]);
-  const { data: sessionData } = useSession();
+  const { data: sessionData, refetch: refetchSession } = useSession();
   const reduceMotion = useReducedMotion();
 
   const [demoSignedIn, setDemoSignedIn] = React.useState(initialIsDemo);
+  const [resolvedRealEmail, setResolvedRealEmail] = React.useState<string | null>(null);
   const [zdrOnly, setZdrOnly] = React.useState(false);
   const [authBusyProvider, setAuthBusyProvider] = React.useState<'github' | 'google' | null>(null);
   const [authError, setAuthError] = React.useState<string | null>(null);
@@ -181,11 +182,13 @@ export function McpOAuthConsent({
   const isAuthenticated = Boolean(sessionData?.user?.id || initialSignedIn || demoSignedIn);
   const sessionEmail = sessionData?.user?.email ?? null;
   const displayEmail =
-    sessionEmail && !isSyntheticAccountEmail(sessionEmail)
-      ? sessionEmail
-      : initialUserEmail && !isSyntheticAccountEmail(initialUserEmail)
-        ? initialUserEmail
-        : (sessionEmail ?? initialUserEmail ?? (demoSignedIn ? 'local-preview@wireseal.dev' : null));
+    resolvedRealEmail && !isSyntheticAccountEmail(resolvedRealEmail)
+      ? resolvedRealEmail
+      : sessionEmail && !isSyntheticAccountEmail(sessionEmail)
+        ? sessionEmail
+        : initialUserEmail && !isSyntheticAccountEmail(initialUserEmail)
+          ? initialUserEmail
+          : (sessionEmail ?? initialUserEmail ?? (demoSignedIn ? 'local-preview@wireseal.dev' : null));
   const needsEmailVerification = Boolean(
     isAuthenticated &&
       !demoSignedIn &&
@@ -193,6 +196,31 @@ export function McpOAuthConsent({
       displayEmail &&
       isSyntheticAccountEmail(displayEmail),
   );
+
+  React.useEffect(() => {
+    if (!needsEmailVerification) return;
+    const controller = new AbortController();
+    void fetch('/api/account/identities', {
+      signal: controller.signal,
+      redirect: 'manual',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!res.ok || controller.signal.aborted) return;
+        const data = (await res.json().catch(() => null)) as {
+          email?: string | null;
+          isSyntheticEmail?: boolean;
+        } | null;
+        if (!controller.signal.aborted && data && data.isSyntheticEmail === false && data.email) {
+          setResolvedRealEmail(data.email);
+          if (typeof refetchSession === 'function') {
+            void refetchSession({ query: { disableCookieCache: true } });
+          }
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [needsEmailVerification, refetchSession]);
 
   const clientIcon = React.useMemo(() => detectClientIcon(requestData), [requestData]);
   const authBusy = authBusyProvider !== null;

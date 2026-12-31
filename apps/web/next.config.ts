@@ -183,6 +183,34 @@ const nextConfig: NextConfig = {
       ],
     },
     {
+      source: '/account',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
+      source: '/account/:path*',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
+      source: '/:locale(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)/account',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
+      source: '/:locale(fa|zh|es|ja|ko|de|fr|pt|ru|ar|tr)/account/:path*',
+      headers: [
+        { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+        { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
+      ],
+    },
+    {
       source: '/api/admin/:path*',
       headers: [
         { key: 'X-Robots-Tag', value: 'noindex, nofollow' },

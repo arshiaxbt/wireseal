@@ -9,8 +9,8 @@ import { en } from '@/lib/i18n/locales/en';
 import { componentProbe } from './component-probe';
 
 const state = vi.hoisted(() => ({
-  route: '', owner: '', pending: false, site: '', strict: false, blocked: false,
-  save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(),
+  route: '', owner: '', email: '', pending: false, site: '', strict: false, blocked: false,
+  save: vi.fn(), event: vi.fn(), setZdrOnly: vi.fn(), refetch: vi.fn(),
 }));
 const model = ALL_MODELS.find(m => m.id === 'google/gemma-4-26b-a4b-it:free')!;
 vi.mock('@/components/app-providers', () => ({
@@ -26,7 +26,11 @@ vi.mock('@/components/app-providers', () => ({
   }),
 }));
 vi.mock('@/lib/auth-client', () => ({
-  useSession: () => ({ data: state.owner ? { user: { id: state.owner } } : null, isPending: state.pending }),
+  useSession: () => ({
+    data: state.owner ? { user: { id: state.owner, ...(state.email ? { email: state.email } : {}) } } : null,
+    isPending: state.pending,
+    refetch: state.refetch,
+  }),
 }));
 vi.mock('@/lib/analytics', () => ({ trackFunnelEvent: state.event }));
 vi.mock('@/lib/use-dialog-focus-trap', () => ({ useDialogFocusTrap: () => {} }));
@@ -46,6 +50,7 @@ const reveal = () => probe.all().some(({ type, props }) => type === 'code' && pr
 
 beforeEach(() => {
   state.owner = crypto.randomUUID();
+  state.email = '';
   state.strict = false;
   state.route = '';
   state.blocked = false;
@@ -258,4 +263,45 @@ it('aborts on unmount and never publishes a late result', async () => {
   await act(async () => { pending.resolve(reply()); });
   expect(posts()[0]?.[1]?.signal?.aborted).toBe(true);
   expect(state.save.mock.calls.length).toBe(0);
+});
+
+it('unlocks GetKeyModal and refreshes session cookie cache when /api/account/identities confirms real email', async () => {
+  state.email = 'openrouter_legacy@oauth.wireseal.dev';
+  request.mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') return create();
+    if (url === '/api/account/identities') {
+      return Response.json({
+        userId: state.owner,
+        email: 'verified@example.com',
+        isSyntheticEmail: false,
+        emailVerified: true,
+      });
+    }
+    return Response.json({ keys: [], credentials: [], disabledZeroSignupPools: [] });
+  });
+  await probe.render();
+  expect(request.mock.calls.some(([url]) => url === '/api/account/identities')).toBe(true);
+  expect(state.refetch).toHaveBeenCalledWith({ query: { disableCookieCache: true } });
+  expect(submit()).toBeDefined();
+});
+
+it('keeps GetKeyModal gated when /api/account/identities confirms email is still synthetic', async () => {
+  state.email = 'openrouter_legacy@oauth.wireseal.dev';
+  request.mockImplementation(async (url, init) => {
+    if (init?.method === 'POST') return create();
+    if (url === '/api/account/identities') {
+      return Response.json({
+        userId: state.owner,
+        email: state.email,
+        isSyntheticEmail: true,
+        emailVerified: false,
+      });
+    }
+    return Response.json({ keys: [], credentials: [], disabledZeroSignupPools: [] });
+  });
+  await probe.render();
+  expect(request.mock.calls.some(([url]) => url === '/api/account/identities')).toBe(true);
+  expect(state.refetch).not.toHaveBeenCalled();
+  expect(submit()).toBeUndefined();
+  expect(probe.find('href', '/account')).toBeDefined();
 });

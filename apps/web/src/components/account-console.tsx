@@ -122,6 +122,10 @@ export function AccountConsole({
     oauthErrCode === 'email_already_in_use' ||
     oauthErrCode === 'account_already_linked' ||
     oauthErrCode === 'account_already_linked_to_different_user';
+  const isVerifiedEmailRequiredError =
+    linkErrorParam === 'verified_email_required' || oauthErrCode === 'verified_email_required';
+  const isDisposableEmailError =
+    linkErrorParam === 'disposable_email_blocked' || oauthErrCode === 'disposable_email_blocked';
   const linkedRefetchKeyRef = React.useRef<string | null>(null);
   const promotedRefetchKeyRef = React.useRef<string | null>(null);
 
@@ -234,23 +238,35 @@ export function AccountConsole({
     if (isLinkCollisionError) {
       return { tone: 'error' as const, text: copy.collisionError };
     }
+    if (isVerifiedEmailRequiredError) {
+      return { tone: 'error' as const, text: copy.verifiedEmailRequiredError };
+    }
+    if (isDisposableEmailError) {
+      return { tone: 'error' as const, text: copy.disposableEmailError };
+    }
     if (linkErrorParam === 'invalid_or_expired') {
       return { tone: 'error' as const, text: copy.linkErrorExpired };
     }
     if (linkErrorParam) return { tone: 'error' as const, text: copy.linkErrorGeneric };
-    if (oauthErrorParam === 'x_signup_disabled') {
+    if (oauthErrorParam === 'x_signup_disabled' || oauthErrCode === 'x_signup_disabled') {
       return { tone: 'error' as const, text: copy.xSignupDisabledError };
     }
     if (oauthErrorParam === 'legacy_account_not_found') {
       return { tone: 'error' as const, text: copy.legacyNotFoundError };
     }
+    if (oauthErrorParam === 'auth_failed') {
+      return { tone: 'error' as const, text: copy.authFailed };
+    }
     return null;
   }, [
     bannerDismissed,
     copy,
+    isDisposableEmailError,
     isLinkCollisionError,
+    isVerifiedEmailRequiredError,
     linkErrorParam,
     linkedParam,
+    oauthErrCode,
     oauthErrorParam,
   ]);
 
@@ -600,7 +616,15 @@ export function AccountConsole({
             connectedProviderCount={profile?.connectedCredentialCount ?? null}
             isGithubOAuthConfigured={isGithubOAuthConfigured}
             isGoogleOAuthConfigured={isGoogleOAuthConfigured}
-            initialError={isLinkCollisionError ? copy.collisionError : null}
+            initialError={
+              isLinkCollisionError
+                ? copy.collisionError
+                : isVerifiedEmailRequiredError
+                  ? copy.verifiedEmailRequiredError
+                  : isDisposableEmailError
+                    ? copy.disposableEmailError
+                    : null
+            }
             onSignedOut={() => {
               setDemoSignedIn(false);
               setProfile(null);

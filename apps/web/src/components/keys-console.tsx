@@ -706,6 +706,10 @@ export function KeysConsole({
     oauthErrCode === 'email_already_in_use' ||
     oauthErrCode === 'account_already_linked' ||
     oauthErrCode === 'account_already_linked_to_different_user';
+  const isVerifiedEmailRequiredError =
+    linkErrorParam === 'verified_email_required' || oauthErrCode === 'verified_email_required';
+  const isDisposableEmailError =
+    linkErrorParam === 'disposable_email_blocked' || oauthErrCode === 'disposable_email_blocked';
   const noticeParam = searchParams.get('notice')?.trim() ?? null;
   const focusedProviderParam = searchParams.get('provider')?.trim() ?? null;
   const autoKeyParam = searchParams.get('auto_key')?.trim() ?? null;
@@ -1952,6 +1956,12 @@ export function KeysConsole({
     if (isLinkCollisionError) {
       return { tone: 'error' as const, text: ui.linkErrorEmailInUse };
     }
+    if (isVerifiedEmailRequiredError) {
+      return { tone: 'error' as const, text: accountCopy.verifiedEmailRequiredError };
+    }
+    if (isDisposableEmailError) {
+      return { tone: 'error' as const, text: accountCopy.disposableEmailError };
+    }
     if (linkErrorParam) {
       if (linkErrorParam === 'invalid_or_expired') {
         return { tone: 'error' as const, text: ui.linkErrorExpired };
@@ -1972,7 +1982,11 @@ export function KeysConsole({
     }
     return null;
   }, [
+    accountCopy.disposableEmailError,
+    accountCopy.verifiedEmailRequiredError,
+    isDisposableEmailError,
     isLinkCollisionError,
+    isVerifiedEmailRequiredError,
     linkBannerDismissed,
     linkedParam,
     linkErrorParam,
@@ -1989,6 +2003,10 @@ export function KeysConsole({
   ]);
 
   const oauthErrorMessage = React.useMemo(() => {
+    if (isDisposableEmailError || isVerifiedEmailRequiredError) return null;
+    if (oauthErrorParam === 'x_signup_disabled' || oauthErrCode === 'x_signup_disabled') {
+      return accountCopy.xSignupDisabledError;
+    }
     if (!oauthErrorParam) return null;
     if (oauthErrorParam === 'auth_required') {
       return accountCopy.authRequiredForOAuth;
@@ -1996,11 +2014,11 @@ export function KeysConsole({
     if (oauthErrorParam === 'legacy_account_not_found') {
       return accountCopy.legacyNotFoundError;
     }
-    if (oauthErrorParam === 'x_signup_disabled') {
-      return accountCopy.xSignupDisabledError;
-    }
     if (oauthErrorParam === 'email_verification_required') {
       return accountCopy.verifyGateSubtitle;
+    }
+    if (oauthErrorParam === 'auth_failed') {
+      return accountCopy.authFailed;
     }
     const base =
       ui.oauthErrors[oauthErrorParam] ??
@@ -2013,7 +2031,16 @@ export function KeysConsole({
       return `${formatProviderName(focusedProviderParam)}: ${base}`;
     }
     return base;
-  }, [accountCopy, focusedProviderParam, oauthErrorParam, ui.oauthErrors, ui.oauthGenericError]);
+  }, [
+    accountCopy,
+    focusedProviderParam,
+    isDisposableEmailError,
+    isVerifiedEmailRequiredError,
+    oauthErrCode,
+    oauthErrorParam,
+    ui.oauthErrors,
+    ui.oauthGenericError,
+  ]);
 
   // Hide the old tree, including exit animations and open dialogs, until its
   // drafts, challenge and telemetry have been cleared for the new session.
@@ -2342,7 +2369,15 @@ export function KeysConsole({
             connectedProviderCount={activeConnectedProviderCount}
             isGithubOAuthConfigured={isGithubOAuthConfigured}
             isGoogleOAuthConfigured={isGoogleOAuthConfigured}
-            initialError={isLinkCollisionError ? accountCopy.collisionError : null}
+            initialError={
+              isLinkCollisionError
+                ? accountCopy.collisionError
+                : isVerifiedEmailRequiredError
+                  ? accountCopy.verifiedEmailRequiredError
+                  : isDisposableEmailError
+                    ? accountCopy.disposableEmailError
+                    : null
+            }
             onSignedOut={() => {
               activeAccount.current = null;
               refreshRef.current?.abort();

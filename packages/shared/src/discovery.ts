@@ -12,7 +12,7 @@ export const MCP_SUPPORTED_PROTOCOLS = [
   '2025-06-18',
   '2025-03-26',
 ] as const;
-export const PORTAL_SIGN_IN = 'Sign in with GitHub, Google, or X OAuth. Email magic links are also available.';
+export const PORTAL_SIGN_IN = 'Sign in with GitHub, Google, or Email (magic links). X can be linked as a secondary method inside /account.';
 
 // The docs MCP server can link to web guides without importing the portal.
 // Contract tests check this ordered index against the actual guide pages.

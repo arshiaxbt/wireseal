@@ -25,6 +25,7 @@
 <p>
   <a href="https://wireseal.dev">Portal</a> ·
   <a href="https://wireseal.dev/observatory">Observatory</a> ·
+  <a href="https://status.wireseal.dev">Status</a> ·
   <a href="https://wireseal.dev/verify">Verifier</a> ·
   <a href="https://wireseal.dev/developers">Docs</a> ·
   <a href="https://wireseal.dev/openapi.json">OpenAPI 3.1</a> ·
@@ -295,7 +296,7 @@ Wireseal uses a Day-1 **Hybrid Open-Core** split so teams can embed SDKs, provid
 - **Commercial AGPL-3.0 Dual License:** Need to embed Wireseal Gateway (`apps/*` or `packages/db`) inside closed-source software without `AGPL-3.0-only` copyleft obligations, or want custom commercial terms / SLA? See [COMMERCIAL-LICENSE.md](COMMERCIAL-LICENSE.md) or email [`support@wireseal.dev`](mailto:support@wireseal.dev).
 - **Support Hosting (`0%` BYOK Markup):** Wireseal is free with `0%` BYOK markup. Optional crypto support for Cloudflare/Neon hosting (ETH / USDC on Ethereum, Base, or Arbitrum): **`0xarshia.eth`** (`0xcd0b67a61e5e8f4616c19e421e929813b6d947df`).
 - **Sponsor Wireseal:** Founding Sponsors (`$150/month`) support open-source hosting and maintenance via direct USDC on Base, Optimism, Arbitrum, or Ethereum (`0xarshia.eth`) or a Request Finance invoice via [`support@wireseal.dev`](mailto:support@wireseal.dev) ([`funding.json`](https://wireseal.dev/funding.json)). Sponsorship never changes model rankings, routing priority, or fail-closed `:zdr` enforcement.
-- **Open-Source Supporters:** Visual regression testing in CI is sponsored by [Argos](https://argos-ci.com?utm_source=wireseal&utm_campaign=oss).
+- **Open-Source Supporters:** Visual regression testing in CI is sponsored by [Argos](https://argos-ci.com?utm_source=wireseal&utm_campaign=oss). External uptime monitoring and our [live status page](https://status.wireseal.dev) are provided by [12happy](https://12hpy.com).
 
-  <a href="https://argos-ci.com?utm_source=wireseal&utm_campaign=oss"><img src="https://argos-ci.com/badge.svg" alt="Covered by Argos Visual Testing"></a>
+  <a href="https://argos-ci.com?utm_source=wireseal&utm_campaign=oss"><img src="https://argos-ci.com/badge.svg" alt="Covered by Argos Visual Testing"></a> [![Wireseal Status](https://www.12hpy.com/badge/wireseal.svg)](https://status.wireseal.dev)
 - **Trademarks & Security:** Forks must rename per [TRADEMARK.md](TRADEMARK.md). Contributors retain copyright under Harmony-1.0 ([CLA.md](CLA.md)). Report vulnerabilities privately via [SECURITY.md](SECURITY.md) (48h SLA).

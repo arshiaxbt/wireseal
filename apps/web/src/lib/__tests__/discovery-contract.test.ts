@@ -46,7 +46,7 @@ describe('Public discovery contracts', () => {
     expect(response.headers.get('access-control-allow-origin')).toBe('*');
     const text = await response.text();
     for (const value of [
-      'GitHub', 'Google', 'X OAuth', 'llm-kiwi', 'z-ai',
+      'GitHub', 'Google', 'Email', 'llm-kiwi', 'z-ai',
       `${ALL_GUIDE_PAGES.length} guides`, `${MAX_ACTIVE_KEYS_PER_USER} active keys`,
       `${MAX_KEYS_MINTED_PER_HOUR} new keys per hour`, 'routes[].live_available',
       'WiresealExhaustedProviderInfo', 'error.wireseal.exhaustedProviders[]',
@@ -61,7 +61,7 @@ describe('Public discovery contracts', () => {
       const { markdown } = renderRouteMarkdown(path);
       expect(markdown).toContain(`${MAX_ACTIVE_KEYS_PER_USER} active keys`);
       expect(markdown).toContain(`${MAX_KEYS_MINTED_PER_HOUR} new keys per hour`);
-      expect(markdown).toContain('X OAuth');
+      expect(markdown).toContain('GitHub, Google, or Email');
     }
   });
 

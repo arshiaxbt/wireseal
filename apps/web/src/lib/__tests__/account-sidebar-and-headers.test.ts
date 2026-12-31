@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as React from 'react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ALL_MODELS, UPSTREAM_PROVIDER_IDS } from '@wireseal/shared/models';
 import { MEDIA_MODELS } from '@wireseal/shared/media-models';
 import nextConfig from '../../../next.config';
+import { GET as getLlmsTxt } from '@/app/llms.txt/route';
+import { GET as getLlmsFullTxt } from '@/app/llms-full.txt/route';
+import { GET as getPricingMd } from '@/app/pricing.md/route';
+import { GET as getOpenApi } from '@/app/openapi.json/route';
 import { AppProviders } from '@/components/app-providers';
 import { AppShellFrame } from '@/components/app-shell-frame';
 import { SUPPORTED_LOCALES } from '@/lib/i18n';
@@ -134,5 +140,40 @@ describe('Account SSR noindex headers & localized error copy', () => {
 
     const faSecurity = getServerPagesCopy('fa').security;
     expect(faSecurity.receiptsBodyMid).toContain('مسیر راستی‌آزمایی');
+  });
+
+  it('publishes web-domain funding-manifest-urls, clean discovery links, and removes stale V5.0 modifier copy', async () => {
+    const webRoot = resolve(import.meta.dirname, '../../..');
+    const manifestUrls = readFileSync(
+      resolve(webRoot, 'public/.well-known/funding-manifest-urls'),
+      'utf8',
+    );
+    expect(manifestUrls).toBe('https://wireseal.dev/funding.json\n');
+
+    const rules = (await nextConfig.headers?.()) ?? [];
+    const fundingRule = rules.find((entry) => entry.source === '/.well-known/funding-manifest-urls');
+    expect(fundingRule).toBeDefined();
+    const fundingHeaders = new Map(fundingRule!.headers.map((h) => [h.key.toLowerCase(), h.value]));
+    expect(fundingHeaders.get('content-type')).toBe('text/plain; charset=utf-8');
+    expect(fundingHeaders.get('x-robots-tag')).toBe('noindex, follow');
+
+    const [llmsTxt, llmsFullTxt, pricingMd, openApiText] = await Promise.all(
+      [getLlmsTxt(), getLlmsFullTxt(), getPricingMd(), getOpenApi()].map((res) =>
+        res.then((r) => r.text()),
+      ),
+    );
+
+    for (const doc of [llmsTxt, llmsFullTxt]) {
+      expect(doc).toContain('https://github.com/arshiaxbt/wireseal/blob/main/COMMERCIAL-LICENSE.md');
+      expect(doc).toContain('https://wireseal.dev/funding.json');
+      expect(doc).toContain('https://status.wireseal.dev');
+    }
+
+    expect(pricingMd).toContain('GitHub, Google, or Email');
+    expect(pricingMd).not.toContain('GitHub, Google, or X OAuth');
+
+    const layoutSrc = readFileSync(resolve(webRoot, 'src/app/layout.tsx'), 'utf8');
+    expect(layoutSrc).not.toMatch(/composable v5\.0/i);
+    expect(openApiText).not.toMatch(/composable v5\.0/i);
   });
 });

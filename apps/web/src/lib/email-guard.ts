@@ -423,7 +423,7 @@ export async function checkMagicLinkEmailGuard(options: {
       status: 403,
       code: 'disposable_email_blocked',
       error:
-        'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub, Google, or X.',
+        'Disposable email addresses are not supported. Please use a permanent email or sign in with GitHub or Google.',
     };
   }
 
@@ -441,7 +441,7 @@ export async function checkMagicLinkEmailGuard(options: {
       status: 429,
       code: 'magic_link_email_rate_limited',
       error:
-        'Too many sign-in links requested for this email. Please wait or sign in with GitHub, Google, or X.',
+        'Too many sign-in links requested for this email. Please wait or sign in with GitHub or Google.',
     };
   }
 
@@ -455,7 +455,7 @@ export async function checkMagicLinkEmailGuard(options: {
       status: 429,
       code: 'magic_link_ip_rate_limited',
       error:
-        'Too many sign-in link requests from this network. Please wait or sign in with GitHub, Google, or X.',
+        'Too many sign-in link requests from this network. Please wait or sign in with GitHub or Google.',
     };
   }
 
@@ -497,7 +497,7 @@ export async function checkMagicLinkEmailGuard(options: {
           status: 429,
           code: 'domain_signup_rate_limited',
           error:
-            'Too many new accounts from this email domain today. Please sign in instantly with GitHub, Google, or X instead.',
+            'Too many new accounts from this email domain today. Please sign in instantly with GitHub or Google instead.',
         };
       }
 
@@ -522,7 +522,7 @@ export async function checkMagicLinkEmailGuard(options: {
             status: 429,
             code: 'ip_signup_rate_limited',
             error:
-              'Too many new accounts created from this network today. Please sign in with GitHub, Google, or X.',
+              'Too many new accounts created from this network today. Please sign in with GitHub or Google.',
           };
         }
       }

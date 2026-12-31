@@ -354,6 +354,7 @@ const SPECIAL_CONTENT_TYPES = {
   '/.well-known/skills/index.json': 'application/json; charset=utf-8',
   '/.well-known/agent-card.json': 'application/json; charset=utf-8',
   '/.well-known/glama.json': 'application/json; charset=utf-8',
+  '/.well-known/funding-manifest-urls': 'text/plain; charset=utf-8',
   '/.well-known/mcp-registry-auth': 'text/plain; charset=utf-8',
   '/.well-known/oauth-authorization-server': 'application/json; charset=utf-8',
   '/.well-known/oauth-protected-resource': 'application/json; charset=utf-8',

@@ -2741,7 +2741,7 @@ export async function GET() {
           tags: ['Inference'],
           summary: 'OpenAI Responses API compatible endpoint (streaming SSE & non-streaming)',
           description:
-            'Executes OpenAI Responses API calls with composable V5.0 modifiers, sticky prompt caching, Anti-StealC tool validation, and Ed25519 receipt headers.',
+            'Executes OpenAI Responses API calls with composable modifiers, sticky prompt caching, Anti-StealC tool validation, and Ed25519 receipt headers.',
           security: [{ BearerAuth: [] }, { OAuth2: ['mcp:inference'] }],
           parameters: v50RequestParameters,
           requestBody: {

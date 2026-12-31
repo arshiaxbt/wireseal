@@ -195,18 +195,42 @@ def get_gsc_oauth_access_token() -> str | None:
     return tok["access_token"]
 
 
-def run_gsc() -> None:
-    print("=== GOOGLE SEARCH CONSOLE ===")
-    token = None
-    auth_mode = ""
-    if GSC_OAUTH_TOKEN_PATH.exists() and GSC_OAUTH_CLIENT_PATH.exists():
-        token = get_gsc_oauth_access_token()
-        auth_mode = "oauth2"
-    elif GSC_JSON_PATH.exists():
+def resolve_gsc_credentials(prefer_oauth: bool = False) -> tuple[str | None, str]:
+    """Obtain a GSC access token, defaulting to Service Account with OAuth2 fallback.
+
+    Google OAuth2 refresh tokens in testing-mode projects expire after 7 days with
+    `invalid_grant`. Prefer `.env.gsc.json.local` Service Account credentials when
+    present, and automatically fall back to Service Account whenever OAuth2 refresh
+    fails.
+    """
+    has_sa = GSC_JSON_PATH.exists()
+    has_oauth = GSC_OAUTH_TOKEN_PATH.exists() and GSC_OAUTH_CLIENT_PATH.exists()
+
+    if prefer_oauth and has_oauth:
+        try:
+            tok = get_gsc_oauth_access_token()
+            if tok:
+                return tok, "oauth2"
+        except (urllib.error.HTTPError, urllib.error.URLError, KeyError, json.JSONDecodeError) as exc:
+            if has_sa:
+                print(f"OAuth2 token refresh failed ({exc}); falling back to service account.")
+            else:
+                raise
+
+    if has_sa:
         sa = json.loads(GSC_JSON_PATH.read_text(encoding="utf-8"))
-        token = get_gsc_token(sa)
-        auth_mode = "service_account"
-    else:
+        return get_gsc_token(sa), "service_account"
+
+    if has_oauth:
+        return get_gsc_oauth_access_token(), "oauth2"
+
+    return None, ""
+
+
+def run_gsc(prefer_oauth: bool = False) -> None:
+    print("=== GOOGLE SEARCH CONSOLE ===")
+    token, auth_mode = resolve_gsc_credentials(prefer_oauth=prefer_oauth)
+    if not token:
         print("GSC credentials missing.")
         return
     print(f"Auth mode: {auth_mode}")
@@ -339,5 +363,6 @@ if __name__ == "__main__":
         run_gsc()
         sys.exit(0)
     submit = "--submit-bing" in sys.argv
-    run_gsc()
+    prefer_oauth = "--gsc-prefer-oauth" in sys.argv
+    run_gsc(prefer_oauth=prefer_oauth)
     run_bing(submit_batch=submit)

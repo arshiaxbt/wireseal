@@ -232,6 +232,16 @@ const nextConfig: NextConfig = {
       ],
     },
     {
+      source: '/.well-known/funding-manifest-urls',
+      headers: [
+        { key: 'Content-Type', value: 'text/plain; charset=utf-8' },
+        { key: 'X-Robots-Tag', value: 'noindex, follow' },
+        { key: 'Access-Control-Allow-Origin', value: '*' },
+        { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },
+        { key: 'Content-Security-Policy', value: NON_HTML_CSP_HEADER },
+      ],
+    },
+    {
       source: '/:path*.md',
       headers: [
         { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' },

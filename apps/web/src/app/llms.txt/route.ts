@@ -84,6 +84,7 @@ export async function GET() {
     `- ${MCP_APPS_MARKDOWN}`,
     `- [Live Telemetry Observatory](${appUrl}/observatory) compares speed, TTFT, uptime and 429 rates alongside model identity matches and silent swaps from saved receipts.`,
     `- [Live Model Status & Uptime](${appUrl}/status): Real-time availability, 24h uptime sparklines, p50 TTFT, and quantization status.`,
+    `- [External Status Page (status.wireseal.dev)](https://status.wireseal.dev): Independent 12happy uptime monitoring for the hosted gateway, portal, and verifier.`,
     '',
     '## Multimodal & Model-Family Hubs',
     ...MULTIMODAL_HUB_LIST.map(
@@ -120,6 +121,8 @@ export async function GET() {
     `- [MCP Registry Manifest (server.json)](${appUrl}/server.json): Official Model Context Protocol metadata for Streamable HTTP (${apiBase}/mcp).`,
     '- [Glama MCP Connector](https://glama.ai/mcp/connectors/dev.wireseal/gateway): Verified Glama directory connector listing and installation instructions for the Wireseal MCP server.',
     '- [Open-Source Monorepo (GitHub)](https://github.com/arshiaxbt/wireseal): Full AGPL-3.0 gateway/portal and Apache-2.0 SDKs (`@wireseal/sdk`, `@wireseal/ai-sdk-provider`, `@wireseal/cli`, `wireseal`).',
+    '- [Commercial AGPL-3.0 Dual License (COMMERCIAL-LICENSE.md)](https://github.com/arshiaxbt/wireseal/blob/main/COMMERCIAL-LICENSE.md): Commercial dual-licensing terms for closed-source embedding of AGPL-3.0-only workspaces.',
+    `- [FLOSS Funding Manifest (funding.json)](${appUrl}/funding.json): Open-source grant, sponsorship, and hosting support manifest (well-known index at ${appUrl}/.well-known/funding-manifest-urls).`,
     `- [OpenAI Chat Completions](${apiBase}/v1/chat/completions): Streaming SSE & JSON completions supporting all 8 composable modifiers (\`:zdr\`, \`:fast\`, \`:fallback\`, \`:never-stop\`, \`:redact\`, \`:compact\`, \`:online\`, \`:cache\`), granular \`provider\` routing, and \`json_schema\` auto-repair.`,
     `- [Anthropic Messages API](${apiBase}/v1/messages): Drop-in Claude Code & Anthropic SDK compatibility with prompt caching passthrough.`,
     `- [Streamable HTTP MCP Server](${apiBase}/mcp): JSON-RPC 2.0 MCP endpoint with OAuth 2.1 PKCE discovery (${appUrl}/.well-known/oauth-authorization-server).`,

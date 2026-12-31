@@ -23,6 +23,13 @@
   Access-Control-Allow-Origin: *
   Cross-Origin-Resource-Policy: cross-origin
 
+/.well-known/funding-manifest-urls
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: public, max-age=3600, s-maxage=86400
+  X-Robots-Tag: noindex, follow
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+
 /.well-known/*
   X-Robots-Tag: noindex, follow
   Cross-Origin-Resource-Policy: cross-origin

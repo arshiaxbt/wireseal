@@ -270,7 +270,7 @@ function buildStructuredDataGraph(appUrl: string, apiBaseUrl: string): string {
         featureList: [
           'OpenAI Chat Completions, OpenAI Responses, Anthropic Messages (/v1/messages), Streamable HTTP MCP, and Calibrated Decisions (/v1/decisions)',
           'Per-response Ed25519 cryptographic receipts and 15-minute RFC 6962 C2SP tlog-tiles Merkle log',
-          'Composable V5.0 modifiers (:zdr, :fast, :fallback, :never-stop, :redact reversible secret shield, :compact context compactor, :online web search, :cache $0 edge cache)',
+          'Composable modifiers (:zdr, :fast, :fallback, :never-stop, :redact reversible secret shield, :compact context compactor, :online web search, :cache $0 edge cache)',
           'Session-sticky provider affinity, prompt-cache analytics, strict json_schema auto-repair, and granular provider: { order, ignore, only, sort } routing',
           'Scoped Virtual Keys (expiry, 1..120 RPM caps, model presets/allowlists, auto-modifiers) and 7d/30d Usage Analytics Dashboard',
           'Anti-StealC tool-call JSON schema firewall and fail-closed :zdr Zero-Data-Retention routing',

@@ -734,7 +734,7 @@ export ANTHROPIC_MODEL="wireseal/never-stop"
 - [The Kyoto Test](${APP_URL}/kyoto) includes an Apache-2.0 fixture for offline SSE replay.
 - **Included at $0.00:** OpenAI Chat/Responses, Anthropic \`/v1/messages\`, Calibrated Decisions (\`/v1/decisions\`), Streamable HTTP MCP (\`/mcp\`), Ed25519 receipts + 15-minute C2SP Merkle compaction, Scoped Virtual Keys, and all 8 modifiers (\`:zdr\`, \`:redact\`, \`:compact\`, \`:cache\`, \`:online\`, \`:never-stop\`, \`:fast\`, \`:fallback\`).
 - **Comparison Note:** OpenRouter charges a 5% BYOK fee above $25,000/mo in list-price inference for Standard/Business (custom Enterprise) and $4 per 1,000 search results for \`:online\`; Wireseal provides \`:online\` at $0.00 on your connected pools.
-- **Commercial AGPL-3.0 License & Hosting Support:** Commercial licensing or Enterprise SLA via \`support@wireseal.dev\`. Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
+- **Commercial AGPL-3.0 Dual License & Hosting Support:** Commercial dual-licensing terms for closed-source embedding or SLA are published at https://github.com/arshiaxbt/wireseal/blob/main/COMMERCIAL-LICENSE.md (direct USDC via \`0xarshia.eth\` or Request Finance USDC invoice via \`support@wireseal.dev\`; 0% BYOK markup). Optional crypto support for hosting (ETH / USDC): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`). See ${APP_URL}/pricing#support.
 - **Get Started:** ${APP_URL}/keys`,
     };
   }

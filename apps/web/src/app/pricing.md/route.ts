@@ -57,8 +57,8 @@ const PRICING_MARKDOWN = `# Pricing — Wireseal (v${GATEWAY_VERSION})
 | Credit Card Required | Never | For paid / high-tier usage | Depends on upstream |
 
 ## Commercial License & Hosting Support
-- **Commercial AGPL-3.0 License & Enterprise SLA:** Need to embed the \`AGPL-3.0-only\` gateway inside closed-source software, or want a commercial SLA? Contact \`support@wireseal.dev\`.
-- **Optional Crypto Support (Hosting):** Help cover Cloudflare Workers & Postgres hosting (ETH / USDC on Ethereum, Base, or Arbitrum): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`).
+- **Commercial AGPL-3.0 Dual License:** Need to embed the \`AGPL-3.0-only\` gateway, verifier, web portal, or DB schema inside closed-source software, or need custom commercial terms / SLA? See https://github.com/arshiaxbt/wireseal/blob/main/COMMERCIAL-LICENSE.md or email \`support@wireseal.dev\` (settled directly in USDC via \`0xarshia.eth\` or a Request Finance USDC invoice; 0% BYOK markup).
+- **Optional Crypto Support (Hosting):** Help cover Cloudflare Workers & Postgres hosting (ETH / USDC on Ethereum, Base, Arbitrum, or Optimism): \`0xarshia.eth\` (\`0xcd0b67a61e5e8f4616c19e421e929813b6d947df\`).
 
 ## Support & Contact
 - Website: https://wireseal.dev

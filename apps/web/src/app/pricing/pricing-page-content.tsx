@@ -282,8 +282,18 @@ export function PricingPageContent({ locale = 'en' }: { readonly locale?: Locale
               className="text-foreground underline underline-offset-4"
             >
               <bdi dir="ltr">support@wireseal.dev</bdi>
+            </a>{' '}
+            (
+            <a
+              dir="ltr"
+              href="https://github.com/arshiaxbt/wireseal/blob/main/COMMERCIAL-LICENSE.md"
+              target="_blank"
+              rel="noopener"
+              className="font-mono text-foreground underline underline-offset-4"
+            >
+              <bdi dir="ltr">COMMERCIAL-LICENSE.md</bdi>
             </a>
-            .
+            ).
           </p>
           <p className="max-w-[68ch] leading-relaxed">
             {p.supportCryptoPrefix}

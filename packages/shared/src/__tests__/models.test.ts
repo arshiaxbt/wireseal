@@ -1527,12 +1527,12 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(detectProviderFromKeyPrefix('generic-opaque-key-1234567890')).toBeNull();
   });
 
-  it('curates 51 recurring $0 multimodal & decision models & 8 aliases with zero duplicate IDs and zero removed providers', () => {
-    expect(MEDIA_MODELS).toHaveLength(51);
-    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(105);
-    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(51);
+  it('curates 50 recurring $0 multimodal & decision models & 8 aliases with zero duplicate IDs and zero removed providers', () => {
+    expect(MEDIA_MODELS).toHaveLength(50);
+    expect(ALL_MODELS.length + MEDIA_MODELS.length).toBe(104);
+    expect(new Set(MEDIA_MODELS.map((m) => m.id)).size).toBe(50);
     expect(MEDIA_MODELS.map((m) => m.popularityRank)).toEqual(
-      Array.from({ length: 51 }, (_, idx) => idx + 1),
+      Array.from({ length: 50 }, (_, idx) => idx + 1),
     );
     expect(MEDIA_MODELS.every((m) => /^\d{4}-\d{2}-\d{2}$/.test(m.releasedAt))).toBe(true);
     expect(listMediaModels({ tabGroup: 'image' })).toHaveLength(5);
@@ -1542,8 +1542,8 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     expect(listMediaModels({ tabGroup: '3d-video' })).toHaveLength(2);
     expect(listMediaModels({ tabGroup: 'rag-ocr' })).toHaveLength(16);
     expect(listMediaModels({ modality: 'ocr' })).toHaveLength(4);
-    expect(listMediaModels({ tabGroup: 'decision' })).toHaveLength(14);
-    expect(DECISION_MODELS).toHaveLength(14);
+    expect(listMediaModels({ tabGroup: 'decision' })).toHaveLength(13);
+    expect(DECISION_MODELS).toHaveLength(13);
     expect(
       DECISION_MODELS.every(
         (m) =>
@@ -1578,6 +1578,7 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
       'microsoft/microsoft-decision-1.1',
       'openai/gpt-6-luna-decisions',
       'microsoft/microsoft-decision-1',
+      'langchain/raven-1:free',
     ]) {
       expect(getMediaModelById(removedMediaId)).toBeUndefined();
     }
@@ -1629,6 +1630,11 @@ describe('Recurring zero-card model catalog, providers and aliases', () => {
     ]);
     expect(getMediaModelById('nvidia/nemotron-3.5-embed-8b:free')?.accessMode).toBe('free-byok');
     expect(getMediaModelById('nvidia/nemotron-3.5-embed-8b:free')?.privacyPolicy).toBe('upstream-trains');
+    expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.routes.map((r) => [r.provider, r.upstreamModelId, r.privacyPolicy])).toEqual([
+      ['nvidia-nim', 'nvidia/nemotron-3.5-decision-8b', 'upstream-trains'],
+    ]);
+    expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.accessMode).toBe('free-byok');
+    expect(getMediaModelById('nvidia/nemotron-3.5-decision-8b')?.privacyPolicy).toBe('upstream-trains');
     expect(getMediaModelById('microsoft/trellis')?.routes[0]?.provider).toBe('nvidia-nim');
     expect(getMediaModelById('nvidia/cosmos-3')?.routes.map((r) => [r.provider, r.upstreamModelId])).toEqual([
       ['nvidia-nim', 'nvidia/cosmos'],

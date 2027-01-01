@@ -94,7 +94,7 @@ describe('Wireseal V3.5 — Strictly-2026 Multimodal Gateway Endpoints (Image, A
     const decisionTabBody = (await decisionTabRes.json()) as {
       data: Array<{ id: string; tab_group?: string; is_alias?: boolean }>;
     };
-    expect(decisionTabBody.data.filter((m) => !m.is_alias)).toHaveLength(14);
+    expect(decisionTabBody.data.filter((m) => !m.is_alias)).toHaveLength(DECISION_MODELS.length);
     expect(decisionTabBody.data.some((m) => m.id === 'wireseal/decision')).toBe(true);
   });
 

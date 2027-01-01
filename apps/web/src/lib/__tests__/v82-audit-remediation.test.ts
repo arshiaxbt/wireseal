@@ -535,8 +535,8 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
   });
 
   describe('R3: Unified Live Availability, /free/gpt-6-api Offline Guard, Provider Snippets, Quotas & CoArena', () => {
-    it('evaluates both LLMs and all 51 MEDIA_MODELS in live-availability.ts with OutOfStock when offline', () => {
-      expect(MEDIA_MODELS).toHaveLength(51);
+    it('evaluates both LLMs and all 50 MEDIA_MODELS in live-availability.ts with OutOfStock when offline', () => {
+      expect(MEDIA_MODELS).toHaveLength(50);
 
       const sampleLlm = ALL_MODELS[0]!;
       const llmOfflineSet = new Set<UpstreamProviderId>(sampleLlm.routes.map((r) => r.provider));
@@ -1252,7 +1252,7 @@ describe('V8.2 Audit Remediation Acceptance & Regression Suite (Wave 1: R1, R3, 
         '/v1/videos/generations',
       ]);
 
-      expect(MEDIA_MODELS).toHaveLength(51);
+      expect(MEDIA_MODELS).toHaveLength(50);
       for (const media of MEDIA_MODELS) {
         expect(expectedMediaEndpoints.has(media.endpoint), media.id).toBe(true);
         const curlSnippet = buildMediaSnippet(

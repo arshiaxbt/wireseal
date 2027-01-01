@@ -1409,37 +1409,6 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
       'Open-weight 27B model for typed extraction, estimation and calibrated confidence scores.',
   },
   {
-    id: 'langchain/raven-1:free',
-    name: 'LangChain Raven-1',
-    family: 'langchain',
-    modality: 'decision',
-    tabGroup: 'decision',
-    endpoint: '/v1/decisions',
-    bestFor: '5M Agent Trajectory Judge',
-    powerScore: 92,
-    specLabel: '5M Ctx · Traces',
-    speedLabel: '~140ms',
-    accessMode: 'openrouter-free',
-    resetSchedule: '00:00 UTC',
-    license: 'Proprietary (Free Tier)',
-    releasedAt: '2026-12-08',
-    popularityRank: 39,
-    isFlagship: true,
-    privacyPolicy: 'upstream-trains',
-    routes: [
-      {
-        provider: 'openrouter',
-        upstreamModelId: 'langchain/raven-1:free',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        privacyPolicy: 'upstream-trains',
-        priority: 1,
-      },
-    ],
-    description:
-      'Evaluate multi-turn agent traces including model messages, tool calls and tool results.',
-  },
-  {
     id: 'nvidia/nemotron-3.5-decision-8b',
     name: 'NVIDIA Nemotron 3.5 Decision 8B',
     family: 'nvidia',
@@ -1448,25 +1417,18 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     endpoint: '/v1/decisions',
     bestFor: 'Tool Selection',
     powerScore: 91,
-    specLabel: '131K · 8B',
+    specLabel: '131K · 8B NIM',
     speedLabel: '~45ms',
-    accessMode: 'openrouter-free',
-    resetSchedule: '00:00 UTC',
+    accessMode: 'free-byok',
+    resetSchedule: 'Rolling 24h',
     license: 'OpenMDW-1.1',
     releasedAt: '2026-11-06',
-    popularityRank: 40,
+    popularityRank: 39,
     isFlagship: true,
     isSubagent: true,
     privacyPolicy: 'upstream-trains',
+    complianceGate: 'nim-non-commercial',
     routes: [
-      {
-        provider: 'openrouter',
-        upstreamModelId: 'nvidia/nemotron-3.5-decision-8b:free',
-        zeroKyc: true,
-        requiresUserCredential: true,
-        privacyPolicy: 'upstream-trains',
-        priority: 1,
-      },
       {
         provider: 'nvidia-nim',
         upstreamModelId: 'nvidia/nemotron-3.5-decision-8b',
@@ -1474,11 +1436,11 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
         requiresUserCredential: true,
         privacyPolicy: 'upstream-trains',
         complianceGate: 'nim-non-commercial',
-        priority: 2,
+        priority: 1,
       },
     ],
     description:
-      'Open-weight decision model for agent tool selection and safety checks.',
+      'Open-weight decision model for agent tool selection and safety checks via NVIDIA NIM free prototyping tier (non-ZDR).',
   },
   {
     id: 'google/gemini-decision-1',
@@ -1495,7 +1457,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: 'Midnight PT',
     license: 'Google AI Studio Free',
     releasedAt: '2026-11-11',
-    popularityRank: 41,
+    popularityRank: 40,
     privacyPolicy: 'upstream-trains',
     complianceGate: 'google-geo',
     routes: [
@@ -1527,7 +1489,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Proprietary (Free Tier)',
     releasedAt: '2026-11-12',
-    popularityRank: 42,
+    popularityRank: 41,
     isSubagent: true,
     privacyPolicy: 'upstream-trains',
     routes: [
@@ -1558,7 +1520,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2026-10-01',
-    popularityRank: 43,
+    popularityRank: 42,
     privacyPolicy: 'zdr',
     routes: [
       {
@@ -1588,7 +1550,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2026-10-09',
-    popularityRank: 44,
+    popularityRank: 43,
     privacyPolicy: 'zdr',
     routes: [
       {
@@ -1618,7 +1580,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2026-11-18',
-    popularityRank: 45,
+    popularityRank: 44,
     isSubagent: true,
     privacyPolicy: 'zdr',
     routes: [
@@ -1649,7 +1611,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2026-10-01',
-    popularityRank: 46,
+    popularityRank: 45,
     isSubagent: true,
     privacyPolicy: 'zdr',
     routes: [
@@ -1680,7 +1642,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Open Weights (Free)',
     releasedAt: '2026-11-26',
-    popularityRank: 47,
+    popularityRank: 46,
     isSubagent: true,
     privacyPolicy: 'upstream-trains',
     routes: [
@@ -1711,7 +1673,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Proprietary (Free Tier)',
     releasedAt: '2026-09-25',
-    popularityRank: 48,
+    popularityRank: 47,
     isSubagent: true,
     privacyPolicy: 'upstream-trains',
     routes: [
@@ -1742,7 +1704,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2024-08-01',
-    popularityRank: 49,
+    popularityRank: 48,
     isSubagent: true,
     privacyPolicy: 'zdr',
     routes: [
@@ -1773,7 +1735,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: '00:00 UTC',
     license: 'Apache-2.0',
     releasedAt: '2025-06-05',
-    popularityRank: 50,
+    popularityRank: 49,
     isSubagent: true,
     privacyPolicy: 'zdr',
     routes: [
@@ -1804,7 +1766,7 @@ const RAW_MEDIA_MODELS: readonly WiresealMediaModel[] = [
     resetSchedule: 'Monthly Reset',
     license: 'OCR.space Free (Commercial OK)',
     releasedAt: '2025-01-01',
-    popularityRank: 51,
+    popularityRank: 50,
     isSubagent: true,
     privacyPolicy: 'upstream-logs-no-train',
     routes: [
@@ -1932,7 +1894,6 @@ export const MEDIA_SEMANTIC_ALIASES: readonly MediaSemanticAlias[] = [
       'cloudflare/clef-2',
       'cloudflare/clairic',
       'nvidia/nemotron-3.5-decision-8b',
-      'langchain/raven-1:free',
     ],
     modality: 'decision',
     endpoint: '/v1/decisions',

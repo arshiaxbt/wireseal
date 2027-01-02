@@ -99,8 +99,15 @@ const SandboxChatMessageSchema = z.object({
   content: z.union([z.string(), z.array(z.unknown()), z.null()]).optional().default(''),
 });
 
+const SandboxModelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(256)
+  .regex(/^[\x20-\x7E]+$/, 'Model must contain printable ASCII characters only.');
+
 const SandboxChatRequestSchema = z.object({
-  model: z.string().trim().min(1).max(256).default('wireseal/sandbox-echo'),
+  model: SandboxModelSchema.default('wireseal/sandbox-echo'),
   messages: z.array(SandboxChatMessageSchema).min(1).max(256),
   stream: z.boolean().optional().default(false),
   max_tokens: z.number().int().positive().max(32_768).optional(),
@@ -108,7 +115,7 @@ const SandboxChatRequestSchema = z.object({
 });
 
 const SandboxMessagesRequestSchema = z.object({
-  model: z.string().trim().min(1).max(256).default('wireseal/sandbox-echo'),
+  model: SandboxModelSchema.default('wireseal/sandbox-echo'),
   max_tokens: z.number().int().positive().max(32_768).optional().default(256),
   system: z.union([z.string(), z.array(z.unknown())]).optional(),
   messages: z.array(SandboxChatMessageSchema).min(1).max(256),
@@ -116,7 +123,7 @@ const SandboxMessagesRequestSchema = z.object({
 });
 
 const SandboxResponsesRequestSchema = z.object({
-  model: z.string().trim().min(1).max(256).default('wireseal/sandbox-echo'),
+  model: SandboxModelSchema.default('wireseal/sandbox-echo'),
   input: z.union([z.string().min(1), z.array(z.unknown()).min(1)]),
   instructions: z.string().optional(),
   stream: z.boolean().optional().default(false),

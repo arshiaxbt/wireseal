@@ -153,6 +153,93 @@ describe('Zero-Spend Sandbox API & MCP 100/100 Readiness', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('rejects non-ASCII and control-character model slugs in sandbox routes with 400 instead of throwing header TypeError', async () => {
+    const app = createGatewayApp();
+    const env = createEnv();
+
+    for (const badModel of [
+      'wireseal/sandbox-echo\r\nX-Injected: 1',
+      'wireseal/sandbox-echo\nline2',
+      'wireseal/sandbox-echo\u0000nul',
+      '模型/test',
+      'wireseal/sandbox-echo🚀',
+    ]) {
+      const chatRes = await app.request(
+        'https://api.wireseal.dev/v1/sandbox/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: badModel,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+        env,
+      );
+      expect(chatRes.status).toBe(400);
+
+      const streamRes = await app.request(
+        'https://api.wireseal.dev/v1/sandbox/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: badModel,
+            stream: true,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+        env,
+      );
+      expect(streamRes.status).toBe(400);
+
+      const msgRes = await app.request(
+        'https://api.wireseal.dev/v1/sandbox/messages',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: badModel,
+            max_tokens: 32,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+        env,
+      );
+      expect(msgRes.status).toBe(400);
+
+      const respRes = await app.request(
+        'https://api.wireseal.dev/v1/sandbox/responses',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: badModel,
+            input: 'hi',
+          }),
+        },
+        env,
+      );
+      expect(respRes.status).toBe(400);
+    }
+
+    // Omitting model still defaults cleanly to wireseal/sandbox-echo.
+    const defaultRes = await app.request(
+      'https://api.wireseal.dev/v1/sandbox/chat/completions',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: [{ role: 'user', content: 'default model' }],
+        }),
+      },
+      env,
+    );
+    expect(defaultRes.status).toBe(200);
+    expect(defaultRes.headers.get(WIRESEAL_HEADERS.MODEL_REQUESTED)).toBe('wireseal/sandbox-echo');
+    expect(defaultRes.headers.get(WIRESEAL_HEADERS.MODEL_SERVED)).toBe('wireseal/sandbox-echo');
+  });
+
   it('guarantees 100% typed and described inputSchema properties and strict verb_noun naming across all MCP tools', () => {
     const verbNounPattern = /^wireseal_[a-z]+_[a-z]+(_[a-z]+)*$/;
     for (const tool of [...MCP_TOOL_DEFINITIONS, ...DOCS_MCP_TOOL_DEFINITIONS]) {

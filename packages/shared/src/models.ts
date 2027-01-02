@@ -1799,6 +1799,16 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           priority: 3,
         },
         {
+          provider: 'kilo-gateway',
+          upstreamModelId: 'nvidia/nemotron-3-ultra-550b-a55b:free',
+          zeroKyc: false,
+          requiresUserCredential: true,
+          supportsLogprobs: false,
+          probeTrack: 'track-b-behavioral',
+          privacyPolicy: 'upstream-trains',
+          priority: 4,
+        },
+        {
           provider: 'waterfall',
           upstreamModelId: 'nemotron-3-ultra-550b-a55b-free',
           zeroKyc: false,
@@ -1807,7 +1817,7 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 4,
+          priority: 5,
         },
         {
           provider: 'llmtr',
@@ -1818,7 +1828,7 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 5,
+          priority: 6,
         },
         {
           provider: 'blockrun',
@@ -1829,7 +1839,7 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 6,
+          priority: 7,
         },
         {
           provider: 'llm-kiwi',
@@ -1840,7 +1850,7 @@ const RAW_ELITE_MODELS: readonly WiresealModel[] = [
           probeTrack: 'track-b-behavioral',
           privacyPolicy: 'upstream-trains',
           complianceGate: 'upstream-free-non-zdr',
-          priority: 7,
+          priority: 8,
         },
       ],
     },

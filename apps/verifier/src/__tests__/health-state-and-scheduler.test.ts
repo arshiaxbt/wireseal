@@ -768,7 +768,7 @@ describe('Continuous E2E Health Testing & Route-First Hysteresis State Machine',
     expect(tick4.probesExecuted).toBe(8);
 
     const uniqueProbed = new Set(probedPairs);
-    expect(uniqueProbed.size).toBe(22); // All 22 zero-signup routes rotated through cleanly!
+    expect(uniqueProbed.size).toBe(23); // All 23 zero-signup routes rotated through cleanly!
 
     // stepfun/step-5-preview failed 1st time in tick3 -> degraded, then prioritized in tick4 and failed 2nd time -> its blockrun route is pruned (while nim/modelscope keep the model healthy)!
     const health4 = parseModelsHealthSnapshot(await kv.get(KV_MODELS_HEALTH_KEY));
